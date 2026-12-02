@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - 2026-12-03
+
+### Added
+
+- To-dos with five statuses (Backlog, Ready, In progress, In review, Done), drag to move or reorder.
+- List and board in the right sidebar, and the board in its own tab; open count in the status bar.
+- Projects, labels with colours, priority, markdown descriptions and notes with checklists, search.
+- Quick add: `#label`, `!priority`, `+project` and links in one line.
+- Links to repos, issues and PRs; focus on one project, repo or workspace; progress bar.
+- Per-project addresses such as `WEB-12` on rows, cards and the details (a click copies it), read with `todos.get`.
+- Agent sessions: start, claim, link, open or resume, with live state and automatic status.
+- Send a to-do to an agent already running in an Orca terminal as one paste, or copy it for an agent.
+- Notes pane: temporary markdown notes and `.md` files, with copy, delete and Undo.
+- Back and forward with swipes, Cmd+[ / Cmd+] and the mouse's buttons.
+- Created, updated and completed dates.
+- Optional file storage in `<repo>/.kanso/todos/*.md`, with a Refresh button and **Kanso: Reload to-dos from files**.
+- Settings: **Notes pane** and **Storage**.
+- Requests for agents and scripts through `orca plugin dev request`.

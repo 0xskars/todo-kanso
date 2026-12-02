@@ -1,0 +1,126 @@
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
+import type { Todo } from './model'
+import * as workerModule from './worker'
+
+let worker: TestWorker | undefined
+let dir: string | undefined
+afterEach(async () => {
+  await worker?.deactivate()
+  if (dir) await rm(dir, { recursive: true, force: true })
+  dir = undefined
+})
+
+const invalid = (e: unknown): boolean => e instanceof Error && 'code' in e && e.code === 'invalid_params'
+const listing = (path: string, project = 'web') => ({
+  workspaces: [{ id: 'wt1', kind: 'worktree', name: 'main', project, projectId: 'p1', path, branch: 'main', hostId: 'local' }],
+  truncated: false
+})
+
+test('every to-do gets a per-project ref; old ones are migrated oldest first; todos.get finds either way', async () => {
+  const stored = [
+    { id: 'b', title: 'Newer', project: 'web', createdAt: 2 },
+    { id: 'a', title: 'Older', project: 'web', createdAt: 1 }
+  ]
+  worker = await mountWorker(workerModule, { host: mockHost({ storage: { todos: stored } }) })
+  const added = (await worker.request('todos.add', { text: 'Third +Web' })) as Todo
+  const loose = (await worker.request('todos.add', { text: 'Loose' })) as Todo
+  assert.equal(added.ref, 'WEB-3')
+  assert.equal(loose.ref, 'K-1')
+  const list = (await worker.request('todos.list')) as Todo[]
+  assert.deepEqual(Object.fromEntries(list.map((t) => [t.id, t.ref])), { a: 'WEB-1', b: 'WEB-2', [added.id]: 'WEB-3', [loose.id]: 'K-1' })
+
+  assert.equal(((await worker.request('todos.get', { ref: 'web-2' })) as Todo).id, 'b')
+  assert.equal(((await worker.request('todos.get', { id: 'a' })) as Todo).ref, 'WEB-1')
+  assert.equal('file' in ((await worker.request('todos.get', { ref: 'WEB-1' })) as object), false)
+  const moved = (await worker.request('todos.update', { id: 'a', project: 'api' })) as Todo
+  assert.equal(moved.ref, 'API-1')
+  const bad: Record<string, string>[] = [{}, { ref: 'WEB-1' }, { id: 'missing' }]
+  for (const input of bad) await assert.rejects(worker.request('todos.get', input), invalid)
+  await assert.rejects(worker.request('todos.refresh'), invalid)
+})
+
+test('send to session: lists running agents everywhere, pastes the hand-off (showing another workspace first), links the session', async () => {
+  const agents = (p: { workspaceId: string }) => ({
+    agents:
+      p.workspaceId === 'wt1'
+        ? [
+            { terminalId: 'term_1', title: 'Claude', agent: 'claude', state: 'waiting', stateStartedAt: 1, sessionId: 's1' },
+            { terminalId: null, title: null, agent: 'codex', state: 'done', stateStartedAt: 1 }
+          ]
+        : []
+  })
+  let focused = ['term_1']
+  worker = await mountWorker(workerModule, {
+    host: mockHost({
+      results: {
+        'workspace.list': listing('/src/web'),
+        'agents.list': agents,
+        'workspace.readContext': () => ({ workspaceId: 'wt1', branch: 'main', displayName: 'web', terminals: focused.map((id) => ({ id })) }),
+        'terminal.focus': { focused: true },
+        'terminal.sendText': { accepted: true }
+      }
+    })
+  })
+  assert.deepEqual(await worker.request('agents.running'), [
+    { terminalId: 'term_1', agent: 'claude', title: 'Claude', state: 'waiting', workspaceId: 'wt1', workspace: 'web', branch: 'main' }
+  ])
+  const a = (await worker.request('todos.add', { text: 'Fix login +web' })) as Todo
+  await worker.request('todos.update', { id: a.id, description: 'Line one\nLine two' })
+  const sent = (await worker.request('todos.send', { id: a.id, terminalId: 'term_1' })) as Todo
+  assert.deepEqual(worker.host.callsOf('terminal.sendText'), [
+    { terminalId: 'term_1', text: '\x1b[200~Kanso to-do WEB-1: Fix login\r\rLine one\rLine two\x1b[201~', enter: true }
+  ])
+  assert.deepEqual(worker.host.callsOf('terminal.focus'), [], 'already in the focused workspace')
+  assert.equal(sent.status, 'doing')
+  assert.deepEqual(
+    sent.sessions.map(({ at: _, ...s }) => s),
+    [{ workspaceId: 'wt1', workspace: 'web', branch: 'main', agent: 'claude', terminalId: 'term_1', sessionId: 's1', state: 'working' }]
+  )
+  focused = []
+  await worker.request('todos.send', { id: a.id, terminalId: 'term_1' })
+  assert.deepEqual(worker.host.callsOf('terminal.focus'), [{ terminalId: 'term_1' }], 'another workspace is shown first')
+  await assert.rejects(worker.request('todos.send', { id: a.id, terminalId: 'term_x' }), invalid)
+  await assert.rejects(worker.request('todos.send', { id: a.id }), invalid)
+  assert.deepEqual(worker.refusals, [])
+})
+
+test('file mode writes .kanso/todos/<REF>.md, and Refresh reads edits and deletions back', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const todos = `${dir}/.kanso/todos`
+  worker = await mountWorker(workerModule, {
+    host: mockHost({ settings: { 'storage.mode': 'files' }, results: { 'workspace.list': listing(dir) } })
+  })
+  const a = (await worker.request('todos.add', { text: 'Fix: login #auth +web' })) as Todo
+  await worker.request('todos.add', { text: 'Second +web' })
+  await worker.request('todos.add', { text: 'Not in a repo' })
+  // The real debounce: mountWorker has no fake clock.
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  assert.deepEqual((await readdir(todos)).sort(), ['WEB-1.md', 'WEB-2.md'])
+  const text = await readFile(`${todos}/WEB-1.md`, 'utf8')
+  assert.match(text, /^---\nid: .+\nref: WEB-1\ntitle: "Fix: login"\nstatus: ready\npriority:\nlabels: \[auth\]\n/)
+  assert.equal(((await worker.request('todos.get', { ref: 'WEB-1' })) as { file?: string }).file, `${todos}/WEB-1.md`)
+
+  await writeFile(`${todos}/WEB-1.md`, text.replace('status: ready', 'status: review').replace('## Notes\n', 'Repro steps\n\n## Notes\n\nfrom the file'))
+  await rm(`${todos}/WEB-2.md`)
+  await writeFile(`${todos}/idea.md`, '---\ntitle: From an agent\n---\n')
+  assert.deepEqual(await worker.request('todos.refresh'), { added: 1, updated: 1, removed: 1, errors: [] })
+  const list = (await worker.request('todos.list')) as Todo[]
+  assert.deepEqual(list.map((t) => [t.ref, t.title, t.status]).sort(), [
+    ['K-1', 'Not in a repo', 'ready'],
+    ['WEB-1', 'Fix: login', 'review'],
+    ['WEB-3', 'From an agent', 'ready']
+  ])
+  const updated = list.find((t) => t.id === a.id)!
+  assert.equal(updated.description, 'Repro steps')
+  assert.equal(updated.notes, 'from the file')
+  // The agent's file is renamed to its ref.
+  assert.deepEqual((await readdir(todos)).sort(), ['WEB-1.md', 'WEB-3.md'])
+
+  await worker.request('todos.update', { id: a.id, project: null })
+  await worker.request('todos.refresh')
+  assert.deepEqual(await readdir(todos), ['WEB-3.md'])
+  assert.deepEqual(await worker.request('todos.refresh'), { added: 0, updated: 0, removed: 0, errors: [] })
+  assert.deepEqual(worker.refusals, [])
+})

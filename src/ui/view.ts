@@ -1,0 +1,654 @@
+// Pure HTML builders for the panel and the board; app.ts wires the events.
+import {
+  counts,
+  isDone,
+  matchesStatus,
+  priorityCounts,
+  sessionKey,
+  STATUS_NAME,
+  STATUSES,
+  TAG_COLORS,
+  scopesOf,
+  tagColor,
+  todoChecklist,
+  visibleTodos,
+  type AgentState,
+  type Filter,
+  type Priority,
+  type PriorityFilter,
+  type Session,
+  type Status,
+  type TagColor,
+  type TextField,
+  type Scope,
+  type Todo
+} from '../model'
+import { linkIcon, linkChip } from './links'
+import { esc, renderMarkdown } from './markdown'
+
+export { esc }
+
+type Colors = Readonly<Record<string, TagColor>>
+
+export const PRIORITY_NAME: Record<Priority | 'none', string> = {
+  high: 'High',
+  med: 'Medium',
+  low: 'Low',
+  none: 'No priority'
+}
+
+export const PRIORITY_COLOR: Record<Priority, TagColor> = { high: 'red', med: 'orange', low: 'blue' }
+export const STATUS_COLOR: Record<Status, TagColor> = {
+  backlog: 'gray',
+  ready: 'blue',
+  doing: 'yellow',
+  review: 'purple',
+  done: 'green'
+}
+
+export function ago(at: number, now: number): string {
+  const minutes = Math.floor(Math.max(0, now - at) / 60_000)
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes}m ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h ago`
+  const days = Math.floor(hours / 24)
+  if (days < 30) return `${days}d ago`
+  return new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
+/** `#a #b` or `a, b` → lower-cased tags, each once. */
+export const parseTagInput = (text: string): string[] => [
+  ...new Set(text.split(/[\s,]+/).map((t) => t.replace(/^#+/, '').toLowerCase()).filter(Boolean))
+]
+
+const CHECK_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.6 6.3 5 8.6l4.4-5"/></svg>'
+const X_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 3.5l5 5m0-5-5 5"/></svg>'
+const icon16 = (paths: string): string => `<svg viewBox="0 0 16 16" aria-hidden="true">${paths}</svg>`
+export const COPY = icon16('<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h.5"/>')
+/** The check a copy button shows once it has copied. */
+export const COPIED = icon16('<path d="M3.5 8.4 6.6 11.5 12.5 4.8"/>')
+
+/** A copy's outcome while its feedback shows. */
+export type Copied = 'ok' | 'failed' | null
+
+/** Its idle label and its "Copied" share one place and crossfade; `label` is trusted HTML. */
+function copyButton(action: string, className: string, title: string, label: string, copied: Copied): string {
+  const state = copied === 'ok' ? ' is-copied' : copied === 'failed' ? ' is-failed' : ''
+  const done = copied === 'failed' ? 'Copy failed' : `${COPIED}Copied`
+  return `<button class="${className} copy-btn${state}" type="button" data-action="${action}" title="${esc(title)}" aria-label="${esc(title)}"><span class="copy-idle">${label}</span><span class="copy-done" aria-hidden="true">${done}</span></button>`
+}
+
+/** The to-do's address in the details; a click copies it. */
+export const refChipHtml = (ref: string, copied: Copied): string =>
+  ref ? copyButton('copy-ref', 'ref-chip', `Copy ${ref}`, esc(ref), copied) : ''
+
+const refHtml = (todo: Todo, className: string): string => (todo.ref ? `<span class="${className}">${esc(todo.ref)}</span>` : '')
+
+/** One drawing for every status; app.css shows its ring, pie, fill and tick per data-status. */
+const STATUS_ICON =
+  '<svg viewBox="0 0 14 14" aria-hidden="true"><circle class="s-ring" cx="7" cy="7" r="6" pathLength="24"/><circle class="s-pie" cx="7" cy="7" r="1.75" pathLength="100" transform="rotate(-90 7 7)"/><circle class="s-fill" cx="7" cy="7" r="6.6"/><path class="s-tick" d="M4.5 7.2 6.2 8.8 9.6 5.3" pathLength="1"/></svg>'
+
+/** The only control on a row or card that changes status. */
+function statusIcon(todo: Todo): string {
+  const state = isDone(todo) ? 'true' : todo.status === 'doing' || todo.status === 'review' ? 'mixed' : 'false'
+  return `<button class="status-icon" type="button" role="checkbox" aria-checked="${state}" data-status="${todo.status}" aria-label="${esc(todo.title)}" title="${STATUS_NAME[todo.status]}: click to mark ${isDone(todo) ? 'ready' : 'done'}" data-action="toggle" data-id="${esc(todo.id)}">${STATUS_ICON}</button>`
+}
+
+export const labelHtml = (tag: string, colors: Colors): string =>
+  `<span class="label" data-color="${tagColor(tag, colors)}">${esc(tag)}</span>`
+
+export const priorityChip = (priority: Priority | null): string =>
+  priority
+    ? `<span class="chip" data-color="${PRIORITY_COLOR[priority]}">${PRIORITY_NAME[priority]}</span>`
+    : '<span class="chip-none">—</span>'
+
+export function progressHtml(todo: Todo): string {
+  const { done, total } = todoChecklist(todo)
+  if (total === 0) return ''
+  return `<span class="progress${done === total ? ' is-complete' : ''}" title="${done} of ${total} checklist items done">${CHECK_ICON}${done}/${total}</span>`
+}
+
+const labelsHtml = (todo: Todo, colors: Colors): string =>
+  todo.tags.length ? `<span class="labels">${todo.tags.map((t) => labelHtml(t, colors)).join('')}</span>` : ''
+
+function linksHtml(todo: Todo, max: number): string {
+  if (todo.links.length === 0) return ''
+  const shown = todo.links.slice(0, max).map((href) => linkChip(href, 'short')).join('')
+  const more = todo.links.length - max
+  return `<span class="links">${shown}${more > 0 ? `<span class="more" title="${more} more in the details">+${more}</span>` : ''}</span>`
+}
+
+/** A small rounded square, so a project never reads as a label. */
+export const projectMark = (name: string): string =>
+  `<span class="project" data-color="${tagColor(name.toLowerCase(), {})}"><span class="dot"></span></span>`
+
+export const projectChip = (name: string): string =>
+  `<span class="project" data-color="${tagColor(name.toLowerCase(), {})}" title="Project: ${esc(name)}"><span class="dot"></span>${esc(name)}</span>`
+
+/** Agents the Start menu offers, `omp` first. */
+export const AGENTS = ['omp', 'claude', 'codex', 'opencode', 'cursor'] as const
+export type Agent = (typeof AGENTS)[number]
+const AGENT_NAME: Record<Agent, string> = { omp: 'omp', claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', cursor: 'Cursor' }
+export function agentName(agent: string | null): string {
+  const known = AGENTS.find((a) => a === agent)
+  return known ? AGENT_NAME[known] : agent || 'Agent'
+}
+
+type SessionState = AgentState | 'idle'
+const STATE_NAME: Record<SessionState, string> = {
+  working: 'Working',
+  blocked: 'Blocked',
+  waiting: 'Waiting for you',
+  done: 'Done',
+  idle: 'Not running'
+}
+const stateOf = (s: Session): SessionState => s.state ?? 'idle'
+
+const whereOf = (w: { workspace: string; branch: string | null }): string =>
+  w.branch && w.branch !== w.workspace ? `${w.workspace} · ${w.branch}` : w.workspace
+
+export const agentDot = (s: Session): string => `<span class="agent-dot is-${stateOf(s)}" aria-hidden="true"></span>`
+
+/** The newest session; a span inside a row's title button (clicks still route by data-action), a button on cards. */
+export function sessionChip(todo: Todo, tag: 'span' | 'button'): string {
+  const s = todo.sessions[0]
+  if (!s) return ''
+  const type = tag === 'button' ? ' type="button"' : ''
+  const title = `${agentName(s.agent)}: ${STATE_NAME[stateOf(s)]} in ${whereOf(s)}. Click to open.`
+  return `<${tag} class="session-chip"${type} data-action="session-open" data-id="${esc(todo.id)}" data-key="${esc(sessionKey(s))}" title="${esc(title)}">${agentDot(s)}<span class="session-agent">${esc(agentName(s.agent))}</span><span class="session-where">· ${esc(s.workspace)}</span></${tag}>`
+}
+
+/** `leaving`: ticked done a moment ago, still shown where it was. */
+function rowHtml(todo: Todo, colors: Colors, showProject: boolean, leaving: boolean): string {
+  const id = esc(todo.id)
+  const name = PRIORITY_NAME[todo.priority ?? 'none']
+  const project = showProject && todo.project ? projectChip(todo.project) : ''
+  return `<div class="row${isDone(todo) ? ' is-done' : ''}${leaving ? ' is-leaving' : ''}" draggable="true" data-drag-id="${id}">
+  ${statusIcon(todo)}
+  <button class="title" type="button" data-action="open" data-id="${id}" title="Open details"><span class="title-text">${esc(todo.title)}</span>${sessionChip(todo, 'span')}${project}${labelsHtml(todo, colors)}${progressHtml(todo)}</button>${linksHtml(todo, 1)}${refHtml(todo, 'row-ref')}
+  <button class="prio" type="button" data-action="cycle" data-id="${id}" aria-label="Priority ${name}, change" title="Priority: ${name} (click to change)"${isDone(todo) ? ' disabled' : ''}>${priorityChip(todo.priority)}</button>
+</div>`
+}
+
+/** To-dos ticked done a moment ago (id → the status they had) stay in place until app.ts lets them go. */
+export type Leaving = ReadonlyMap<string, Status>
+
+/** Places leaving to-dos under the status they had; the others are returned as they are. */
+const placed = (todos: readonly Todo[], leaving: Leaving): Todo[] =>
+  todos.map((t) => {
+    const from = leaving.get(t.id)
+    return from && isDone(t) ? { ...t, status: from, doneAt: null } : t
+  })
+
+export type Layout = 'list' | 'board'
+
+const LIST_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01"/></svg>'
+const BOARD_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="3.5" height="11" rx="1"/><rect x="6.25" y="2.5" width="3.5" height="7" rx="1"/><rect x="10.5" y="2.5" width="3.5" height="9" rx="1"/></svg>'
+const REFRESH_ICON = icon16('<path d="M13.5 8a5.5 5.5 0 1 1-5.5-5.5c1.54 0 3.02.61 4.12 1.68L13.5 5.5"/><path d="M13.5 2.5v3h-3"/>')
+
+/** The Refresh button: hidden unless to-dos live in files; `busy` spins while it reads them. */
+export type Refresh = 'off' | 'idle' | 'busy'
+
+/** Bar and legend order. */
+const SUMMARY_ORDER = ['done', 'review', 'doing', 'ready', 'backlog'] as const
+
+/** Progress: a bar split by status, `n of m done`, and a legend of the non-empty statuses. */
+export function summaryHtml(todos: readonly Todo[]): string {
+  const n = counts(todos)
+  const present = SUMMARY_ORDER.filter((s) => n[s] > 0)
+  const segments = present.map((s) => `<span class="seg" data-status="${s}" data-n="${n[s]}"></span>`).join('')
+  const percent = n.all ? Math.round((n.done / n.all) * 100) : 0
+  const text = n.all ? `${n.done} of ${n.all} done · ${percent}%` : 'Nothing to do yet'
+  const legend = present
+    .map(
+      (s) =>
+        `<span class="legend-item" data-status="${s}" title="${n[s]} ${STATUS_NAME[s].toLowerCase()}"><span class="legend-dot" aria-hidden="true"></span>${n[s]}<span class="sr-only"> ${STATUS_NAME[s].toLowerCase()}</span></span>`
+    )
+    .join('')
+  return `<div class="summary">
+  <div class="bar" role="progressbar" aria-label="Done" aria-valuemin="0" aria-valuemax="${n.all}" aria-valuenow="${n.done}" aria-valuetext="${n.done} of ${n.all} done">${segments}</div>
+  <p class="summary-line"><span>${text}</span>${legend ? `<span class="legend">${legend}</span>` : ''}</p>
+</div>`
+}
+
+export function headerHtml(
+  todos: readonly Todo[],
+  appearance: 'light' | 'auto',
+  searching: boolean,
+  title = '<h1>To-dos</h1>',
+  layout: Layout | null = null,
+  refresh: Refresh = 'off'
+): string {
+  const themeLabel = appearance === 'light' ? 'Match Orca theme' : 'Always light'
+  const themeIcon =
+    appearance === 'light'
+      ? '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/></svg>'
+      : '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 9.6A5.5 5.5 0 0 1 6.4 2.5a5.5 5.5 0 1 0 7.1 7.1z"/></svg>'
+  const next = layout === 'list' ? 'board' : 'list'
+  const toggleLabel = next === 'board' ? 'Board view' : 'List view'
+  const toggle =
+    layout === null
+      ? ''
+      : `\n  <button class="icon-btn" type="button" data-action="layout" data-value="${next}" aria-label="${toggleLabel}" title="${toggleLabel}">${next === 'board' ? BOARD_ICON : LIST_ICON}</button>`
+  const busy = refresh === 'busy'
+  const reload =
+    refresh === 'off'
+      ? ''
+      : `\n  <button class="icon-btn refresh${busy ? ' is-busy' : ''}" type="button" data-action="refresh" aria-label="Reload from files" title="Reload the to-dos from their .md files"${busy ? ' aria-busy="true"' : ''}>${REFRESH_ICON}</button>`
+  return `<div class="head-text">${title}</div>
+<div class="head-actions">${reload}${toggle}
+  <button class="icon-btn${searching ? ' is-on' : ''}" type="button" data-action="search" aria-label="Search" title="Search (/)"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg></button>
+  <button class="icon-btn" type="button" data-action="theme" aria-label="${themeLabel}" title="${themeLabel}">${themeIcon}</button>
+</div>
+${summaryHtml(todos)}`
+}
+
+/** Counts ignore the priority filter. */
+export function tabsHtml(todos: readonly Todo[], current: Filter): string {
+  const n = counts(todos)
+  return (['active', 'backlog', 'done', 'all'] as const)
+    .map(
+      (f) =>
+        `<button class="tab" type="button" role="tab" aria-selected="${f === current}" data-action="filter" data-value="${f}">${f[0].toUpperCase()}${f.slice(1)}<span class="n">${n[f]}</span></button>`
+    )
+    .join('')
+}
+
+/** Empty when no priority filter is on. */
+export function filterNoteHtml(shown: number, total: number, priority: PriorityFilter): string {
+  if (priority === 'any') return ''
+  return `<span>Only <strong>${esc(PRIORITY_NAME[priority])}</strong> · ${shown} of ${total}</span><button class="text-btn" type="button" data-action="clear-priority">Clear filter</button>`
+}
+
+export function priorityItems(todos: readonly Todo[], current: Filter): MenuItem[] {
+  const inTab = priorityCounts(todos.filter((t) => matchesStatus(t, current)))
+  return [
+    { value: 'any', label: 'Any priority' },
+    ...(['high', 'med', 'low', 'none'] as const).map((p) => ({
+      value: p,
+      label: PRIORITY_NAME[p],
+      hint: String(inTab[p]),
+      mark: `<span class="menu-dot" data-color="${p === 'none' ? 'gray' : PRIORITY_COLOR[p]}"></span>`
+    }))
+  ]
+}
+
+/** Counts follow the current tab; a chosen level shows as its pill. */
+export function priorityMenuHtml(
+  todos: readonly Todo[],
+  current: Filter,
+  priority: PriorityFilter,
+  open: boolean,
+  active: number
+): string {
+  const label =
+    priority === 'any'
+      ? 'Priority'
+      : `<span class="chip" data-color="${priority === 'none' ? 'gray' : PRIORITY_COLOR[priority]}">${PRIORITY_NAME[priority]}</span>`
+  return menuHtml('priority', label, priorityItems(todos, current), priority, open, active, `priority${priority === 'any' ? '' : ' is-on'}`, 'Priority filter')
+}
+
+const empty = (title: string, hint: string): string =>
+  `<div class="empty"><p class="empty-title">${esc(title)}</p><p class="empty-hint">${esc(hint)}</p></div>`
+
+/** Grouped by status once there is more than one; each group is a drop zone. */
+export function listHtml(
+  todos: readonly Todo[],
+  current: Filter,
+  query: string,
+  priority: PriorityFilter,
+  colors: Colors,
+  showProject = true,
+  leaving: Leaving = new Map()
+): string {
+  const shown = visibleTodos(placed(todos, leaving), current, query, priority)
+  if (shown.length === 0) {
+    const q = query.trim()
+    if (q) return empty('No matches', `Nothing matches “${q}”.`)
+    if (priority !== 'any') {
+      const what = priority === 'none' ? 'without a priority' : `with ${PRIORITY_NAME[priority]} priority`
+      return empty(`No to-dos ${what}`, 'Clear the filter to see the rest.')
+    }
+    if (current === 'done') return empty('Nothing done yet', 'Finished to-dos show up here.')
+    if (current === 'backlog') return empty('Backlog is empty', 'Ideas and later work wait here until they are ready.')
+    return empty('All clear', 'Add one above — try “Fix login #auth !high +project”.')
+  }
+  const byId = new Map(todos.map((t) => [t.id, t]))
+  const groups = (['review', 'doing', 'ready', 'backlog', 'done'] as const)
+    .map((status) => ({ status, items: shown.filter((t) => t.status === status) }))
+    .filter((g) => g.items.length > 0)
+  const titled = groups.length > 1
+  return groups
+    .map((g) => {
+      const rows = g.items.map((t) => {
+        const real = byId.get(t.id) ?? t
+        return rowHtml(real, colors, showProject, real !== t)
+      })
+      return `${titled ? `<div class="group" data-color="${STATUS_COLOR[g.status]}"><span class="dot"></span>${STATUS_NAME[g.status]}<span class="n">${g.items.length}</span></div>` : ''}<div class="group-items" data-drop-status="${g.status}">${rows.join('')}</div>`
+    })
+    .join('')
+}
+
+/** Title; then project, priority and labels; then a quiet line of progress, links and the agent session. */
+function cardHtml(todo: Todo, colors: Colors, showProject: boolean, leaving: boolean): string {
+  const id = esc(todo.id)
+  const meta = [
+    showProject && todo.project ? projectChip(todo.project) : '',
+    todo.priority ? priorityChip(todo.priority) : '',
+    labelsHtml(todo, colors)
+  ].join('')
+  const foot = [progressHtml(todo), linksHtml(todo, 2), sessionChip(todo, 'button')].join('')
+  return `<article class="card${isDone(todo) ? ' is-done' : ''}${leaving ? ' is-leaving' : ''}" draggable="true" data-drag-id="${id}" data-action="open" data-id="${id}" tabindex="0">
+  <div class="card-head">${statusIcon(todo)}<p class="card-title"><span>${esc(todo.title)}</span></p>${refHtml(todo, 'card-ref')}</div>${meta ? `<div class="card-meta">${meta}</div>` : ''}${foot ? `<div class="card-foot">${foot}</div>` : ''}
+</article>`
+}
+
+export function boardHtml(
+  todos: readonly Todo[],
+  query: string,
+  priority: PriorityFilter,
+  colors: Colors,
+  showProject = true,
+  leaving: Leaving = new Map()
+): string {
+  const shown = visibleTodos(placed(todos, leaving), 'all', query, priority)
+  const byId = new Map(todos.map((t) => [t.id, t]))
+  return STATUSES.map((status) => {
+    const items = shown.filter((t) => t.status === status)
+    const cards = items.map((t) => {
+      const real = byId.get(t.id) ?? t
+      return cardHtml(real, colors, showProject, real !== t)
+    })
+    return `<section class="column" aria-label="${STATUS_NAME[status]}">
+  <header class="column-head" data-color="${STATUS_COLOR[status]}"><span class="dot"></span>${STATUS_NAME[status]}<span class="n">${items.length}</span></header>
+  <div class="column-items" data-drop-status="${status}">${cards.join('') || '<p class="column-empty">Drop here</p>'}</div>
+</section>`
+  }).join('')
+}
+
+const WORKSPACE_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="m5 6.5 1.75 1.5L5 9.5M8.5 10H11"/></svg>'
+const NO_PROJECT_MARK = '<span class="project is-none"><span class="dot"></span></span>'
+
+/** Each item leads with its mark and shows its open count. */
+export function scopeItems(todos: readonly Todo[], scope: Scope): MenuItem[] {
+  const { projects, repos, workspaces, noProject } = scopesOf(todos)
+  const projectItems: MenuItem[] = projects.map((p) => ({
+    value: `project:${p.name}`,
+    label: p.name,
+    group: 'Projects',
+    hint: String(p.open),
+    mark: projectMark(p.name)
+  }))
+  // Keep the focused scope listed after its last to-do is gone.
+  if (scope.startsWith('project:') && !projectItems.some((i) => i.value === scope)) {
+    const name = scope.slice('project:'.length)
+    projectItems.push({ value: scope, label: name, group: 'Projects', hint: '0', mark: projectMark(name) })
+  }
+  if (projectItems.length) projectItems.push({ value: 'none', label: 'No project', group: 'Projects', hint: String(noProject), mark: NO_PROJECT_MARK })
+  const repoMark = linkIcon('repo')
+  const repoItems: MenuItem[] = repos.map((r) => ({ value: `repo:${r.name}`, label: r.name, group: 'Repositories', hint: String(r.open), mark: repoMark }))
+  if (scope.startsWith('repo:') && !repoItems.some((i) => i.value === scope)) {
+    repoItems.push({ value: scope, label: scope.slice('repo:'.length), group: 'Repositories', hint: '0', mark: repoMark })
+  }
+  const workspaceItems: MenuItem[] = workspaces.map((w) => ({
+    value: `workspace:${w.id}`,
+    label: w.name,
+    group: 'Workspaces',
+    hint: String(w.open),
+    mark: WORKSPACE_ICON
+  }))
+  if (scope.startsWith('workspace:') && !workspaceItems.some((i) => i.value === scope)) {
+    workspaceItems.push({ value: scope, label: 'Workspace', group: 'Workspaces', hint: '0', mark: WORKSPACE_ICON })
+  }
+  const open = todos.filter((t) => !isDone(t)).length
+  return [{ value: 'all', label: 'All work', hint: String(open) }, ...projectItems, ...repoItems, ...workspaceItems]
+}
+
+export function scopePickerHtml(todos: readonly Todo[], scope: Scope, open = false, active = -1): string {
+  const items = scopeItems(todos, scope)
+  const label = items.find((i) => i.value === scope)?.label ?? (scope === 'none' ? 'No project' : 'All work')
+  return menuHtml('scope', esc(label), items, scope, open, active, 'scope', 'Focus on a project, repository or workspace')
+}
+
+/** `mark`: trusted HTML before the label, a dot or an icon. */
+export type MenuItem = { value: string; label: string; group?: string; hint?: string; mark?: string }
+
+const CHEVRON_ICON = '<svg class="menu-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m5 6.5 3 3 3-3"/></svg>'
+const TICK_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg>'
+
+/** A floating listbox; `active` is the keyboard-highlighted index, -1 for none; `empty` shows when there are no items. Once one item has a mark, every item gets a mark slot so labels line up. */
+export function menuListHtml(name: string, items: readonly MenuItem[], current: string, active: number, empty = ''): string {
+  let group: string | undefined
+  const marked = items.some((i) => i.mark)
+  const rows = items.map((item, i) => {
+    const heading = item.group && item.group !== group ? `<div class="menu-group" role="presentation">${esc(item.group)}</div>` : ''
+    group = item.group
+    const on = item.value === current
+    const mark = marked ? `<span class="menu-mark" aria-hidden="true">${item.mark ?? ''}</span>` : ''
+    const hint = item.hint ? `<span class="menu-hint">${esc(item.hint)}</span>` : ''
+    return `${heading}<button class="menu-item${i === active ? ' is-active' : ''}" type="button" role="option" tabindex="-1" aria-selected="${on}" data-action="menu-pick" data-menu="${esc(name)}" data-value="${esc(item.value)}"><span class="menu-tick">${on ? TICK_ICON : ''}</span>${mark}<span class="menu-label">${esc(item.label)}</span>${hint}</button>`
+  })
+  if (rows.length === 0 && empty) return `<div class="menu-list" role="listbox"><div class="menu-empty">${esc(empty)}</div></div>`
+  return `<div class="menu-list" role="listbox">${rows.join('')}</div>`
+}
+
+/** A trigger button and, when open, its list. Clicks: `menu` (toggle, value = name) and `menu-pick` (data-menu, data-value). */
+export function menuHtml(
+  name: string,
+  labelHtml: string,
+  items: readonly MenuItem[],
+  current: string,
+  open: boolean,
+  active: number,
+  className = '',
+  ariaLabel = '',
+  empty = ''
+): string {
+  const n = esc(name)
+  const aria = ariaLabel ? ` aria-label="${esc(ariaLabel)}"` : ''
+  return `<div class="menu${className ? ` ${className}` : ''}" data-menu="${n}"><button class="menu-button" type="button" data-action="menu" data-value="${n}" aria-haspopup="listbox" aria-expanded="${open}"${aria}><span class="menu-button-label">${labelHtml}</span>${CHEVRON_ICON}</button>${open ? menuListHtml(name, items, current, active, empty) : ''}</div>`
+}
+
+export function footHtml(done: number, confirming: boolean): string {
+  if (done === 0) return ''
+  const noun = done === 1 ? 'to-do' : 'to-dos'
+  if (confirming) {
+    return `<span class="confirm-text">Delete ${done} done ${noun}?</span>
+<span class="confirm-actions"><button class="text-btn" type="button" data-action="clear-cancel">Cancel</button><button class="text-btn danger" type="button" data-action="clear-confirm">Delete</button></span>`
+  }
+  return `<span class="muted">${done} done</span><button class="text-btn" type="button" data-action="clear">Clear done</button>`
+}
+
+/** app.ts fills in the editable parts. */
+export function detailsHtml(todo: Todo, mode: 'panel' | 'board'): string {
+  const nav =
+    mode === 'panel'
+      ? '<button class="back" type="button" data-action="close" title="Back to the list (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>To-dos</button>'
+      : '<button class="icon-btn close" type="button" data-action="close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>'
+  return `<div class="d-nav">${nav}<span id="d-ref" class="d-ref"></span></div>
+<textarea id="d-title" class="d-title" aria-label="Title" maxlength="300" rows="1" spellcheck="false">${esc(todo.title)}</textarea>
+<div id="d-description" class="md-field" data-field="description"></div>
+<div class="props">
+  <div class="prop"><span class="prop-name">Status</span><span class="prop-value chips" id="d-status" role="radiogroup" aria-label="Status"></span></div>
+  <div class="prop"><span class="prop-name">Priority</span><span class="prop-value chips" id="d-priority" role="radiogroup" aria-label="Priority"></span></div>
+  <div class="prop"><span class="prop-name">Project</span><span class="prop-value project-edit"><span id="d-project-dot"></span><input id="d-project" class="tag-add project-input" autocomplete="off" role="combobox" aria-autocomplete="list" aria-label="Project" placeholder="Add to a project" maxlength="60" /><span id="d-project-menu" class="project-menu"></span></span></div>
+  <div class="prop prop-top"><span class="prop-name">Labels</span><span class="prop-value labels-edit"><span id="d-labels" class="labels"></span><input id="d-tag-add" class="tag-add" aria-label="Add a label" placeholder="Add label" maxlength="40" /></span></div>
+  <div id="d-palette"></div>
+  <div class="prop prop-top"><span class="prop-name">Links</span><span class="prop-value links-edit"><span id="d-links" class="links"></span><input id="d-link-add" class="tag-add link-add" aria-label="Add a link" placeholder="Paste a link or owner/repo#123" /></span></div>
+  <div class="prop prop-top"><span class="prop-name">Agent</span><div class="prop-value agent-edit" id="d-agent"></div></div>
+  <div id="d-dates"></div>
+</div>
+<section class="d-notes"><h2 class="d-section">Notes</h2><div id="d-notes" class="md-field" data-field="notes"></div></section>
+<div class="d-foot"><button class="text-btn danger" type="button" data-action="delete" data-id="${esc(todo.id)}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/></svg>Delete to-do</button></div>`
+}
+
+export function detailsStatusHtml(todo: Todo): string {
+  return STATUSES.map((s) => {
+    const on = todo.status === s
+    return `<button class="chip${on ? '' : ' is-off'}" type="button" role="radio" aria-checked="${on}" data-color="${STATUS_COLOR[s]}" data-action="set-status" data-value="${s}">${STATUS_NAME[s]}</button>`
+  }).join('')
+}
+
+export function detailsPriorityHtml(todo: Todo): string {
+  return (['high', 'med', 'low', 'none'] as const)
+    .map((p) => {
+      const on = (todo.priority ?? 'none') === p
+      const color = p === 'none' ? 'gray' : PRIORITY_COLOR[p]
+      return `<button class="chip${on ? '' : ' is-off'}" type="button" role="radio" aria-checked="${on}" data-color="${color}" data-action="set-priority" data-value="${p}">${p === 'none' ? 'None' : PRIORITY_NAME[p]}</button>`
+    })
+    .join('')
+}
+
+export function markdownViewHtml(field: TextField, markdown: string): string {
+  const prompt = field === 'description' ? 'Add a description…' : 'Add notes…'
+  if (!markdown.trim()) {
+    return `<button class="md-empty" type="button" data-action="edit-field" data-field="${field}">${prompt}</button>`
+  }
+  return `<div class="md" data-action="edit-field" data-field="${field}" title="Click to edit">${renderMarkdown(markdown, field)}</div>`
+}
+
+export function detailsLinksHtml(todo: Todo): string {
+  return todo.links
+    .map(
+      (href) =>
+        `<span class="link-item">${linkChip(href, 'full')}<button class="label-x" type="button" data-action="link-remove" data-href="${esc(href)}" aria-label="Remove link">${X_ICON}</button></span>`
+    )
+    .join('')
+}
+
+export function detailsLabelsHtml(todo: Todo, colors: Colors, paletteFor: string | null): string {
+  return todo.tags
+    .map((tag) => {
+      const t = esc(tag)
+      return `<span class="label${paletteFor === tag ? ' is-picking' : ''}" data-color="${tagColor(tag, colors)}"><button class="label-name" type="button" data-action="tag-palette" data-tag="${t}" title="Change colour">${t}</button><button class="label-x" type="button" data-action="tag-remove" data-tag="${t}" aria-label="Remove label ${t}">${X_ICON}</button></span>`
+    })
+    .join('')
+}
+
+export function paletteHtml(tag: string, current: TagColor): string {
+  const swatches = TAG_COLORS.map(
+    (c) =>
+      `<button class="swatch${c === current ? ' is-on' : ''}" type="button" data-color="${c}" data-action="tag-color" data-tag="${esc(tag)}" data-value="${c}" aria-label="${c}" title="${c}"></button>`
+  ).join('')
+  return `<div class="palette" role="group" aria-label="Colour for ${esc(tag)}">${swatches}</div>`
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** Local time as `3 Dec 2026, 00:12`. */
+export function exactTime(at: number): string {
+  const d = new Date(at)
+  const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${time}`
+}
+
+const dateProp = (name: string, at: number, now: number): string =>
+  `<div class="prop"><span class="prop-name">${name}</span><span class="prop-value muted"><time datetime="${new Date(at).toISOString()}" title="${exactTime(at)}">${ago(at, now)}</time></span></div>`
+
+/** Updated shows only when it is a minute or more from both created and completed. */
+export function detailsDatesHtml(todo: Todo, now: number): string {
+  const apart = (at: number | null): boolean => at === null || Math.abs(todo.updatedAt - at) >= 60_000
+  return [
+    dateProp('Created', todo.createdAt, now),
+    apart(todo.createdAt) && apart(todo.doneAt) ? dateProp('Updated', todo.updatedAt, now) : '',
+    todo.doneAt === null ? '' : dateProp('Completed', todo.doneAt, now)
+  ].join('')
+}
+
+export type WorkspaceOption = { id: string; name: string; branch: string | null }
+export type PastSession = { sessionId: string; agent: string; title: string; updatedAt: number; running: boolean }
+/** An agent with a terminal, from `agents.running`. */
+export type RunningAgent = { terminalId: string; agent: string | null; title: string | null; state: AgentState; workspace: string; branch: string | null }
+/** What the last send said; `leaving` while it fades out. */
+export type SendNote = { text: string; error: boolean; leaving: boolean }
+
+/** What the Agent section shows besides the to-do; null lists are still loading. */
+export type AgentPanel = {
+  workspaces: readonly WorkspaceOption[] | null
+  workspaceId: string | null
+  agent: Agent
+  starting: boolean
+  recent: readonly PastSession[] | null
+  menu: { name: string; active: number } | null
+  running: readonly RunningAgent[] | null
+  sending: boolean
+  note: SendNote | null
+  copied: Copied
+}
+
+export const workspaceItems = (workspaces: readonly WorkspaceOption[]): MenuItem[] =>
+  workspaces.map((w) => ({ value: w.id, label: w.name, ...(w.branch && w.branch !== w.name ? { hint: w.branch } : {}) }))
+
+export const agentItems = (): MenuItem[] => AGENTS.map((a) => ({ value: a, label: agentName(a) }))
+
+/** Past sessions not linked yet. */
+export const recentItems = (todo: Todo, recent: readonly PastSession[], now: number): MenuItem[] =>
+  recent
+    .filter((r) => !todo.sessions.some((s) => s.sessionId === r.sessionId))
+    .map((r) => ({
+      value: r.sessionId,
+      label: r.title.trim() || 'Untitled session',
+      hint: `${agentName(r.agent)} · ${r.running ? 'running' : ago(r.updatedAt, now)}`
+    }))
+
+/** Each running agent by name, where it runs and its live state. */
+export const runningItems = (running: readonly RunningAgent[]): MenuItem[] =>
+  running.map((a) => ({
+    value: a.terminalId,
+    label: agentName(a.agent),
+    hint: whereOf(a),
+    mark: `<span class="agent-dot is-${a.state}"></span>`
+  }))
+
+const PLAY_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.8v8.4L12 8z"/></svg>'
+const LINK_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7l-.8.8M9.2 6.8a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 3.7 3.7l.8-.8"/></svg>'
+const SEND_ICON = icon16('<path d="M2.5 8h8.5M7.5 4.5 11 8l-3.5 3.5M13.5 3.5v9"/>')
+
+/** Linked sessions; Start (agent, workspace) and Link a past session; then Send to session and Copy for agent. */
+export function detailsAgentHtml(todo: Todo, p: AgentPanel, now: number): string {
+  const id = esc(todo.id)
+  const sessions = todo.sessions.length
+    ? `<ul class="sessions">${todo.sessions
+        .map((s) => {
+          const key = esc(sessionKey(s))
+          const agent = esc(agentName(s.agent))
+          return `<li class="session">${agentDot(s)}<span class="session-text"><span class="session-head"><span class="session-agent">${agent}</span><span class="session-state">${STATE_NAME[stateOf(s)]}</span></span><span class="session-sub">${esc(whereOf(s))} · ${ago(s.at, now)}</span></span><button class="text-btn session-open" type="button" data-action="session-open" data-id="${id}" data-key="${key}">Open</button><button class="label-x" type="button" data-action="session-unlink" data-id="${id}" data-key="${key}" aria-label="Unlink the ${agent} session" title="Unlink">${X_ICON}</button></li>`
+        })
+        .join('')}</ul>`
+    : '<p class="agent-empty">No agent on this yet.</p>'
+  const open = (name: string): boolean => p.menu?.name === name
+  const active = (name: string): number => (p.menu?.name === name ? p.menu.active : -1)
+  const workspace = p.workspaces?.find((w) => w.id === p.workspaceId)
+  const workspaceLabel = workspace ? esc(workspace.name) : p.workspaces === null ? 'Loading…' : 'No workspace'
+  const items = workspaceItems(p.workspaces ?? [])
+  const start = `<div class="agent-start">${menuHtml('agent', esc(agentName(p.agent)), agentItems(), p.agent, open('agent'), active('agent'), 'agent-pick', 'Agent')}<span class="agent-in">in</span>${menuHtml('workspace', workspaceLabel, items, p.workspaceId ?? '', open('workspace'), active('workspace'), 'workspace-pick', 'Workspace', p.workspaces === null ? 'Loading…' : 'No workspaces open in Orca')}</div>`
+  const startButton = `<button class="start-btn" type="button" data-action="session-start" data-id="${id}"${p.starting || !workspace ? ' disabled' : ''}>${PLAY_ICON}${p.starting ? 'Starting…' : 'Start'}</button>`
+  const link = menuHtml(
+    'link-session',
+    `${LINK_ICON}Link a past session`,
+    recentItems(todo, p.recent ?? [], now),
+    '',
+    open('link-session'),
+    active('link-session'),
+    'link-pick',
+    'Link a past session',
+    p.recent === null ? 'Loading…' : 'No past sessions here'
+  )
+  const send = menuHtml(
+    'send-session',
+    `${SEND_ICON}${p.sending ? 'Sending…' : 'Send to session'}`,
+    runningItems(p.running ?? []),
+    '',
+    open('send-session'),
+    active('send-session'),
+    'send-pick',
+    'Send to a running agent',
+    p.running === null ? 'Loading…' : 'No agents running'
+  )
+  const copy = copyButton('copy-handoff', 'text-btn copy-handoff', 'Copy the to-do for an agent', `${COPY}Copy for agent`, p.copied)
+  const note = p.note
+    ? `<p class="send-note${p.note.error ? ' is-error' : ''}${p.note.leaving ? ' is-leaving' : ''}" role="status">${esc(p.note.text)}</p>`
+    : ''
+  return `${sessions}${start}<div class="agent-actions">${startButton}${link}</div><div class="agent-handoff">${send}${copy}</div>${note}`
+}

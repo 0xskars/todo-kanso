@@ -1,0 +1,35 @@
+<h1 align="center">Kanso</h1>
+
+<p align="center">A quiet to-do list, board and notes for <a href="https://orca.dev">Orca</a>.</p>
+
+<p align="center">
+  <a href="https://github.com/0xskars/todo-kanso/actions/workflows/ci.yml"><img src="https://github.com/0xskars/todo-kanso/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/0xskars/todo-kanso/releases/latest"><img src="https://img.shields.io/github/v/release/0xskars/todo-kanso?label=release&color=5b8def" alt="Latest release" /></a>
+  <img src="https://img.shields.io/badge/license-MIT-5b8def" alt="License: MIT" />
+</p>
+
+<p align="center">
+  <img src="images/board-dark.png" alt="Kanso board in Orca" width="960" />
+</p>
+
+## Features
+
+- **List or board**: Backlog → Ready → In progress → In review → Done, in the sidebar or its own tab; drag to move.
+- **Projects, labels, priority**: markdown descriptions, checklists, links to issues and PRs, search with `/`. [Quick add →](docs/guide.md#quick-add)
+- **Addresses**: every to-do gets one like `WEB-12`, so agents can find it. [CLI →](docs/guide.md#cli)
+- **Agent sessions**: start an agent on a to-do or let one claim it; its status follows the agent, one click jumps back.
+- **Notes pane**: quick markdown notes and `.md` files under your to-dos.
+- **File storage**: optionally keep each to-do as a `.md` file in its repo. [Format →](docs/guide.md#file-storage)
+- **Back and forward**: swipe, Cmd+[ / Cmd+], or the mouse buttons.
+
+## Install
+
+Get Kanso from [Orca plugins](https://orca.dev/plugins/0xskars/todo-kanso), or run:
+
+```sh
+orca plugin install 0xskars/todo-kanso
+```
+
+## License
+
+[MIT](LICENSE)

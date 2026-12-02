@@ -1,0 +1,149 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "todo-kanso",
+  "name": "Kanso",
+  "version": "0.1.0",
+  "description": "A to-do list and board for Orca.",
+  "author": {
+    "name": "0xskars"
+  },
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.274"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "todo-kanso",
+        "title": "Kanso",
+        "icon": "check",
+        "entry": "src/ui/panel.html"
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "board",
+        "title": "To-dos board",
+        "extensions": [
+          ".todos"
+        ],
+        "filenames": [
+          "To-dos"
+        ],
+        "entry": "src/ui/board.html"
+      }
+    ],
+    "newFiles": [
+      {
+        "id": "board",
+        "title": "Open To-dos board",
+        "extension": ".todos"
+      }
+    ],
+    "commands": [
+      {
+        "id": "kanso.toggleSidebar",
+        "title": "Kanso: Toggle sidebar",
+        "action": "sidebar.right.toggle"
+      },
+      {
+        "id": "kanso.refresh",
+        "title": "Kanso: Reload to-dos from files"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "open-count",
+        "text": "To-dos",
+        "icon": "check",
+        "tooltip": "Open to-dos",
+        "command": "kanso.toggleSidebar"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ],
+    "settings": [
+      {
+        "key": "notes.enabled",
+        "title": "Notes pane",
+        "description": "Show temporary notes and .md files under the to-dos in the sidebar.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "storage.mode",
+        "title": "Storage",
+        "description": "'files' writes each project's to-dos as .md under .kanso/todos in its repo.",
+        "type": "string",
+        "enum": [
+          "orca",
+          "files"
+        ],
+        "default": "orca"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "agent:launch"
+    },
+    {
+      "kind": "history:read"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "terminal:send"
+    }
+  ],
+  "cover": {
+    "path": "images/cover.png",
+    "alt": "Kanso: a quiet to-do list, board and notes for Orca, over its board"
+  },
+  "screenshots": [
+    {
+      "path": "images/board-dark.png",
+      "alt": "The board with five status columns, projects, labels, priorities and addresses",
+      "caption": "The board",
+      "theme": "dark"
+    },
+    {
+      "path": "images/board-light.png",
+      "alt": "The board with five status columns, projects, labels, priorities and addresses",
+      "caption": "The board",
+      "theme": "light"
+    },
+    {
+      "path": "images/sidebar-dark.png",
+      "alt": "The sidebar list with the notes pane, an open markdown note, and a to-do sent to a running agent",
+      "caption": "List, notes and agents",
+      "theme": "dark"
+    },
+    {
+      "path": "images/sidebar-light.png",
+      "alt": "The sidebar list with the notes pane, an open markdown note, and a to-do sent to a running agent",
+      "caption": "List, notes and agents",
+      "theme": "light"
+    }
+  ]
+}

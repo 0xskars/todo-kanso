@@ -1,0 +1,1438 @@
+// Controller for the panel and the board tab: renders view.ts and sends changes to the worker.
+import {
+  cyclePriority,
+  handoffText,
+  isAgentState,
+  isDone,
+  isStatus,
+  isTagColor,
+  matchesScope,
+  moveTodo,
+  normalizeLink,
+  parsePatch,
+  parseScope,
+  parseTagColors,
+  parseTodos,
+  scopesOf,
+  STORAGE_KEY,
+  TAG_COLORS_KEY,
+  tagColor,
+  toggleChecklistItem,
+  toggledStatus,
+  unlinkSession,
+  updateTodo,
+  visibleTodos,
+  type Filter,
+  type PriorityFilter,
+  type Scope,
+  type Status,
+  type TagColor,
+  type TextField,
+  type Todo
+} from '../model'
+import { MODE_SETTING } from '../todofile'
+import { copyText } from './clipboard'
+import { continueList, lineEndOffset } from './markdown'
+import {
+  AGENTS,
+  agentItems,
+  agentName,
+  boardHtml,
+  detailsAgentHtml,
+  detailsDatesHtml,
+  detailsHtml,
+  detailsLabelsHtml,
+  detailsLinksHtml,
+  detailsPriorityHtml,
+  detailsStatusHtml,
+  footHtml,
+  headerHtml,
+  listHtml,
+  markdownViewHtml,
+  paletteHtml,
+  parseTagInput,
+  filterNoteHtml,
+  menuListHtml,
+  priorityItems,
+  priorityMenuHtml,
+  projectMark,
+  scopeItems,
+  scopePickerHtml,
+  recentItems,
+  refChipHtml,
+  runningItems,
+  tabsHtml,
+  workspaceItems,
+  type Agent,
+  type Copied,
+  type Layout,
+  type MenuItem,
+  type PastSession,
+  type RunningAgent,
+  type SendNote,
+  type WorkspaceOption
+} from './view'
+import { back, canBack, canForward, currentId, forward, LIST, previous, prune, push, startHistory, type History } from './history'
+import type { NotesNav } from './notes'
+import { repaint } from './paint'
+import { navPane, type Pane } from './panes'
+import { startSwipe, swipeArmed, swipeDirection, swipeProgress, swipeWheel, type Direction } from './swipe'
+
+/** Links in typed text, and the first word that is not one. */
+function linksFrom(text: string): { urls: string[]; bad: string | null } {
+  const words = text.split(/\s+/).filter(Boolean)
+  const urls = words.flatMap((word) => normalizeLink(word) ?? [])
+  return { urls, bad: words.find((word) => !normalizeLink(word)) ?? null }
+}
+
+export type Mode = 'panel' | 'board'
+
+/** Persisted view preferences. */
+type Ui = { filter: Filter; appearance: 'light' | 'auto'; scope: Scope; layout: Layout; agent: Agent }
+const UI_KEY = 'ui'
+
+const fieldsOf = (value: unknown): Record<string, unknown> =>
+  typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
+
+function parseUi(value: unknown): Ui {
+  const r = fieldsOf(value)
+  return {
+    filter: r.filter === 'backlog' || r.filter === 'done' || r.filter === 'all' ? r.filter : 'active',
+    appearance: r.appearance === 'auto' ? 'auto' : 'light',
+    scope: parseScope(r.scope),
+    layout: r.layout === 'board' ? 'board' : 'list',
+    agent: AGENTS.find((a) => a === r.agent) ?? 'omp'
+  }
+}
+
+function parseWorkspaces(value: unknown): { workspaces: WorkspaceOption[]; focused: string | null } {
+  const r = fieldsOf(value)
+  const workspaces = (Array.isArray(r.workspaces) ? r.workspaces : []).flatMap((item: unknown): WorkspaceOption[] => {
+    const w = fieldsOf(item)
+    return typeof w.id === 'string' && typeof w.name === 'string'
+      ? [{ id: w.id, name: w.name, branch: typeof w.branch === 'string' ? w.branch : null }]
+      : []
+  })
+  return { workspaces, focused: typeof r.focused === 'string' ? r.focused : null }
+}
+
+function parseRecent(value: unknown): PastSession[] {
+  return (Array.isArray(value) ? value : []).flatMap((item: unknown): PastSession[] => {
+    const r = fieldsOf(item)
+    if (typeof r.sessionId !== 'string') return []
+    return [
+      {
+        sessionId: r.sessionId,
+        agent: typeof r.agent === 'string' ? r.agent : '',
+        title: typeof r.title === 'string' ? r.title : '',
+        updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : 0,
+        running: r.running === true
+      }
+    ]
+  })
+}
+
+function parseRunning(value: unknown): RunningAgent[] {
+  return (Array.isArray(value) ? value : []).flatMap((item: unknown): RunningAgent[] => {
+    const r = fieldsOf(item)
+    if (typeof r.terminalId !== 'string' || !isAgentState(r.state)) return []
+    return [
+      {
+        terminalId: r.terminalId,
+        agent: typeof r.agent === 'string' ? r.agent : null,
+        title: typeof r.title === 'string' ? r.title : null,
+        state: r.state,
+        workspace: typeof r.workspace === 'string' ? r.workspace : '',
+        branch: typeof r.branch === 'string' ? r.branch : null
+      }
+    ]
+  })
+}
+
+const parsePriority = (v: unknown): PriorityFilter =>
+  v === 'high' || v === 'med' || v === 'low' || v === 'none' ? v : 'any'
+
+function element<T extends HTMLElement>(selector: string, root: ParentNode = document): T {
+  const found = root.querySelector<T>(selector)
+  if (!found) throw new Error(`page markup is missing ${selector}`)
+  return found
+}
+
+const isTextField = (v: unknown): v is TextField => v === 'description' || v === 'notes'
+
+/** Typing goes to inputs, textareas and the markdown editor. */
+const isTyping = (el: EventTarget | null): boolean =>
+  el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || (el instanceof HTMLElement && el.isContentEditable)
+
+/** No wheel events for this long: the fingers rest or have lifted without momentum (see the swipe handler). */
+const SWIPE_IDLE_MS = 300
+const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent)
+
+/** Whether something under the pointer can still scroll horizontally that way; then the swipe is its. */
+function scrollsAlong(target: EventTarget | null, sign: number): boolean {
+  for (let el = target instanceof Element ? target : null; el; el = el.parentElement) {
+    if (el.scrollWidth <= el.clientWidth) continue
+    const overflow = getComputedStyle(el).overflowX
+    const scrollable = el === document.scrollingElement ? overflow !== 'hidden' && overflow !== 'clip' : overflow === 'auto' || overflow === 'scroll'
+    if (scrollable && (sign < 0 ? el.scrollLeft > 0 : el.scrollLeft + el.clientWidth < el.scrollWidth - 1)) return true
+  }
+  return false
+}
+
+/** `notes`: the panel's Notes pane, whose own back and forward get the swipes, keys and mouse buttons aimed at it. */
+export function startApp(mode: Mode, notes?: NotesNav): void {
+  const head = element('#head')
+  const errorBar = element('#error')
+  const detailsView = element('#details-view')
+  const addInput = element<HTMLInputElement>('#add')
+  const searchRow = element('#search-row')
+  const searchInput = element<HTMLInputElement>('#search')
+  const priorityMenu = element('#priority-menu')
+  const filterNote = element('#filter-note')
+  const board = element('#board')
+  // Panel only.
+  const listView = document.querySelector<HTMLElement>('#list-view')
+  const tabs = document.querySelector<HTMLElement>('#tabs')
+  const list = document.querySelector<HTMLElement>('#list')
+  const foot = document.querySelector<HTMLElement>('#foot')
+  // Board tab only.
+  const scrim = document.querySelector<HTMLElement>('#scrim')
+
+  let todos: Todo[] = []
+  let colors: Record<string, TagColor> = {}
+  let ui: Ui = parseUi(null)
+  let query = ''
+  /** Not persisted; resets on a new focus. */
+  let priority: PriorityFilter = 'any'
+  /** The open menu and its keyboard-highlighted item. */
+  let menu: { name: string; active: number } | null = null
+  let searching = false
+  /** Follows the current view of `history`. */
+  let selectedId: string | null = null
+  /** Back/forward through the list and details views. */
+  let history: History = startHistory()
+  let confirmingClear = false
+  let paletteTag: string | null = null
+  let editing: TextField | null = null
+  let caretLine: number | null = null
+  let saveTimer: ReturnType<typeof setTimeout> | undefined
+  /** In-flight writes; storage echoes wait for them. */
+  let pending = 0
+  let staleWhilePending = false
+  /** The Agent section's lists, loaded per details opening; null while loading. */
+  let workspaceList: { workspaces: WorkspaceOption[]; focused: string | null } | null = null
+  let recent: PastSession[] | null = null
+  /** The picked Start workspace; the focused one until then. */
+  let startIn: string | null = null
+  let startingId: string | null = null
+  /** Drops answers meant for an earlier details opening. */
+  let agentLoads = 0
+  /** The Send menu's agents, loaded each time it opens; null while loading. */
+  let running: RunningAgent[] | null = null
+  let sendingId: string | null = null
+  /** The last send's outcome, a quiet line that fades. */
+  let sendNote: SendNote | null = null
+  let noteTimer: ReturnType<typeof setTimeout> | undefined
+  /** Copy feedback in the details. */
+  let copied: { what: 'ref' | 'handoff'; result: Copied } | null = null
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined
+  /** `storage.mode` is `files`: Refresh shows and the hand-off names the to-do's file. */
+  let fileMode = false
+  let refreshing = false
+  /** The open to-do's .md path, asked once per id and ref (which name the file). */
+  let todoFile: { id: string; ref: string; file: Promise<string | null> } | null = null
+  /** To-dos just ticked done, still shown under the status they had (see `toggle`). */
+  const leaving = new Map<string, Status>()
+  const leaveTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+  const findTodo = (id: string | null | undefined): Todo | undefined => todos.find((t) => t.id === id)
+  const selected = (): Todo | undefined => findTodo(selectedId)
+
+  /** Last HTML per region, so unchanged regions are left alone. */
+  const drawn = new WeakMap<HTMLElement, string>()
+  function paint(el: HTMLElement, html: string): void {
+    if (drawn.get(el) === html) return
+    repaint(el, html)
+    drawn.set(el, html)
+  }
+
+  const scoped = (): Todo[] => todos.filter((t) => matchesScope(t, ui.scope))
+
+  const listFilter = (): Filter => (mode === 'board' || ui.layout === 'board' ? 'all' : ui.filter)
+  const projectInput = (): HTMLInputElement | null => detailsView.querySelector<HTMLInputElement>('#d-project')
+
+  function menuOf(name: string): { items: MenuItem[]; current: string } {
+    if (name === 'scope') return { items: scopeItems(todos, ui.scope), current: ui.scope }
+    if (name === 'link-session') {
+      const todo = selected()
+      return { items: todo ? recentItems(todo, recent ?? [], Date.now()) : [], current: '' }
+    }
+    if (name === 'send-session') return { items: runningItems(running ?? []), current: '' }
+    // Project suggestions, narrowed by what is typed.
+    const typed = (projectInput()?.value ?? '').trim().toLowerCase()
+    const items = scopesOf(todos)
+      .projects.filter((p) => p.name.toLowerCase().includes(typed))
+      .map((p) => ({ value: p.name, label: p.name }))
+    return { items, current: selected()?.project ?? '' }
+  }
+
+  function render(): void {
+    document.documentElement.dataset.appearance = ui.appearance
+    // Deleted to-dos leave the history; an open one goes back to the view before it.
+    const live = prune(history, (id) => Boolean(findTodo(id)))
+    if (live !== history) return navigate(live)
+    // Reopened, moved or deleted meanwhile: no longer held.
+    for (const id of leaving.keys()) {
+      const held = findTodo(id)
+      if (!held || !isDone(held)) release(id)
+    }
+    const inScope = scoped()
+    const showProject = !ui.scope.startsWith('project:')
+    const layout = mode === 'panel' ? ui.layout : null
+    const asBoard = mode === 'board' || ui.layout === 'board'
+    const scopeActive = menu?.name === 'scope' ? menu.active : null
+    const refresh = fileMode ? (refreshing ? 'busy' : 'idle') : 'off'
+    paint(head, headerHtml(inScope, ui.appearance, searching, scopePickerHtml(todos, ui.scope, scopeActive !== null, scopeActive ?? -1), layout, refresh))
+    searchRow.hidden = !searching
+    const todo = selected()
+    detailsView.hidden = !todo
+    if (scrim) scrim.hidden = !todo
+    if (todo) renderDetails(todo)
+    const filter = listFilter()
+    const priorityActive = menu?.name === 'priority' ? menu.active : null
+    paint(priorityMenu, priorityMenuHtml(inScope, filter, priority, priorityActive !== null, priorityActive ?? -1))
+    const note = filterNoteHtml(
+      visibleTodos(inScope, filter, query, priority).length,
+      visibleTodos(inScope, filter, query, 'any').length,
+      priority
+    )
+    paint(filterNote, note)
+    filterNote.hidden = note === ''
+    board.hidden = !asBoard
+    if (asBoard) paint(board, boardHtml(inScope, query, priority, colors, showProject, leaving))
+    if (listView && tabs && list && foot) {
+      listView.hidden = Boolean(todo)
+      tabs.hidden = asBoard
+      list.hidden = asBoard
+      if (todo) return
+      paint(tabs, tabsHtml(inScope, ui.filter))
+      paint(list, listHtml(inScope, ui.filter, query, priority, colors, showProject, leaving))
+      const footer = asBoard ? '' : footHtml(inScope.filter((t) => t.status === 'done').length, confirmingClear)
+      paint(foot, footer)
+      foot.hidden = footer === ''
+    }
+  }
+
+  function renderDetails(todo: Todo): void {
+    if (detailsView.dataset.id !== todo.id) {
+      detailsView.dataset.id = todo.id
+      detailsView.innerHTML = detailsHtml(todo, mode)
+      editing = null
+    }
+    const title = element<HTMLTextAreaElement>('#d-title', detailsView)
+    paint(element('#d-ref', detailsView), refChipHtml(todo.ref, copied?.what === 'ref' ? copied.result : null))
+    // Ready before a click on Copy for agent.
+    void fileFor(todo)
+    if (document.activeElement !== title && title.value !== todo.title) title.value = todo.title
+    autosize(title)
+    paint(element('#d-status', detailsView), detailsStatusHtml(todo))
+    paint(element('#d-priority', detailsView), detailsPriorityHtml(todo))
+    if (paletteTag && !todo.tags.includes(paletteTag)) paletteTag = null
+    paint(element('#d-labels', detailsView), detailsLabelsHtml(todo, colors, paletteTag))
+    paint(element('#d-links', detailsView), detailsLinksHtml(todo))
+    const project = element<HTMLInputElement>('#d-project', detailsView)
+    if (document.activeElement !== project) project.value = todo.project ?? ''
+    paint(element('#d-project-dot', detailsView), todo.project ? projectMark(todo.project) : '')
+    const suggesting = menu?.name === 'project' ? menu.active : null
+    const suggestions = suggesting === null ? [] : menuOf('project').items
+    paint(
+      element('#d-project-menu', detailsView),
+      suggestions.length ? menuListHtml('project', suggestions, todo.project ?? '', suggesting ?? -1) : ''
+    )
+    project.setAttribute('aria-expanded', String(suggestions.length > 0))
+    paint(element('#d-palette', detailsView), paletteTag ? paletteHtml(paletteTag, tagColor(paletteTag, colors)) : '')
+    paint(element('#d-dates', detailsView), detailsDatesHtml(todo, Date.now()))
+    paint(
+      element('#d-agent', detailsView),
+      detailsAgentHtml(
+        todo,
+        {
+          workspaces: workspaceList?.workspaces ?? null,
+          workspaceId: startWorkspace(),
+          agent: ui.agent,
+          starting: startingId === todo.id,
+          recent,
+          menu,
+          running,
+          sending: sendingId === todo.id,
+          note: sendNote,
+          copied: copied?.what === 'handoff' ? copied.result : null
+        },
+        Date.now()
+      )
+    )
+    for (const field of ['description', 'notes'] as const) renderField(todo, field)
+  }
+
+  /** Never redrawn while being edited. */
+  function renderField(todo: Todo, field: TextField): void {
+    const box = element(`#d-${field}`, detailsView)
+    if (editing !== field) {
+      paint(box, markdownViewHtml(field, todo[field]))
+      return
+    }
+    if (box.querySelector('textarea')) return
+    // Start from the rendered height so the resize animates.
+    const height = box.getBoundingClientRect().height
+    drawn.delete(box)
+    const area = document.createElement('textarea')
+    area.className = 'md-editor'
+    area.value = todo[field]
+    area.placeholder = field === 'description' ? 'Write a description… Markdown and - [ ] checklists work.' : 'Notes…'
+    area.setAttribute('aria-label', field === 'description' ? 'Description' : 'Notes')
+    area.style.height = `${height}px`
+    box.replaceChildren(area)
+    autosize(area)
+    area.focus()
+    const at = caretLine === null ? area.value.length : lineEndOffset(area.value, caretLine)
+    area.setSelectionRange(at, at)
+  }
+
+  /** Fits a textarea to its text. */
+  function autosize(area: HTMLTextAreaElement): void {
+    const current = area.style.height
+    area.style.height = 'auto'
+    const target = `${area.scrollHeight}px`
+    if (current && current !== target) {
+      area.style.height = current
+      void area.offsetHeight // commit the old height for the transition
+    }
+    area.style.height = target
+  }
+
+  function startWorkspace(): string | null {
+    if (!workspaceList) return null
+    const ids = workspaceList.workspaces.map((w) => w.id)
+    return [startIn, workspaceList.focused].find((id) => id !== null && ids.includes(id)) ?? ids[0] ?? null
+  }
+
+  /** Once per details opening, for the Start menu. */
+  function loadWorkspaces(): void {
+    const load = ++agentLoads
+    workspaceList = null
+    recent = null
+    startIn = null
+    orca.plugin.request('workspaces.list').then(
+      (result) => {
+        if (load !== agentLoads) return
+        workspaceList = parseWorkspaces(result)
+        render()
+      },
+      (error: unknown) => {
+        if (load !== agentLoads) return
+        workspaceList = { workspaces: [], focused: null }
+        showError(error instanceof Error ? error.message : 'Could not list the workspaces.')
+        render()
+      }
+    )
+  }
+
+  /** Each time the Link menu opens, for the Start workspace. */
+  function loadRecent(): void {
+    const load = agentLoads
+    const workspaceId = startWorkspace()
+    recent = null
+    orca.plugin.request('sessions.recent', workspaceId ? { workspaceId } : {}).then(
+      (result) => {
+        if (load !== agentLoads || workspaceId !== startWorkspace()) return
+        recent = parseRecent(result)
+        render()
+      },
+      (error: unknown) => {
+        if (load !== agentLoads) return
+        recent = []
+        showError(error instanceof Error ? error.message : 'Could not list the past sessions.')
+        render()
+      }
+    )
+  }
+
+  /** Each time the Send menu opens. */
+  function loadRunning(): void {
+    const load = agentLoads
+    running = null
+    orca.plugin.request('agents.running').then(
+      (result) => {
+        if (load !== agentLoads) return
+        running = parseRunning(result)
+        render()
+      },
+      (error: unknown) => {
+        if (load !== agentLoads) return
+        running = []
+        say(error instanceof Error ? error.message : 'Could not list the running agents.', true)
+      }
+    )
+  }
+
+  /** Pastes the hand-off into a running agent; the worker links the session. */
+  function send(todo: Todo, terminalId: string): void {
+    const load = agentLoads
+    const name = agentName(running?.find((a) => a.terminalId === terminalId)?.agent ?? null)
+    sendingId = todo.id
+    render()
+    orca.plugin
+      .request('todos.send', { id: todo.id, terminalId })
+      .then(
+        () => load === agentLoads && say(`Sent to ${name}`, false),
+        (error: unknown) => load === agentLoads && say(error instanceof Error ? error.message : `Could not send to ${name}.`, true)
+      )
+      .finally(() => {
+        sendingId = null
+        render()
+      })
+  }
+
+  const NOTE_MS = 3000
+  const NOTE_FADE_MS = 200
+  /** A quiet line under Send that fades out after a while; errors stay longer. */
+  function say(text: string, error: boolean): void {
+    clearTimeout(noteTimer)
+    sendNote = { text, error, leaving: false }
+    render()
+    noteTimer = setTimeout(
+      () => {
+        if (sendNote) sendNote = { ...sendNote, leaving: true }
+        render()
+        noteTimer = setTimeout(() => {
+          sendNote = null
+          render()
+        }, NOTE_FADE_MS)
+      },
+      error ? NOTE_MS * 2 : NOTE_MS
+    )
+  }
+
+  const COPIED_MS = 1500
+  function flashCopied(what: 'ref' | 'handoff', ok: boolean): void {
+    clearTimeout(copiedTimer)
+    copied = { what, result: ok ? 'ok' : 'failed' }
+    render()
+    copiedTimer = setTimeout(() => {
+      copied = null
+      render()
+    }, COPIED_MS)
+  }
+
+  /** The to-do's .md path in file mode, else null. */
+  function fileFor(todo: Todo): Promise<string | null> {
+    if (!fileMode) return Promise.resolve(null)
+    if (todoFile?.id !== todo.id || todoFile.ref !== todo.ref) {
+      const file = orca.plugin.request('todos.get', { id: todo.id }).then(
+        (result) => {
+          const path = fieldsOf(result).file
+          return typeof path === 'string' ? path : null
+        },
+        () => null
+      )
+      todoFile = { id: todo.id, ref: todo.ref, file }
+    }
+    return todoFile.file
+  }
+
+  async function readMode(): Promise<void> {
+    fileMode = (await orca.settings.get(MODE_SETTING)) === 'files'
+    todoFile = null
+    render()
+  }
+
+  const SPIN_MS = 700
+  /** Reads the .kanso/todos files; the icon turns until they are in, ending on a whole turn. */
+  function refresh(): void {
+    if (refreshing) return
+    refreshing = true
+    const began = performance.now()
+    render()
+    let unread = ''
+    const read = orca.plugin.request('todos.refresh').then((summary) => {
+      const errors = fieldsOf(summary).errors
+      if (Array.isArray(errors) && errors.length) {
+        unread = `${errors.length} file${errors.length === 1 ? '' : 's'} could not be read: ${errors.map((e) => String(fieldsOf(e).file ?? '')).join(', ')}`
+      }
+    })
+    const settled = read.finally(
+      () => new Promise<void>((resolve) => setTimeout(resolve, SPIN_MS - ((performance.now() - began) % SPIN_MS)))
+    )
+    run(
+      settled.finally(() => {
+        refreshing = false
+        render()
+      }),
+      () => unread && showError(unread)
+    )
+  }
+
+  function showError(message: string | null): void {
+    errorBar.textContent = message ?? ''
+    errorBar.hidden = message === null
+  }
+
+  /** On refusal, shows the error and reloads; storage echoes wait for the last write. */
+  function run(request: Promise<unknown>, then?: () => void): void {
+    pending++
+    request
+      .then(
+        () => {
+          showError(null)
+          then?.()
+        },
+        (error: unknown) => {
+          showError(error instanceof Error ? error.message : 'The change could not be saved.')
+          staleWhilePending = true
+        }
+      )
+      .finally(() => {
+        pending--
+        if (pending === 0 && staleWhilePending) {
+          staleWhilePending = false
+          void loadTodos()
+        }
+      })
+  }
+
+  /** Optimistic: shows the change, then sends it. */
+  function update(id: string, patch: Record<string, string | null | string[]>): void {
+    const parsed = parsePatch(patch)
+    if (typeof parsed === 'string') {
+      showError(parsed)
+      return
+    }
+    const next = updateTodo(todos, id, parsed, Date.now())
+    if (next) {
+      todos = next.todos
+      render()
+    }
+    run(orca.plugin.request('todos.update', { id, ...patch }))
+  }
+
+  const BEAT_MS = 600
+  const FOLD_MS = 200
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+
+  /** The shown row or card of a to-do. */
+  function itemOf(id: string): HTMLElement | null {
+    for (const el of document.querySelectorAll<HTMLElement>(`[data-drag-id="${CSS.escape(id)}"]`)) {
+      if (el.offsetParent) return el
+    }
+    return null
+  }
+
+  function release(id: string): void {
+    clearTimeout(leaveTimers.get(id))
+    leaveTimers.delete(id)
+    leaving.delete(id)
+  }
+
+  /** Ticking done shows the tick where the to-do is for a beat, then it leaves (`leave`); ticking again in the beat restores its status. Unticking is immediate. */
+  function toggle(todo: Todo, box: HTMLElement): void {
+    const focused = document.activeElement === box
+    const status = leaving.get(todo.id) ?? toggledStatus(todo)
+    release(todo.id)
+    if (status === 'done') {
+      leaving.set(todo.id, todo.status)
+      leaveTimers.set(
+        todo.id,
+        setTimeout(() => leave(todo.id), BEAT_MS)
+      )
+    }
+    update(todo.id, { status })
+    const icon = itemOf(todo.id)?.querySelector<HTMLElement>('.status-icon')
+    if (status !== 'done' && !reducedMotion.matches) {
+      icon?.firstElementChild?.animate([{ transform: 'scale(0.6)', opacity: 0.3 }, { transform: 'none', opacity: 1 }], { duration: 180, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' })
+    }
+    if (focused) icon?.focus()
+  }
+
+  /** Folds an element to nothing; `gap` is the flex gap it leaves behind. */
+  function fold(el: HTMLElement, gap: number): Animation {
+    const s = getComputedStyle(el)
+    el.style.overflow = 'hidden'
+    return el.animate(
+      [
+        { height: s.height, minHeight: '0px', paddingTop: s.paddingTop, paddingBottom: s.paddingBottom, borderTopWidth: s.borderTopWidth, borderBottomWidth: s.borderBottomWidth, marginTop: '0px' },
+        { height: '0px', minHeight: '0px', paddingTop: '0px', paddingBottom: '0px', borderTopWidth: '0px', borderBottomWidth: '0px', marginTop: `${-gap}px`, opacity: 0 }
+      ],
+      { duration: FOLD_MS, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)', fill: 'forwards' }
+    )
+  }
+
+  /** After the beat the row or card folds away (its group too when it was the last), so what is below slides up; then it is drawn where done to-dos go, if this view shows them. */
+  function leave(id: string): void {
+    leaveTimers.delete(id)
+    const item = itemOf(id)
+    const zone = item?.parentElement
+    const hadFocus = Boolean(item?.contains(document.activeElement))
+    // Focus moves on to the next status icon in the view, else the one before.
+    const icons = [...document.querySelectorAll<HTMLElement>('.status-icon')].filter((b) => b.offsetParent)
+    const at = icons.findIndex((b) => b.dataset.id === id)
+    const nextId = at < 0 ? undefined : (icons[at + 1] ?? icons[at - 1])?.dataset.id
+    const finish = (): void => {
+      if (!leaving.delete(id)) return
+      render()
+      const back = itemOf(id)
+      if (back && !reducedMotion.matches) back.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' })
+      if (hadFocus && nextId) itemOf(nextId)?.querySelector<HTMLElement>('.status-icon')?.focus()
+    }
+    if (!item || !zone) return finish()
+    if (reducedMotion.matches) {
+      item.animate([{ opacity: 0 }], { duration: 120, fill: 'forwards' }).finished.then(finish, finish)
+      return
+    }
+    const header = zone.childElementCount === 1 ? zone.previousElementSibling : null
+    const folds =
+      header instanceof HTMLElement && header.matches('.group')
+        ? [fold(header, 0), fold(zone, 0)]
+        : [fold(item, Number.parseFloat(getComputedStyle(zone).rowGap) || 0)]
+    Promise.all(folds.map((a) => a.finished)).then(finish, finish)
+  }
+
+  function saveUi(next: Partial<Ui>): void {
+    ui = { ...ui, ...next }
+    render()
+    void orca.storage.set(UI_KEY, ui)
+  }
+
+  async function loadTodos(): Promise<void> {
+    todos = parseTodos(await orca.storage.get(STORAGE_KEY))
+    render()
+  }
+
+  async function loadColors(): Promise<void> {
+    colors = parseTagColors(await orca.storage.get(TAG_COLORS_KEY))
+    render()
+  }
+
+  function openSearch(open: boolean): void {
+    searching = open
+    if (!open) {
+      query = ''
+      searchInput.value = ''
+    }
+    render()
+    if (open) searchInput.focus()
+  }
+
+  /** Shows the current view of `next`; `direction` animates the change. */
+  function navigate(next: History, direction?: Direction): void {
+    history = next
+    const id = currentId(next)
+    const from = selectedId
+    if (id !== from) {
+      if (editing) saveEditor()
+      selectedId = id
+      menu = null
+      running = null
+      sendNote = null
+      copied = null
+      paletteTag = null
+      editing = null
+      confirmingClear = false
+      if (id) loadWorkspaces()
+    }
+    // The closing drawer and scrim are hidden by `render`; copies of them slide away.
+    const ghosts = mode === 'board' && direction && from && !id ? [detailsView, scrim].flatMap((el) => (el ? [ghost(el)] : [])) : []
+    render()
+    if (direction && id !== from) travel(direction, from === null, ghosts)
+  }
+
+  /** An inert copy of a shown element, just after it. */
+  function ghost(el: HTMLElement): HTMLElement {
+    const copy = el.cloneNode(true)
+    if (!(copy instanceof HTMLElement)) return el
+    copy.inert = true
+    copy.removeAttribute('id')
+    copy.setAttribute('aria-hidden', 'true')
+    copy.style.animation = 'none'
+    // Typed values are not part of a copy.
+    const fields = el.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')
+    copy.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea').forEach((field, i) => {
+      field.value = fields[i]?.value ?? ''
+    })
+    el.after(copy)
+    copy.scrollTop = el.scrollTop
+    return copy
+  }
+
+  /** Panel: the new view comes in from the side it lies on. Board: the drawer slides in, or its `ghosts` slide out. Reduced motion only fades. */
+  function travel(direction: Direction, opened: boolean, ghosts: HTMLElement[]): void {
+    const reduce = reducedMotion.matches
+    const easing = 'cubic-bezier(0.2, 0.8, 0.2, 1)'
+    const shift = (px: number): string => (reduce ? 'none' : `translateX(${px}px)`)
+    if (mode === 'panel') {
+      const view = selectedId ? detailsView : listView
+      view?.animate([{ opacity: 0, transform: shift(direction === 'back' ? -28 : 28) }, { opacity: 1, transform: 'none' }], { duration: reduce ? 150 : 280, easing })
+      return
+    }
+    const timing: KeyframeAnimationOptions = { duration: reduce ? 150 : 250, easing, fill: 'forwards' }
+    for (const copy of ghosts) {
+      const out = copy.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: copy.classList.contains('drawer') ? shift(28) : 'none' }], timing)
+      out.finished.then(() => copy.remove(), () => copy.remove())
+    }
+    if (!opened) return
+    detailsView.animate([{ opacity: 0, transform: shift(28) }, { opacity: 1, transform: 'none' }], { ...timing, fill: 'none' })
+    scrim?.animate([{ opacity: 0 }, { opacity: 1 }], { ...timing, fill: 'none' })
+  }
+
+  function openDetails(id: string): void {
+    navigate(push(history, { kind: 'details', id }), 'forward')
+  }
+
+  /** A back when the list is the view before. */
+  function closeDetails(): void {
+    navigate(previous(history)?.kind === 'list' ? back(history) : push(history, LIST), 'back')
+  }
+
+  function go(direction: Direction): void {
+    navigate(direction === 'back' ? back(history) : forward(history), direction)
+  }
+
+  function saveEditor(): void {
+    clearTimeout(saveTimer)
+    const field = editing
+    const todo = selected()
+    if (!field || !todo) return
+    const area = element(`#d-${field}`, detailsView).querySelector('textarea')
+    if (area && area.value !== todo[field]) update(todo.id, { [field]: area.value })
+  }
+
+  function closeEditor(): void {
+    saveEditor()
+    editing = null
+    caretLine = null
+    render()
+  }
+
+  function saveTitle(area: HTMLTextAreaElement): void {
+    const todo = selected()
+    if (!todo) return
+    const title = area.value.replace(/\s+/g, ' ').trim()
+    if (!title) area.value = todo.title
+    else if (title !== todo.title) update(todo.id, { title })
+  }
+
+  /** Non-links stay in the field and show in the error bar. */
+  function addLinks(todo: Todo, field: HTMLInputElement): void {
+    const { urls, bad } = linksFrom(field.value)
+    if (bad) {
+      showError(`Not a link: ${bad}. Paste a URL, or write owner/repo#123.`)
+      return
+    }
+    field.value = ''
+    const added = urls.filter((url) => !todo.links.includes(url))
+    if (added.length) update(todo.id, { links: [...todo.links, ...added] })
+  }
+
+  function saveProject(field: HTMLInputElement): void {
+    const todo = selected()
+    if (!todo) return
+    const name = field.value.replace(/\s+/g, ' ').trim()
+    if (name !== (todo.project ?? '')) update(todo.id, { project: name || null })
+    field.value = selected()?.project ?? ''
+  }
+
+  /** Repainting the header drops focus, so it goes back to the trigger. */
+  function focusTrigger(name: string): void {
+    document.querySelector<HTMLElement>(`.menu[data-menu="${name}"] > .menu-button`)?.focus()
+  }
+
+  function toggleMenu(name: string): void {
+    if (menu?.name === name) {
+      menu = null
+    } else {
+      const { items, current } = menuOf(name)
+      menu = { name, active: items.findIndex((i) => i.value === current) }
+      if (name === 'link-session') loadRecent()
+      if (name === 'send-session') loadRunning()
+    }
+    render()
+    focusTrigger(name)
+  }
+
+  function pickMenu(name: string, value: string): void {
+    menu = null
+    if (name === 'project') {
+      const field = projectInput()
+      if (field) {
+        field.value = value
+        saveProject(field)
+        field.blur()
+      }
+    } else if (name === 'scope' && value !== ui.scope) {
+      confirmingClear = false
+      // A new focus starts unfiltered.
+      priority = 'any'
+      saveUi({ scope: parseScope(value) })
+    } else if (name === 'priority') {
+      priority = parsePriority(value)
+    } else if (name === 'agent') {
+      saveUi({ agent: parseUi({ agent: value }).agent })
+    } else if (name === 'workspace' && value !== startWorkspace()) {
+      startIn = value
+      recent = null
+    } else if (name === 'link-session') {
+      const todo = selected()
+      if (todo) run(orca.plugin.request('todos.linkSession', { id: todo.id, sessionId: value }))
+    } else if (name === 'send-session') {
+      const todo = selected()
+      if (todo) send(todo, value)
+    }
+    render()
+    if (name !== 'project') focusTrigger(name)
+  }
+
+  /** Arrows move the highlight, Enter picks, Escape closes; true when the key was used. */
+  function menuKey(event: KeyboardEvent): boolean {
+    const m = menu
+    if (!m || event.isComposing) return false
+    const { items } = menuOf(m.name)
+    const last = items.length - 1
+    // Home and End stay with the text in the project field.
+    const inField = m.name === 'project'
+    let active = m.active
+    if (event.key === 'ArrowDown') active = active >= last ? 0 : active + 1
+    else if (event.key === 'ArrowUp') active = active <= 0 ? last : active - 1
+    else if (event.key === 'Home' && !inField) active = 0
+    else if (event.key === 'End' && !inField) active = last
+    else if (event.key === 'Enter' && items[active]) {
+      event.preventDefault()
+      pickMenu(m.name, items[active].value)
+      return true
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      menu = null
+      render()
+      if (!inField) focusTrigger(m.name)
+      return true
+    } else return false
+    event.preventDefault()
+    menu = { name: m.name, active }
+    render()
+    document.querySelector('.menu-list:not(.is-closing) .menu-item.is-active')?.scrollIntoView({ block: 'nearest' })
+    return true
+  }
+
+  // Pressing an item must not take focus from the field or the trigger.
+  document.addEventListener('mousedown', (event) => {
+    if (event.target instanceof Element && event.target.closest('.menu-list')) event.preventDefault()
+  })
+  // Focus leaving a header menu closes it.
+  document.addEventListener('focusin', (event) => {
+    if (!menu || menu.name === 'project') return
+    if (event.target instanceof Element && event.target.closest('.menu')) return
+    menu = null
+    render()
+  })
+
+  document.addEventListener('click', (event) => {
+    // A click outside an open header menu closes it.
+    const inMenu = event.target instanceof Element && event.target.closest('.menu, .menu-list')
+    if (menu && menu.name !== 'project' && !inMenu) {
+      menu = null
+      render()
+    }
+    const target = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-action]') : null
+    if (!target) return
+    const todo = findTodo(target.dataset.id)
+    const current = selected()
+    const value = target.dataset.value
+    switch (target.dataset.action) {
+      case 'toggle':
+        if (todo) toggle(todo, target)
+        break
+      case 'cycle':
+        if (todo) update(todo.id, { priority: cyclePriority(todo.priority) })
+        break
+      case 'open':
+        if (todo) openDetails(todo.id)
+        break
+      case 'close':
+        closeDetails()
+        break
+      case 'set-status':
+        if (current && isStatus(value)) update(current.id, { status: value })
+        break
+      case 'set-priority':
+        if (current) update(current.id, { priority: value === 'high' || value === 'med' || value === 'low' ? value : null })
+        break
+      case 'edit-field': {
+        const field = target.dataset.field
+        // Selecting text is not a click to edit.
+        if (!current || !isTextField(field) || editing === field || window.getSelection()?.toString()) break
+        if (editing) closeEditor()
+        const line = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-line]')?.dataset.line : undefined
+        editing = field
+        caretLine = line === undefined ? null : Number(line)
+        render()
+        break
+      }
+      case 'check-item': {
+        const field = target.dataset.field
+        const index = Number(target.dataset.index)
+        if (current && isTextField(field) && Number.isInteger(index)) {
+          update(current.id, { [field]: toggleChecklistItem(current[field], index) })
+        }
+        break
+      }
+      case 'link':
+        event.preventDefault()
+        if (target.dataset.href) void orca.shell?.openExternal(target.dataset.href)
+        break
+      case 'tag-palette':
+        paletteTag = paletteTag === target.dataset.tag ? null : (target.dataset.tag ?? null)
+        render()
+        break
+      case 'tag-color': {
+        const tag = target.dataset.tag
+        paletteTag = null
+        if (tag && isTagColor(value)) {
+          colors = { ...colors, [tag]: value }
+          run(orca.plugin.request('tags.setColor', { tag, color: value }))
+        }
+        render()
+        break
+      }
+      case 'tag-remove': {
+        const tag = target.dataset.tag
+        if (paletteTag === tag) paletteTag = null
+        if (current && tag) update(current.id, { tags: current.tags.filter((t) => t !== tag) })
+        break
+      }
+      case 'link-remove': {
+        const href = target.dataset.href
+        if (current && href) update(current.id, { links: current.links.filter((l) => l !== href) })
+        break
+      }
+      case 'delete':
+        if (todo) {
+          todos = todos.filter((t) => t.id !== todo.id)
+          render()
+          run(orca.plugin.request('todos.remove', { id: todo.id }))
+        }
+        break
+      case 'filter':
+        saveUi({ filter: parseUi({ filter: value }).filter })
+        break
+      case 'clear':
+        confirmingClear = true
+        render()
+        break
+      case 'clear-cancel':
+        confirmingClear = false
+        render()
+        break
+      case 'clear-confirm': {
+        // Only the ones in view.
+        const ids = scoped().filter((t) => t.status === 'done').map((t) => t.id)
+        confirmingClear = false
+        todos = todos.filter((t) => !ids.includes(t.id))
+        render()
+        run(orca.plugin.request('todos.clearDone', { ids }))
+        break
+      }
+      case 'search':
+        openSearch(!searching)
+        break
+      case 'clear-priority':
+        priority = 'any'
+        render()
+        break
+      case 'menu':
+        if (value) toggleMenu(value)
+        break
+      case 'menu-pick':
+        if (target.dataset.menu && value !== undefined) pickMenu(target.dataset.menu, value)
+        break
+      case 'session-open': {
+        const key = target.dataset.key
+        if (todo && key) run(orca.plugin.request('sessions.open', { id: todo.id, key }))
+        break
+      }
+      case 'session-unlink': {
+        const key = target.dataset.key
+        if (!todo || !key) break
+        const next = unlinkSession(todos, todo.id, key, Date.now())
+        if (next) {
+          todos = next.todos
+          render()
+        }
+        run(orca.plugin.request('todos.unlinkSession', { id: todo.id, key }))
+        break
+      }
+      case 'session-start': {
+        const workspaceId = startWorkspace()
+        if (!todo || !workspaceId || startingId) break
+        startingId = todo.id
+        render()
+        const started = orca.plugin.request('todos.start', { id: todo.id, workspaceId, agent: ui.agent })
+        run(
+          started.finally(() => {
+            startingId = null
+            render()
+          })
+        )
+        break
+      }
+      case 'layout':
+        saveUi({ layout: value === 'board' ? 'board' : 'list' })
+        break
+      case 'theme':
+        saveUi({ appearance: ui.appearance === 'light' ? 'auto' : 'light' })
+        break
+      case 'refresh':
+        refresh()
+        break
+      case 'copy-ref':
+        if (current?.ref) void copyText(current.ref).then((ok) => flashCopied('ref', ok))
+        break
+      case 'copy-handoff':
+        if (current) {
+          void fileFor(current)
+            .then((file) => copyText(handoffText(current, file)))
+            .then((ok) => flashCopied('handoff', ok))
+        }
+        break
+    }
+  })
+
+  addInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') addInput.value = ''
+    if (event.key !== 'Enter' || event.isComposing) return
+    const text = addInput.value
+    if (!text.trim()) return
+    addInput.value = ''
+    // A focused project applies unless the text has its own `+project`.
+    const project = ui.scope.startsWith('project:') ? ui.scope.slice('project:'.length) : null
+    // The Backlog tab adds to the backlog.
+    const status = mode === 'panel' && ui.filter === 'backlog' ? 'backlog' : 'ready'
+    run(orca.plugin.request('todos.add', { text, project, status }))
+  })
+
+  searchInput.addEventListener('input', () => {
+    query = searchInput.value
+    render()
+  })
+  searchInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') openSearch(false)
+  })
+
+  detailsView.addEventListener('change', (event) => {
+    if (event.target instanceof HTMLInputElement && event.target.id === 'd-project') saveProject(event.target)
+  })
+  detailsView.addEventListener('focusin', (event) => {
+    if (event.target instanceof HTMLInputElement && event.target.id === 'd-project') {
+      menu = { name: 'project', active: -1 }
+      render()
+    }
+  })
+
+  detailsView.addEventListener('keydown', (event) => {
+    const field = event.target
+    const todo = selected()
+    if (!todo) return
+    if (field instanceof HTMLInputElement && field.id === 'd-project') {
+      if (menu?.name === 'project' && menuKey(event)) return
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        menu = { name: 'project', active: 0 }
+        render()
+      } else if (event.key === 'Enter' && !event.isComposing) {
+        // The change event saves what was typed.
+        menu = null
+        render()
+      } else if (event.key === 'Escape') {
+        field.value = todo.project ?? ''
+        field.blur()
+      }
+      return
+    }
+    if (field instanceof HTMLTextAreaElement && field.id === 'd-title') {
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault()
+        field.blur()
+      }
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        field.value = todo.title
+        field.blur()
+      }
+      return
+    }
+    if (field instanceof HTMLTextAreaElement) {
+      if (event.key === 'Escape' || (event.key === 'Enter' && (event.metaKey || event.ctrlKey))) {
+        event.preventDefault()
+        event.stopPropagation()
+        closeEditor()
+      } else if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+        const before = field.value.slice(0, field.selectionStart)
+        const line = before.slice(before.lastIndexOf('\n') + 1)
+        const next = continueList(line)
+        if (next === null) return
+        event.preventDefault()
+        if (next === '') {
+          field.setRangeText('', field.selectionStart - line.length, field.selectionStart, 'end')
+        } else {
+          field.setRangeText(`\n${next}`, field.selectionStart, field.selectionEnd, 'end')
+        }
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      return
+    }
+    if (!(field instanceof HTMLInputElement) || (field.id !== 'd-tag-add' && field.id !== 'd-link-add')) return
+    if (event.key === 'Escape') {
+      field.value = ''
+      field.blur()
+    }
+    if (event.key !== 'Enter' || event.isComposing) return
+    if (field.id === 'd-link-add') {
+      addLinks(todo, field)
+      return
+    }
+    const added = parseTagInput(field.value).filter((t) => !todo.tags.includes(t))
+    field.value = ''
+    if (added.length) update(todo.id, { tags: [...todo.tags, ...added] })
+  })
+  // Pasting links into the empty field adds them at once.
+  detailsView.addEventListener('paste', (event) => {
+    const field = event.target
+    const todo = selected()
+    const text = event.clipboardData?.getData('text/plain') ?? ''
+    if (!todo || !(field instanceof HTMLInputElement) || field.id !== 'd-link-add' || field.value.trim()) return
+    const { urls, bad } = linksFrom(text)
+    if (bad || urls.length === 0) return
+    event.preventDefault()
+    field.value = text
+    addLinks(todo, field)
+  })
+  detailsView.addEventListener('input', (event) => {
+    const field = event.target
+    if (field instanceof HTMLInputElement && field.id === 'd-project') {
+      menu = { name: 'project', active: -1 }
+      render()
+      return
+    }
+    if (!(field instanceof HTMLTextAreaElement)) return
+    autosize(field)
+    if (field.classList.contains('md-editor')) {
+      clearTimeout(saveTimer)
+      saveTimer = setTimeout(saveEditor, 600)
+    }
+  })
+  detailsView.addEventListener('focusout', (event) => {
+    const field = event.target
+    if (field instanceof HTMLInputElement && field.id === 'd-project' && menu?.name === 'project') {
+      menu = null
+      render()
+      return
+    }
+    if (!(field instanceof HTMLTextAreaElement)) return
+    if (field.id === 'd-title') {
+      saveTitle(field)
+      return
+    }
+    if (!editing) return
+    // Leaving the app keeps the editor open.
+    if (document.hasFocus()) closeEditor()
+    else saveEditor()
+  })
+
+  // Back and forward per pane: the to-dos, and in the panel the notes below them (see panes.ts).
+  type Nav = { canGo: (direction: Direction) => boolean; go: (direction: Direction) => void }
+  const todosNav: Nav = { canGo: (direction) => (direction === 'back' ? canBack(history) : canForward(history)), go }
+  const navFor = (pane: Pane): Nav => (pane === 'notes' && notes ? notes : todosNav)
+  /** The pane an element is in; null for the page itself. */
+  const paneOf = (target: EventTarget | null): Pane | null =>
+    !(target instanceof Element) || target === document.body || target === document.documentElement ? null : notes?.pane.contains(target) ? 'notes' : 'todos'
+  let lastPane: Pane = 'todos'
+  for (const type of ['pointerdown', 'focusin'] as const) {
+    document.addEventListener(type, (event) => (lastPane = paneOf(event.target) ?? lastPane), true)
+  }
+
+  document.addEventListener('keydown', (event) => {
+    if (menu && menu.name !== 'project' && menuKey(event)) return
+    const typing = isTyping(event.target)
+    if (event.key === '/' && !typing && (mode === 'board' || !selectedId)) {
+      event.preventDefault()
+      openSearch(true)
+    }
+    // Esc: an open note goes back when the notes have focus; else open to-do details close.
+    const keyPane = navPane('key', { pointer: null, focus: paneOf(document.activeElement), last: lastPane })
+    if (event.key === 'Escape' && !typing && !(keyPane === 'notes' && notes?.close()) && selectedId) closeDetails()
+    if (event.key === 'Enter' && !typing && event.target instanceof HTMLElement && event.target.matches('.card')) {
+      const id = event.target.dataset.id
+      if (id) openDetails(id)
+    }
+    // Cmd+[ and Cmd+] (Ctrl elsewhere), as in the browser.
+    const command = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
+    if (!command || event.altKey || event.shiftKey || typing) return
+    const direction = event.key === '[' || event.code === 'BracketLeft' ? 'back' : event.key === ']' || event.code === 'BracketRight' ? 'forward' : null
+    if (!direction) return
+    event.preventDefault()
+    navFor(keyPane).go(direction)
+  })
+
+  // Mouse back and forward buttons.
+  document.addEventListener('mouseup', (event) => {
+    if (event.button !== 3 && event.button !== 4) return
+    event.preventDefault()
+    const pane = navPane('button', { pointer: paneOf(event.target), focus: paneOf(document.activeElement), last: lastPane })
+    navFor(pane).go(event.button === 3 ? 'back' : 'forward')
+  })
+
+  // Two-finger horizontal swipes: the hint follows the fingers, and the gesture is decided once they lift (see swipe.ts).
+  const swipeHint = document.createElement('div')
+  swipeHint.className = 'swipe'
+  swipeHint.setAttribute('aria-hidden', 'true')
+  swipeHint.innerHTML = '<span class="swipe-dot"><svg viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></span>'
+  document.body.append(swipeHint)
+  let swipe = startSwipe()
+  /** The pane a swipe drives, fixed when it starts. */
+  let swipeNav: Nav = todosNav
+  let swipeTimer: ReturnType<typeof setTimeout> | undefined
+  let snapTimer: ReturnType<typeof setTimeout> | undefined
+
+  function hideSwipeHint(): void {
+    clearTimeout(snapTimer)
+    swipeHint.classList.remove('is-tracking', 'is-armed', 'is-snap')
+    swipeHint.style.setProperty('--p', '0')
+  }
+
+  /** The fingers lifted: an armed swipe goes, anything else eases out. */
+  function endSwipe(): void {
+    const direction = swipeArmed(swipe)
+    if (!direction || !swipeNav.canGo(direction)) return hideSwipeHint()
+    swipeHint.classList.remove('is-tracking', 'is-armed')
+    swipeHint.classList.add('is-snap')
+    snapTimer = setTimeout(hideSwipeHint, 180)
+    swipeNav.go(direction)
+  }
+
+  document.addEventListener(
+    'wheel',
+    (event) => {
+      clearTimeout(swipeTimer)
+      // Fingers at rest send nothing, so a pause this long ends the gesture; a lift with momentum ends it sooner.
+      swipeTimer = setTimeout(() => {
+        if (swipe.phase === 'track') endSwipe()
+        swipe = startSwipe()
+      }, SWIPE_IDLE_MS)
+      if (swipe.phase === 'ignore' || swipe.phase === 'lifted') return
+      if (event.ctrlKey || isTyping(document.activeElement)) {
+        if (swipe.phase === 'track') hideSwipeHint()
+        swipe = { ...swipe, phase: 'ignore' }
+        return
+      }
+      // A new gesture drives the pane under the pointer; its hint sits at that pane's middle.
+      if (swipe.phase === 'open' && swipe.x === 0 && swipe.y === 0) {
+        const pane = navPane('swipe', { pointer: paneOf(event.target), focus: paneOf(document.activeElement), last: lastPane })
+        swipeNav = navFor(pane)
+        const box = (pane === 'notes' ? notes?.pane : document.getElementById('top'))?.getBoundingClientRect()
+        swipeHint.style.top = box ? `${box.top + box.height / 2}px` : ''
+      }
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? innerWidth : 1
+      swipe = swipeWheel(swipe, event.deltaX * unit, event.deltaY * unit, (sign) => scrollsAlong(event.target, sign))
+      if (swipe.phase === 'lifted') return endSwipe()
+      if (swipe.phase !== 'track') return
+      const direction = swipeDirection(swipe)
+      const able = swipeNav.canGo(direction)
+      clearTimeout(snapTimer)
+      swipeHint.classList.remove('is-snap')
+      swipeHint.dataset.side = direction
+      swipeHint.classList.add('is-tracking')
+      swipeHint.classList.toggle('is-off', !able)
+      swipeHint.classList.toggle('is-armed', able && swipeArmed(swipe) !== null)
+      swipeHint.style.setProperty('--p', String(swipeProgress(swipe)))
+    },
+    { passive: true }
+  )
+
+  // Drag and drop.
+  let dragId: string | null = null
+
+  function clearDropMarks(): void {
+    for (const el of document.querySelectorAll('.drop-before, .drop-end')) el.classList.remove('drop-before', 'drop-end')
+  }
+
+  /** The item a drop at `y` lands before; null for the end. */
+  function dropTarget(zone: HTMLElement, y: number): HTMLElement | null {
+    for (const item of zone.querySelectorAll<HTMLElement>('[data-drag-id]')) {
+      if (item.dataset.dragId === dragId) continue
+      const box = item.getBoundingClientRect()
+      if (y < box.top + box.height / 2) return item
+    }
+    return null
+  }
+
+  const zoneOf = (event: Event): HTMLElement | null =>
+    event.target instanceof Element ? event.target.closest<HTMLElement>('[data-drop-status]') : null
+
+  document.addEventListener('dragstart', (event) => {
+    const item = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-drag-id]') : null
+    if (!item || !event.dataTransfer) return
+    dragId = item.dataset.dragId ?? null
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', dragId ?? '')
+    item.classList.add('is-dragging')
+  })
+  document.addEventListener('dragover', (event) => {
+    const zone = zoneOf(event)
+    if (!zone || !dragId) return
+    event.preventDefault()
+    clearDropMarks()
+    const before = dropTarget(zone, event.clientY)
+    if (before) before.classList.add('drop-before')
+    else zone.classList.add('drop-end')
+  })
+  document.addEventListener('drop', (event) => {
+    const zone = zoneOf(event)
+    const id = dragId
+    const status: Status | undefined = isStatus(zone?.dataset.dropStatus) ? zone?.dataset.dropStatus : undefined
+    if (!zone || !id || !status) return
+    event.preventDefault()
+    release(id)
+    const beforeId = dropTarget(zone, event.clientY)?.dataset.dragId ?? null
+    clearDropMarks()
+    const moved = moveTodo(todos, id, status, beforeId, Date.now())
+    if (moved) {
+      todos = moved.todos
+      render()
+    }
+    run(orca.plugin.request('todos.move', { id, status, beforeId }))
+  })
+  document.addEventListener('dragend', () => {
+    dragId = null
+    clearDropMarks()
+    for (const el of document.querySelectorAll('.is-dragging')) el.classList.remove('is-dragging')
+  })
+
+  // External changes wait for our in-flight writes (see `run`), so nothing flips back.
+  orca.storage.onDidChange(({ key }) => {
+    if (key === STORAGE_KEY) {
+      if (pending > 0) staleWhilePending = true
+      else void loadTodos()
+    }
+    if (key === TAG_COLORS_KEY) void loadColors()
+  })
+  orca.settings.onDidChange(({ key }) => {
+    if (key === MODE_SETTING) void readMode()
+  })
+
+  async function start(): Promise<void> {
+    ui = parseUi(await orca.storage.get(UI_KEY))
+    colors = parseTagColors(await orca.storage.get(TAG_COLORS_KEY))
+    fileMode = (await orca.settings.get(MODE_SETTING)) === 'files'
+    await loadTodos()
+  }
+
+  start().catch((error: unknown) => showError(error instanceof Error ? error.message : 'Could not load the to-dos.'))
+}
