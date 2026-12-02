@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "todo-kanso",
   "name": "Todo Kanso",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "To-do list and kanban board for Orca, with projects, labels, priorities, markdown notes and tasks you can hand to your coding agents.",
   "author": {
     "name": "0xskars"
