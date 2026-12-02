@@ -2,6 +2,16 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Manage projects**, from the bottom of the focus menu or Settings: rename a project (its addresses stay), change its colour, link it to a repo, or delete it (its to-dos move to No project and keep their addresses).
+- Projects can exist without to-dos; they show in the focus menu and the Project field's suggestions.
+- A project's linked repo decides where its `.kanso/todos` files go, and focusing on that repo shows its to-dos.
+- A **Settings** page behind the gear in the header: Notes pane, Storage and Projects, in step with Orca's Settings.
+- Requests `projects.list`, `projects.add`, `projects.update` and `projects.remove`.
+
 ## [0.1.0] - 2026-12-03
 
 ### Added

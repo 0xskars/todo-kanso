@@ -33,12 +33,23 @@ orca plugin dev request $K todos.claim --data "{\"id\":\"<id>\",\"workspace\":\"
 | Agents | `todos.start` (`id`, `workspaceId`, `agent`), `todos.claim` (`id`, `workspace`, `terminal`, `agent?`), `todos.send` (`id`, `terminalId`), `todos.linkSession` (`id`, `sessionId`), `todos.unlinkSession` (`id`, `key`), `sessions.open` (`id`, `key`), `sessions.recent` (`workspaceId?`), `agents.running`, `workspaces.list` |
 | Notes | `notes.list`, `notes.add` (`body`, `title?`, `source?`), `notes.update` (`id`, `title?`, `body?`), `notes.remove` (`id`) |
 | Labels | `tags.colors`, `tags.setColor` (`tag`, `color`) |
+| Projects | `projects.list`, `projects.add` (`name`, `color?`, `repo?`), `projects.update` (`name` plus any of `rename`, `color`, `repo`; `repo: null` unlinks), `projects.remove` (`name`) |
 
 Statuses are `backlog`, `ready`, `doing`, `review`, `done`.
 
+## Projects
+
+**Manage projects…** at the bottom of the focus menu (or **Projects** in Settings) lists every project, even one without to-dos. From a project's `⋯` menu:
+
+- **Rename**: its to-dos follow, keep their addresses, and new ones keep its prefix (`WEB-12` stays `WEB-12`). A project filed in the repo named like it stays linked to that repo.
+- **Colour** and **Repository**: the repository is an Orca workspace's repo (`project` in `workspaces.list`). It decides where file storage writes, and focusing on that repo shows the project's to-dos.
+- **Delete**: its to-dos move to No project and keep their addresses; no to-do is deleted.
+
+`+name` in quick add and the details' Project field create a project when it is new.
+
 ## File storage
 
-With **Storage** set to `files`, each to-do with a project is written to `<repo>/.kanso/todos/<ADDRESS>.md`, where the repo is the Orca workspace whose repository has the project's name (its main checkout first). Other to-dos, notes and agent sessions stay in Orca.
+With **Storage** set to `files`, each to-do with a project is written to `<repo>/.kanso/todos/<ADDRESS>.md`, where the repo is the project's linked repository, else the Orca workspace whose repository has the project's name (its main checkout first). Other to-dos, notes and agent sessions stay in Orca.
 
 ```md
 ---
@@ -65,6 +76,8 @@ Notes in markdown.
 Files are read back only on the header's Refresh button, **Kanso: Reload to-dos from files** or `todos.refresh`: new files become to-dos (a `title` is enough), changed files update theirs, deleted files remove theirs. When both sides changed, the newer `updated` wins.
 
 ## Settings
+
+Change them in Orca's Settings or on Kanso's own Settings page, behind the gear in its header.
 
 | Setting | Default | |
 | --- | --- | --- |

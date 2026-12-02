@@ -1,6 +1,7 @@
 // Back/forward through the views, like a browser's history.
 
-export type Entry = { kind: 'list' } | { kind: 'details'; id: string }
+/** `settings` and `projects` are the panel's pages; the board shows them in its drawer. */
+export type Entry = { kind: 'list' } | { kind: 'details'; id: string } | { kind: 'settings' } | { kind: 'projects' }
 export type History = { readonly entries: readonly Entry[]; readonly index: number }
 
 export const LIST: Entry = { kind: 'list' }
@@ -8,7 +9,7 @@ export const LIST: Entry = { kind: 'list' }
 export const startHistory = (): History => ({ entries: [LIST], index: 0 })
 
 const same = (a: Entry, b: Entry): boolean =>
-  a.kind === 'list' ? b.kind === 'list' : b.kind === 'details' && a.id === b.id
+  a.kind === 'details' ? b.kind === 'details' && a.id === b.id : a.kind === b.kind
 
 export const current = (h: History): Entry => h.entries[h.index] ?? LIST
 export const currentId = (h: History): string | null => {
@@ -33,7 +34,7 @@ export function prune(h: History, exists: (id: string) => boolean): History {
   const entries: Entry[] = []
   let index = 0
   h.entries.forEach((entry, i) => {
-    const kept = entry.kind === 'list' || exists(entry.id)
+    const kept = entry.kind !== 'details' || exists(entry.id)
     if (kept && !(entries.length > 0 && same(entries[entries.length - 1], entry))) entries.push(entry)
     if (i === h.index) index = Math.max(0, entries.length - 1)
   })

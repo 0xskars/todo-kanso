@@ -30,6 +30,21 @@ import {
   type TextField,
   type Todo
 } from '../model'
+import { NOTES_SETTING } from '../notes'
+import {
+  checkProjectName,
+  cleanProjectName,
+  parseProjects,
+  projectColors,
+  projectInfos,
+  projectRepos,
+  PROJECTS_KEY,
+  randomProjectColor,
+  removeProject,
+  renameTodos,
+  repoOwner,
+  type Project
+} from '../projects'
 import { MODE_SETTING } from '../todofile'
 import { copyText } from './clipboard'
 import { continueList, lineEndOffset } from './markdown'
@@ -49,18 +64,27 @@ import {
   headerHtml,
   listHtml,
   markdownViewHtml,
+  MANAGE_PROJECTS,
+  newProjectHtml,
+  pageNavHtml,
   paletteHtml,
   parseTagInput,
   filterNoteHtml,
   menuListHtml,
   priorityItems,
   priorityMenuHtml,
+  projectActions,
   projectMark,
+  projectMenu,
+  projectRowsHtml,
+  projectsPageHtml,
+  repoItems,
   scopeItems,
   scopePickerHtml,
   recentItems,
   refChipHtml,
   runningItems,
+  settingsHtml,
   tabsHtml,
   workspaceItems,
   type Agent,
@@ -72,9 +96,9 @@ import {
   type SendNote,
   type WorkspaceOption
 } from './view'
-import { back, canBack, canForward, currentId, forward, LIST, previous, prune, push, startHistory, type History } from './history'
+import { back, canBack, canForward, current, currentId, forward, LIST, previous, prune, push, startHistory, type Entry, type History } from './history'
 import type { NotesNav } from './notes'
-import { repaint } from './paint'
+import { morphTo, repaint } from './paint'
 import { navPane, type Pane } from './panes'
 import { startSwipe, swipeArmed, swipeDirection, swipeProgress, swipeWheel, type Direction } from './swipe'
 
@@ -130,6 +154,16 @@ function parseRecent(value: unknown): PastSession[] {
       }
     ]
   })
+}
+
+/** The repos open in Orca, as `workspaces.list` names them (`project`), each once. */
+function parseRepos(value: unknown): string[] {
+  const list = fieldsOf(value).workspaces
+  const names = (Array.isArray(list) ? list : []).flatMap((item: unknown): string[] => {
+    const project = fieldsOf(item).project
+    return typeof project === 'string' && project ? [project] : []
+  })
+  return [...new Set(names)].sort((a, b) => a.localeCompare(b))
 }
 
 function parseRunning(value: unknown): RunningAgent[] {
@@ -241,6 +275,20 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let refreshing = false
   /** The open to-do's .md path, asked once per id and ref (which name the file). */
   let todoFile: { id: string; ref: string; file: Promise<string | null> } | null = null
+  /** `notes.enabled`, shown on the Settings page. */
+  let notesEnabled = true
+  /** Project records: colours, linked repos, and the projects without to-dos. */
+  let projects: Project[] = []
+  /** The repos open in Orca, for a project's Repository menu; null until loaded. */
+  let repos: string[] | null = null
+  /** Manage projects: the open row menu shows its Repository list. */
+  let repoMenu = false
+  /** Lower-case names of the project being renamed, showing its palette, or asking to be deleted. */
+  let renaming: string | null = null
+  let projectPalette: string | null = null
+  let confirmingProject: string | null = null
+  /** The colour of the new project being named, or null when + New project shows. */
+  let adding: TagColor | null = null
   /** To-dos just ticked done, still shown under the status they had (see `toggle`). */
   const leaving = new Map<string, Status>()
   const leaveTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -256,21 +304,33 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     drawn.set(el, html)
   }
 
-  const scoped = (): Todo[] => todos.filter((t) => matchesScope(t, ui.scope))
+  const scoped = (): Todo[] => {
+    const repoOf = projectRepos(projects)
+    return todos.filter((t) => matchesScope(t, ui.scope, repoOf))
+  }
+  const page = (): 'settings' | 'projects' | null => {
+    const { kind } = current(history)
+    return kind === 'settings' || kind === 'projects' ? kind : null
+  }
 
   const listFilter = (): Filter => (mode === 'board' || ui.layout === 'board' ? 'all' : ui.filter)
   const projectInput = (): HTMLInputElement | null => detailsView.querySelector<HTMLInputElement>('#d-project')
 
   function menuOf(name: string): { items: MenuItem[]; current: string } {
-    if (name === 'scope') return { items: scopeItems(todos, ui.scope), current: ui.scope }
+    if (name === 'scope') return { items: scopeItems(todos, ui.scope, projects), current: ui.scope }
     if (name === 'link-session') {
       const todo = selected()
       return { items: todo ? recentItems(todo, recent ?? [], Date.now()) : [], current: '' }
     }
     if (name === 'send-session') return { items: runningItems(running ?? []), current: '' }
+    if (name.startsWith('proj:')) {
+      const p = projects.find((r) => projectMenu(r.name) === name)
+      if (!p) return { items: [], current: '' }
+      return repoMenu ? { items: repoItems(p, repos, projects), current: `repo:${p.repo ?? ''}` } : { items: projectActions(p), current: '' }
+    }
     // Project suggestions, narrowed by what is typed.
     const typed = (projectInput()?.value ?? '').trim().toLowerCase()
-    const items = scopesOf(todos)
+    const items = scopesOf(todos, projects)
       .projects.filter((p) => p.name.toLowerCase().includes(typed))
       .map((p) => ({ value: p.name, label: p.name }))
     return { items, current: selected()?.project ?? '' }
@@ -292,12 +352,16 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const asBoard = mode === 'board' || ui.layout === 'board'
     const scopeActive = menu?.name === 'scope' ? menu.active : null
     const refresh = fileMode ? (refreshing ? 'busy' : 'idle') : 'off'
-    paint(head, headerHtml(inScope, ui.appearance, searching, scopePickerHtml(todos, ui.scope, scopeActive !== null, scopeActive ?? -1), layout, refresh))
+    const shownPage = page()
+    const scopeHtml = scopePickerHtml(todos, ui.scope, scopeActive !== null, scopeActive ?? -1, projects)
+    paint(head, headerHtml(inScope, ui.appearance, searching, scopeHtml, layout, refresh, shownPage !== null))
     searchRow.hidden = !searching
     const todo = selected()
-    detailsView.hidden = !todo
-    if (scrim) scrim.hidden = !todo
-    if (todo) renderDetails(todo)
+    detailsView.hidden = !todo && !shownPage
+    if (scrim) scrim.hidden = detailsView.hidden
+    if (shownPage) renderPage(shownPage)
+    else if (todo) renderDetails(todo)
+    const marks = projectColors(projects)
     const filter = listFilter()
     const priorityActive = menu?.name === 'priority' ? menu.active : null
     paint(priorityMenu, priorityMenuHtml(inScope, filter, priority, priorityActive !== null, priorityActive ?? -1))
@@ -309,18 +373,42 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     paint(filterNote, note)
     filterNote.hidden = note === ''
     board.hidden = !asBoard
-    if (asBoard) paint(board, boardHtml(inScope, query, priority, colors, showProject, leaving))
+    if (asBoard) paint(board, boardHtml(inScope, query, priority, colors, showProject, leaving, marks))
     if (listView && tabs && list && foot) {
-      listView.hidden = Boolean(todo)
+      listView.hidden = !detailsView.hidden
       tabs.hidden = asBoard
       list.hidden = asBoard
-      if (todo) return
+      if (!detailsView.hidden) return
       paint(tabs, tabsHtml(inScope, ui.filter))
-      paint(list, listHtml(inScope, ui.filter, query, priority, colors, showProject, leaving))
+      paint(list, listHtml(inScope, ui.filter, query, priority, colors, showProject, leaving, marks))
       const footer = asBoard ? '' : footHtml(inScope.filter((t) => t.status === 'done').length, confirmingClear)
       paint(foot, footer)
       foot.hidden = footer === ''
     }
+  }
+
+  /** Settings changes in place, so its switch and segments slide; Manage projects keeps a rename being typed. */
+  function renderPage(kind: 'settings' | 'projects'): void {
+    const fromSettings = kind === 'projects' && previous(history)?.kind === 'settings'
+    const nav = pageNavHtml(mode, fromSettings)
+    const key = `page:${kind}:${fromSettings}`
+    const fresh = detailsView.dataset.id !== key
+    if (fresh) detailsView.dataset.id = key
+    if (kind === 'settings') {
+      const html = settingsHtml({ notes: notesEnabled, storage: fileMode ? 'files' : 'orca', projects: projects.length }, nav)
+      if (fresh) detailsView.innerHTML = html
+      else if (drawn.get(detailsView) !== html) morphTo(detailsView, html)
+      drawn.set(detailsView, html)
+      return
+    }
+    if (fresh) detailsView.innerHTML = projectsPageHtml(nav)
+    const rows = element('#p-rows', detailsView)
+    const field = rows.querySelector('#p-rename')
+    if (!(renaming && field && document.activeElement === field)) {
+      const open = menu?.name.startsWith('proj:') ? { ...menu, ...menuOf(menu.name) } : null
+      paint(rows, projectRowsHtml({ projects: projectInfos(projects, todos), menu: open, renaming, palette: projectPalette, confirming: confirmingProject }))
+    }
+    paint(element('#p-add', detailsView), newProjectHtml(adding))
   }
 
   function renderDetails(todo: Todo): void {
@@ -342,7 +430,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     paint(element('#d-links', detailsView), detailsLinksHtml(todo))
     const project = element<HTMLInputElement>('#d-project', detailsView)
     if (document.activeElement !== project) project.value = todo.project ?? ''
-    paint(element('#d-project-dot', detailsView), todo.project ? projectMark(todo.project) : '')
+    paint(element('#d-project-dot', detailsView), todo.project ? projectMark(todo.project, projectColors(projects)) : '')
     const suggesting = menu?.name === 'project' ? menu.active : null
     const suggestions = suggesting === null ? [] : menuOf('project').items
     paint(
@@ -540,10 +628,134 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     return todoFile.file
   }
 
-  async function readMode(): Promise<void> {
-    fileMode = (await orca.settings.get(MODE_SETTING)) === 'files'
+  async function readSettings(): Promise<void> {
+    const [mode, notesOn] = await Promise.all([orca.settings.get(MODE_SETTING), orca.settings.get(NOTES_SETTING)])
+    fileMode = mode === 'files'
+    notesEnabled = notesOn !== false
     todoFile = null
     render()
+  }
+
+  /** Optimistic; Orca's Settings and the Notes pane hear it through `onDidChange`. */
+  function setSetting(key: typeof NOTES_SETTING | typeof MODE_SETTING, value: boolean | string): void {
+    if (key === NOTES_SETTING) notesEnabled = value === true
+    else fileMode = value === 'files'
+    todoFile = null
+    render()
+    orca.settings.set(key, value).catch((error: unknown) => {
+      showError(error instanceof Error ? error.message : 'The setting could not be saved.')
+      void readSettings()
+    })
+  }
+
+  /** Once per Manage projects opening, for the Repository menus. */
+  function loadRepos(): void {
+    repos = null
+    orca.plugin.request('workspaces.list').then(
+      (result) => {
+        repos = parseRepos(result)
+        render()
+      },
+      () => {
+        repos = []
+        render()
+      }
+    )
+  }
+
+  /** Optimistic: shows the change (a rename moves its to-dos and the focus on it), then sends it. */
+  function changeProject(name: string, patch: { rename?: string; color?: TagColor; repo?: string | null }): void {
+    const p = projects.find((r) => r.name === name)
+    if (!p) return
+    const next: Project = { ...p, name: patch.rename ?? p.name, color: patch.color ?? p.color, repo: patch.repo === undefined ? p.repo : patch.repo }
+    projects = projects.map((r) => (r === p ? next : r))
+    if (patch.rename) {
+      todos = renameTodos(todos, p.name, patch.rename)
+      if (ui.scope.toLowerCase() === `project:${p.name.toLowerCase()}`) saveUi({ scope: `project:${patch.rename}` })
+    }
+    render()
+    run(orca.plugin.request('projects.update', { name, ...patch }))
+  }
+
+  /** Enter keeps the field open on a taken name; leaving it gives the rename up. */
+  function commitRename(field: HTMLInputElement, keepOnError: boolean): void {
+    const p = projects.find((r) => r.name === field.dataset.tag)
+    const name = cleanProjectName(field.value)
+    const checked = p && name ? checkProjectName(projects, name, p) : null
+    if (typeof checked === 'string') {
+      showError(`${checked[0].toUpperCase()}${checked.slice(1)}.`)
+      if (keepOnError) return
+    }
+    renaming = null
+    if (p && checked && typeof checked === 'object' && checked.name !== p.name) changeProject(p.name, { rename: checked.name })
+    else render()
+    if (keepOnError) focusTrigger(projectMenu(typeof checked === 'object' && checked ? checked.name : (p?.name ?? '')))
+  }
+
+  /** Creates the project with the colour its mark shows; a taken name keeps the field open. */
+  function commitNew(field: HTMLInputElement): void {
+    const name = cleanProjectName(field.value)
+    const color = adding
+    if (!name || !color) return
+    const checked = checkProjectName(projects, name)
+    if (typeof checked === 'string') {
+      showError(`${checked[0].toUpperCase()}${checked.slice(1)}.`)
+      return
+    }
+    projects = [...projects, { name: checked.name, color, repo: null, createdAt: Date.now() }]
+    adding = null
+    render()
+    detailsView.querySelector<HTMLElement>('.proj-add')?.focus()
+    run(orca.plugin.request('projects.add', { name: checked.name, color }))
+  }
+
+  function deleteProject(name: string): void {
+    const p = projects.find((r) => r.name === name)
+    confirmingProject = null
+    if (!p) return render()
+    const removed = removeProject(todos, projects, p)
+    todos = removed.todos
+    projects = removed.projects
+    if (ui.scope.toLowerCase() === `project:${p.name.toLowerCase()}`) saveUi({ scope: 'all' })
+    render()
+    run(orca.plugin.request('projects.remove', { name }))
+  }
+
+  /** A pick in a project's ⋯ menu; Repository turns the same menu into the repo list. */
+  function pickProject(name: string, value: string): void {
+    const p = projects.find((r) => projectMenu(r.name) === name)
+    if (!p) return render()
+    const key = p.name.toLowerCase()
+    if (value === 'rename') {
+      renaming = key
+      render()
+      const field = detailsView.querySelector<HTMLInputElement>('#p-rename')
+      field?.focus()
+      field?.select()
+    } else if (value === 'color') {
+      projectPalette = projectPalette === key ? null : key
+      render()
+      detailsView.querySelector<HTMLElement>('.proj-list .swatch.is-on')?.focus()
+    } else if (value === 'delete') {
+      confirmingProject = key
+      render()
+      detailsView.querySelector<HTMLElement>('.proj-row.is-confirm .text-btn')?.focus()
+    } else if (value === 'repo') {
+      repoMenu = true
+      const { items, current } = menuOf(name)
+      menu = { name, active: items.findIndex((i) => i.value === current) }
+      if (repos === null) loadRepos()
+      render()
+      focusTrigger(name)
+    } else if (value.startsWith('repo:')) {
+      const repo = value.slice('repo:'.length) || null
+      const owner = repo ? repoOwner(projects, repo, p) : undefined
+      if (owner) {
+        showError(`${repo} is already linked to ${owner.name}.`)
+        render()
+      } else changeProject(p.name, { repo })
+      focusTrigger(name)
+    }
   }
 
   const SPIN_MS = 700
@@ -702,8 +914,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     void orca.storage.set(UI_KEY, ui)
   }
 
+  /** The to-dos and the project records, which change together. */
   async function loadTodos(): Promise<void> {
-    todos = parseTodos(await orca.storage.get(STORAGE_KEY))
+    const [stored, records] = await Promise.all([orca.storage.get(STORAGE_KEY), orca.storage.get(PROJECTS_KEY)])
+    todos = parseTodos(stored)
+    projects = parseProjects(records)
     render()
   }
 
@@ -722,12 +937,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (open) searchInput.focus()
   }
 
+  const viewKey = (entry: Entry): string => (entry.kind === 'details' ? `details:${entry.id}` : entry.kind)
+
   /** Shows the current view of `next`; `direction` animates the change. */
   function navigate(next: History, direction?: Direction): void {
+    const from = viewKey(current(history))
     history = next
+    const to = viewKey(current(next))
     const id = currentId(next)
-    const from = selectedId
-    if (id !== from) {
+    if (to !== from) {
       if (editing) saveEditor()
       selectedId = id
       menu = null
@@ -737,12 +955,19 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       paletteTag = null
       editing = null
       confirmingClear = false
+      repoMenu = false
+      renaming = null
+      projectPalette = null
+      confirmingProject = null
+      adding = null
       if (id) loadWorkspaces()
+      if (to === 'projects') loadRepos()
     }
     // The closing drawer and scrim are hidden by `render`; copies of them slide away.
-    const ghosts = mode === 'board' && direction && from && !id ? [detailsView, scrim].flatMap((el) => (el ? [ghost(el)] : [])) : []
+    const closing = from !== 'list' && to === 'list'
+    const ghosts = mode === 'board' && direction && closing ? [detailsView, scrim].flatMap((el) => (el ? [ghost(el)] : [])) : []
     render()
-    if (direction && id !== from) travel(direction, from === null, ghosts)
+    if (direction && to !== from) travel(direction, from === 'list', ghosts)
   }
 
   /** An inert copy of a shown element, just after it. */
@@ -763,13 +988,13 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     return copy
   }
 
-  /** Panel: the new view comes in from the side it lies on. Board: the drawer slides in, or its `ghosts` slide out. Reduced motion only fades. */
+  /** Panel, and the board's drawer between its views: the new view comes in from the side it lies on. Board: the drawer slides in, or its `ghosts` slide out. Reduced motion only fades. */
   function travel(direction: Direction, opened: boolean, ghosts: HTMLElement[]): void {
     const reduce = reducedMotion.matches
     const easing = 'cubic-bezier(0.2, 0.8, 0.2, 1)'
     const shift = (px: number): string => (reduce ? 'none' : `translateX(${px}px)`)
-    if (mode === 'panel') {
-      const view = selectedId ? detailsView : listView
+    if (mode === 'panel' || (!opened && ghosts.length === 0)) {
+      const view = detailsView.hidden ? listView : detailsView
       view?.animate([{ opacity: 0, transform: shift(direction === 'back' ? -28 : 28) }, { opacity: 1, transform: 'none' }], { duration: reduce ? 150 : 280, easing })
       return
     }
@@ -790,6 +1015,16 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** A back when the list is the view before. */
   function closeDetails(): void {
     navigate(previous(history)?.kind === 'list' ? back(history) : push(history, LIST), 'back')
+  }
+
+  function openPage(kind: 'settings' | 'projects'): void {
+    navigate(push(history, { kind }), 'forward')
+  }
+
+  /** Manage projects opened from Settings goes back there; any other page closes. */
+  function leavePage(): void {
+    if (page() === 'projects' && previous(history)?.kind === 'settings') go('back')
+    else closeDetails()
   }
 
   function go(direction: Direction): void {
@@ -842,13 +1077,14 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   /** Repainting the header drops focus, so it goes back to the trigger. */
   function focusTrigger(name: string): void {
-    document.querySelector<HTMLElement>(`.menu[data-menu="${name}"] > .menu-button`)?.focus()
+    document.querySelector<HTMLElement>(`.menu[data-menu="${CSS.escape(name)}"] > .menu-button`)?.focus()
   }
 
   function toggleMenu(name: string): void {
     if (menu?.name === name) {
       menu = null
     } else {
+      repoMenu = false
       const { items, current } = menuOf(name)
       menu = { name, active: items.findIndex((i) => i.value === current) }
       if (name === 'link-session') loadRecent()
@@ -860,6 +1096,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   function pickMenu(name: string, value: string): void {
     menu = null
+    if (name.startsWith('proj:')) return pickProject(name, value)
+    if (name === 'scope' && value === MANAGE_PROJECTS) return openPage('projects')
     if (name === 'project') {
       const field = projectInput()
       if (field) {
@@ -1092,6 +1330,41 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       case 'refresh':
         refresh()
         break
+      case 'settings':
+        openPage('settings')
+        break
+      case 'open-projects':
+        openPage('projects')
+        break
+      case 'page-back':
+        go('back')
+        break
+      case 'set-notes':
+        setSetting(NOTES_SETTING, !notesEnabled)
+        break
+      case 'set-storage':
+        if ((value === 'orca' || value === 'files') && value !== (fileMode ? 'files' : 'orca')) setSetting(MODE_SETTING, value)
+        break
+      case 'project-new':
+        adding = randomProjectColor()
+        render()
+        detailsView.querySelector<HTMLInputElement>('#p-new')?.focus()
+        break
+      case 'project-color': {
+        const name = target.dataset.tag
+        projectPalette = null
+        if (name && isTagColor(value)) changeProject(name, { color: value })
+        else render()
+        if (name) focusTrigger(projectMenu(name))
+        break
+      }
+      case 'project-delete':
+        if (target.dataset.tag) deleteProject(target.dataset.tag)
+        break
+      case 'project-delete-cancel':
+        confirmingProject = null
+        render()
+        break
       case 'copy-ref':
         if (current?.ref) void copyText(current.ref).then((ok) => flashCopied('ref', ok))
         break
@@ -1138,6 +1411,24 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   detailsView.addEventListener('keydown', (event) => {
     const field = event.target
+    if (field instanceof HTMLInputElement && (field.id === 'p-rename' || field.id === 'p-new')) {
+      if (event.isComposing) return
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        if (field.id === 'p-rename') commitRename(field, true)
+        else commitNew(field)
+      } else if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        const name = field.dataset.tag
+        renaming = null
+        adding = null
+        render()
+        if (name) focusTrigger(projectMenu(name))
+        else detailsView.querySelector<HTMLElement>('.proj-add')?.focus()
+      }
+      return
+    }
     const todo = selected()
     if (!todo) return
     if (field instanceof HTMLInputElement && field.id === 'd-project') {
@@ -1230,6 +1521,16 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   })
   detailsView.addEventListener('focusout', (event) => {
     const field = event.target
+    // Leaving the app keeps a rename or a new name open.
+    if (field instanceof HTMLInputElement && (field.id === 'p-rename' || field.id === 'p-new')) {
+      if (!document.hasFocus()) return
+      if (field.id === 'p-rename' && renaming) commitRename(field, false)
+      else if (field.id === 'p-new' && adding && !field.value.trim()) {
+        adding = null
+        render()
+      }
+      return
+    }
     if (field instanceof HTMLInputElement && field.id === 'd-project' && menu?.name === 'project') {
       menu = null
       render()
@@ -1267,7 +1568,14 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     }
     // Esc: an open note goes back when the notes have focus; else open to-do details close.
     const keyPane = navPane('key', { pointer: null, focus: paneOf(document.activeElement), last: lastPane })
-    if (event.key === 'Escape' && !typing && !(keyPane === 'notes' && notes?.close()) && selectedId) closeDetails()
+    if (event.key === 'Escape' && !typing && !(keyPane === 'notes' && notes?.close())) {
+      if (projectPalette || confirmingProject) {
+        projectPalette = null
+        confirmingProject = null
+        render()
+      } else if (page()) leavePage()
+      else if (selectedId) closeDetails()
+    }
     if (event.key === 'Enter' && !typing && event.target instanceof HTMLElement && event.target.matches('.card')) {
       const id = event.target.dataset.id
       if (id) openDetails(id)
@@ -1417,20 +1725,22 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   // External changes wait for our in-flight writes (see `run`), so nothing flips back.
   orca.storage.onDidChange(({ key }) => {
-    if (key === STORAGE_KEY) {
+    if (key === STORAGE_KEY || key === PROJECTS_KEY) {
       if (pending > 0) staleWhilePending = true
       else void loadTodos()
     }
     if (key === TAG_COLORS_KEY) void loadColors()
   })
   orca.settings.onDidChange(({ key }) => {
-    if (key === MODE_SETTING) void readMode()
+    if (key === MODE_SETTING || key === NOTES_SETTING) void readSettings()
   })
 
   async function start(): Promise<void> {
     ui = parseUi(await orca.storage.get(UI_KEY))
     colors = parseTagColors(await orca.storage.get(TAG_COLORS_KEY))
-    fileMode = (await orca.settings.get(MODE_SETTING)) === 'files'
+    const [storage, notesOn] = await Promise.all([orca.settings.get(MODE_SETTING), orca.settings.get(NOTES_SETTING)])
+    fileMode = storage === 'files'
+    notesEnabled = notesOn !== false
     await loadTodos()
   }
 

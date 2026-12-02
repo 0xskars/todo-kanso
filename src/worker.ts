@@ -30,18 +30,33 @@ import {
   type PriorityFilter,
   type Scope,
   type Session,
+  type TagColor,
   type Todo
 } from './model'
 import { makeNote, NOTE_MAX, NOTES_KEY, parseNotes, updateNote, type Note } from './notes'
-import { findByRef, parseRefState, REFS_KEY, withRefs } from './refs'
+import { findByRef, parseRefState, REFS_KEY, renamePrefix, retirePrefix, withRefs, type RefState } from './refs'
+import {
+  checkProjectName,
+  findProject,
+  parseProjects,
+  projectInfos,
+  projectRepos,
+  PROJECTS_KEY,
+  randomProjectColor,
+  removeProject,
+  renameTodos,
+  repoOwner,
+  syncProjects,
+  type Project
+} from './projects'
 import { isMainCheckout, listMarkdown, readText, removeFile, writeAtomic } from './filesync'
 import {
   FILES_KEY,
   mergeFiles,
   MODE_SETTING,
   parseSynced,
-  pickFolder,
   planWrites,
+  projectFolders,
   shouldWrite,
   todoDir,
   todoPath,
@@ -103,6 +118,8 @@ export async function deactivate(): Promise<void> {
 export default function activate(orca: OrcaWorkerApi): void {
   let queue: Promise<unknown> = Promise.resolve()
   const load = async (): Promise<Todo[]> => parseTodos(await orca.storage.get(STORAGE_KEY))
+  const loadProjects = async (): Promise<Project[]> => parseProjects(await orca.storage.get(PROJECTS_KEY))
+  const loadRefs = async (): Promise<RefState> => parseRefState(await orca.storage.get(REFS_KEY))
 
   function serial<T>(fn: () => Promise<T>): Promise<T> {
     const run = queue.then(fn)
@@ -110,9 +127,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     return run
   }
 
-  /** Stores the list with every to-do's ref and queues its files. */
-  const save = async (todos: Todo[]): Promise<Todo[]> => {
-    const refs = withRefs(todos, parseRefState(await orca.storage.get(REFS_KEY)))
+  /** Stores the list with every to-do's ref and a record for each project it names, then queues its files; `projects` replaces the records. */
+  const save = async (todos: Todo[], projects?: Project[]): Promise<Todo[]> => {
+    const synced = syncProjects(todos, projects ?? (await loadProjects()))
+    if (projects || synced.added) await orca.storage.set(PROJECTS_KEY, synced.projects)
+    const refs = withRefs(synced.todos, await loadRefs())
     await orca.storage.set(STORAGE_KEY, refs.todos)
     if (refs.changed) await orca.storage.set(REFS_KEY, refs.state)
     scheduleFiles()
@@ -129,18 +148,107 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
 
   orca.panels.handle('todos.list', async (input) => {
+    const repos = projectRepos(await loadProjects())
     const { filter, priority, query, project, repo } = fields(input)
     const scope: Scope =
       typeof project === 'string' && project ? `project:${project}` : typeof repo === 'string' && repo ? `repo:${repo}` : 'all'
     return visibleTodos(
-      (await load()).filter((t) => matchesScope(t, scope)),
+      (await load()).filter((t) => matchesScope(t, scope, repos)),
       typeof filter === 'string' && FILTERS.includes(filter) ? (filter as Filter) : 'all',
       typeof query === 'string' ? query : '',
       typeof priority === 'string' && PRIORITY_FILTERS.includes(priority) ? (priority as PriorityFilter) : 'any'
     )
   })
 
-  orca.panels.handle('todos.projects', async () => scopesOf(await load()))
+  // Every project, even one without to-dos; a project's linked repo counts among the repos.
+  orca.panels.handle('todos.projects', async () => scopesOf(await load(), await loadProjects()))
+
+  /** The project `name` in `input` names, or a refusal. */
+  const projectIn = (projects: readonly Project[], input: unknown): Project => {
+    const { name } = fields(input)
+    if (typeof name !== 'string' || !name.trim()) throw invalid('name must be a project name from projects.list')
+    const project = findProject(projects, name)
+    if (!project) throw invalid(`no project named ${name.trim()}; see projects.list`)
+    return project
+  }
+  const colorIn = (input: unknown): TagColor | undefined => {
+    const { color } = fields(input)
+    if (color === undefined) return undefined
+    if (!isTagColor(color)) throw invalid(`color must be one of ${TAG_COLORS.join(', ')}`)
+    return color
+  }
+  /** Undefined when absent; null unlinks. */
+  const repoIn = (input: unknown, projects: readonly Project[], project?: Project): string | null | undefined => {
+    const { repo } = fields(input)
+    if (repo === undefined || repo === null) return repo
+    if (typeof repo !== 'string' || !repo.trim()) throw invalid('repo must be a repository (`project`) from workspaces.list, or null')
+    const owner = repoOwner(projects, repo.trim(), project)
+    if (owner) throw invalid(`${repo.trim()} is already linked to ${owner.name}`)
+    return repo.trim()
+  }
+
+  // By name, with open and total to-dos.
+  orca.panels.handle('projects.list', () => serial(async () => projectInfos(await loadProjects(), await load())))
+
+  orca.panels.handle('projects.add', (input) =>
+    serial(async () => {
+      const projects = await loadProjects()
+      const checked = checkProjectName(projects, fields(input).name)
+      if (typeof checked === 'string') throw invalid(checked)
+      const project: Project = {
+        name: checked.name,
+        color: colorIn(input) ?? randomProjectColor(),
+        repo: repoIn(input, projects) ?? null,
+        createdAt: Date.now()
+      }
+      await orca.storage.set(PROJECTS_KEY, [...projects, project])
+      return { ...project, open: 0, total: 0 }
+    })
+  )
+
+  /** The repo named like `name`, when one is open in Orca: a renamed project keeps the folder it was guessed. */
+  const repoNamed = async (name: string): Promise<string | null> => {
+    const list = await orca.host.call('workspace.list').catch(() => null)
+    return list?.workspaces.find((w) => w.project?.toLowerCase() === name.toLowerCase())?.project ?? null
+  }
+
+  // A rename moves its to-dos and keeps their refs and the prefix; `repo: null` unlinks.
+  orca.panels.handle('projects.update', (input) => {
+    const { rename } = fields(input)
+    if (rename !== undefined && typeof rename !== 'string') throw invalid('rename must be the new name')
+    return serial(async () => {
+      const projects = await loadProjects()
+      const project = projectIn(projects, input)
+      const color = colorIn(input)
+      const repo = repoIn(input, projects, project)
+      const checked = rename === undefined ? { name: project.name } : checkProjectName(projects, rename, project)
+      if (typeof checked === 'string') throw invalid(checked.replace(/^name/, 'rename'))
+      const renamed = checked.name !== project.name
+      const moved = checked.name.toLowerCase() !== project.name.toLowerCase()
+      const guessed = moved && repo === undefined && !project.repo && !repoOwner(projects, project.name, project) ? await repoNamed(project.name) : null
+      const updated: Project = { ...project, name: checked.name, color: color ?? project.color, repo: repo === undefined ? (project.repo ?? guessed) : repo }
+      const next = projects.map((p) => (p === project ? updated : p))
+      if (!renamed) {
+        await orca.storage.set(PROJECTS_KEY, next)
+        return projectInfos([updated], await load())[0]
+      }
+      if (moved) await orca.storage.set(REFS_KEY, renamePrefix(await loadRefs(), project.name, checked.name))
+      const todos = await save(renameTodos(await load(), project.name, checked.name), next)
+      return projectInfos([updated], todos)[0]
+    })
+  })
+
+  // Its to-dos move to No project and keep their refs; its prefix is not given again.
+  orca.panels.handle('projects.remove', (input) =>
+    serial(async () => {
+      const projects = await loadProjects()
+      const project = projectIn(projects, input)
+      const removed = removeProject(await load(), projects, project)
+      await orca.storage.set(REFS_KEY, retirePrefix(await loadRefs(), project.name))
+      await save(removed.todos, removed.projects)
+      return { removed: 1, moved: removed.moved }
+    })
+  )
 
   orca.panels.handle('todos.add', (input) => {
     const { text, project, status } = fields(input)
@@ -399,21 +507,14 @@ export default function activate(orca: OrcaWorkerApi): void {
   const fileMode = async (): Promise<boolean> => (await orca.settings.get(MODE_SETTING)) === 'files'
   const loadSynced = async (): Promise<Synced> => parseSynced(await orca.storage.get(FILES_KEY))
 
-  /** A project's folder: a local workspace whose repo is named like it, its main checkout first. */
+  /** Each project's folder: its linked repo, else the repo named like it; a repo's main checkout first. */
   const folders = async (): Promise<Folders> => {
     const { workspaces } = await host('list workspaces', orca.host.call('workspace.list'))
     const local = workspaces.filter((w) => w.project && (w.hostId === null || w.hostId === 'local'))
-    const candidates = await Promise.all(
+    const checkouts = await Promise.all(
       local.map(async (w) => ({ project: w.project!, path: w.path, branch: w.branch, primary: await isMainCheckout(w.path) }))
     )
-    const map = new Map<string, { name: string; path: string }>()
-    for (const c of candidates) {
-      const key = c.project.toLowerCase()
-      if (map.has(key)) continue
-      const path = pickFolder(candidates.filter((o) => o.project.toLowerCase() === key))
-      if (path) map.set(key, { name: c.project, path })
-    }
-    return map
+    return projectFolders(await loadProjects(), checkouts)
   }
 
   /** Writes changed files and deletes stale ones; a file changed outside and newer waits for Refresh. */
@@ -572,11 +673,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  // Gives existing to-dos their refs, oldest first.
+  // Gives existing to-dos their refs, oldest first, and every project they name a record (the colour it showed).
   serial(async () => {
     const todos = await load()
-    if (todos.some((t) => !t.ref)) await save(todos)
-  }).catch((error: unknown) => orca.log(`Could not give the to-dos their refs: ${message(error)}`))
+    const synced = syncProjects(todos, await loadProjects())
+    if (todos.some((t) => !t.ref) || synced.respelled) await save(todos)
+    else if (synced.added) await orca.storage.set(PROJECTS_KEY, synced.projects)
+  }).catch((error: unknown) => orca.log(`Could not give the to-dos their refs and projects: ${message(error)}`))
 
   const loadNotes = async (): Promise<Note[]> => parseNotes(await orca.storage.get(NOTES_KEY))
   const changeNotes = <T>(fn: (notes: Note[]) => { notes: Note[]; result: T }): Promise<T> =>

@@ -39,6 +39,7 @@ orca plugin release-entry .                     # the catalog entry builds
 | `src/worker.ts` | The worker: every request, agent events, file storage, status bar. |
 | `src/model.ts` | Pure to-do rules: quick add, statuses, filters, focus, sessions, checklists. |
 | `src/refs.ts` | Addresses such as `WEB-12`. |
+| `src/projects.ts` | Project records: names, colours, linked repos, rename and delete. |
 | `src/notes.ts` | Pure note rules: titles, limits, which files count as markdown. |
 | `src/todofile.ts` | File storage, pure side: the `.md` format and what to write, read or delete. |
 | `src/filesync.ts` | File storage, Node side: reads, atomic writes, deletes. |
@@ -57,7 +58,7 @@ orca plugin release-entry .                     # the catalog entry builds
 ## Conventions
 
 - The worker is the only writer of storage; the UI asks it through requests.
-- Keep logic pure and in testable modules (`model`, `refs`, `notes`, `todofile`, `view`, `history`, `swipe`), with a `*.test.ts` beside each.
+- Keep logic pure and in testable modules (`model`, `refs`, `projects`, `notes`, `todofile`, `view`, `history`, `swipe`), with a `*.test.ts` beside each.
 - No native `<select>` or `<datalist>`; use the existing menus.
 - Comments are one line.
 - Keep the UI minimal: a new control has to earn its place.

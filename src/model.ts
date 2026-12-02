@@ -477,18 +477,26 @@ export function repoOf(href: string): string | null {
   return null
 }
 
-export function matchesScope(todo: Todo, scope: Scope): boolean {
+/** `repos`: lower-case project → the repo it is linked to, which a repo focus also matches. */
+export function matchesScope(todo: Todo, scope: Scope, repos: ReadonlyMap<string, string> = new Map()): boolean {
   if (scope === 'all') return true
   if (scope === 'none') return todo.project === null
   const [kind, ...rest] = scope.split(':')
   if (kind === 'workspace') return todo.sessions.some((s) => s.workspaceId === rest.join(':'))
   const name = rest.join(':').toLowerCase()
   if (kind === 'project') return todo.project?.toLowerCase() === name
+  if (todo.project && repos.get(todo.project.toLowerCase())?.toLowerCase() === name) return true
   return todo.links.some((href) => repoOf(href)?.toLowerCase() === name)
 }
 
-/** Projects, repos and workspaces with their open counts; a workspace is named by its newest session. */
-export function scopesOf(todos: readonly Todo[]): {
+/**
+ * Projects (every record, even empty, then any other a to-do names), repos (from links and linked projects) and
+ * workspaces with their open counts; a workspace is named by its newest session.
+ */
+export function scopesOf(
+  todos: readonly Todo[],
+  records: readonly { name: string; repo: string | null }[] = []
+): {
   projects: { name: string; open: number }[]
   repos: { name: string; open: number }[]
   workspaces: { id: string; name: string; open: number }[]
@@ -497,6 +505,14 @@ export function scopesOf(todos: readonly Todo[]): {
   const projects = new Map<string, { name: string; open: number }>()
   const repos = new Map<string, { name: string; open: number }>()
   const workspaces = new Map<string, { id: string; name: string; open: number; at: number }>()
+  const linked = new Map<string, string>()
+  for (const p of records) {
+    projects.set(p.name.toLowerCase(), { name: p.name, open: 0 })
+    if (p.repo) {
+      linked.set(p.name.toLowerCase(), p.repo)
+      repos.set(p.repo.toLowerCase(), { name: p.repo, open: 0 })
+    }
+  }
   let noProject = 0
   for (const t of todos) {
     const open = isDone(t) ? 0 : 1
@@ -505,10 +521,12 @@ export function scopesOf(todos: readonly Todo[]): {
       entry.open += open
       projects.set(t.project.toLowerCase(), entry)
     } else noProject += open
-    for (const repo of new Set(t.links.flatMap((href) => repoOf(href) ?? []))) {
-      const entry = repos.get(repo.toLowerCase()) ?? { name: repo, open: 0 }
+    const own = t.project ? linked.get(t.project.toLowerCase()) : undefined
+    const named = new Map([...t.links.flatMap((href) => repoOf(href) ?? []), ...(own ? [own] : [])].map((r) => [r.toLowerCase(), r]))
+    for (const [key, repo] of named) {
+      const entry = repos.get(key) ?? { name: repo, open: 0 }
       entry.open += open
-      repos.set(repo.toLowerCase(), entry)
+      repos.set(key, entry)
     }
     const seen = new Set<string>()
     for (const s of t.sessions) {

@@ -17,6 +17,8 @@ import {
   headerHtml,
   listHtml,
   markdownViewHtml,
+  newProjectHtml,
+  pageNavHtml,
   paletteHtml,
   parseTagInput,
   menuHtml,
@@ -24,9 +26,13 @@ import {
   priorityMenuHtml,
   scopeItems,
   scopePickerHtml,
+  projectActions,
   projectMark,
+  projectRowsHtml,
   refChipHtml,
+  repoItems,
   runningItems,
+  settingsHtml,
   tabsHtml,
   type AgentPanel,
   type RunningAgent
@@ -292,7 +298,8 @@ test('projects show as a dot and name unless the view is focused on one; the pic
       ['project:Atlas', 'Atlas', 'Projects', '1'],
       ['project:Nova', 'Nova', 'Projects', '1'],
       ['none', 'No project', 'Projects', '0'],
-      ['repo:acme/web', 'acme/web', 'Repositories', '1']
+      ['repo:acme/web', 'acme/web', 'Repositories', '1'],
+      ['manage-projects', 'Manage projects…', undefined, undefined]
     ]
   )
   assert.equal(items[0].mark, undefined)
@@ -305,7 +312,8 @@ test('projects show as a dot and name unless the view is focused on one; the pic
   assert.match(closed, /<span class="menu-button-label">Nova<\/span>/)
   assert.ok(!closed.includes('menu-list'))
   const open = scopePickerHtml([t, todo({ project: 'Atlas' })], 'project:Nova', true, 1)
-  assert.deepEqual(picks(open), ['scope:all', 'scope:project:Atlas', 'scope:project:Nova', 'scope:none', 'scope:repo:acme/web'])
+  assert.deepEqual(picks(open), ['scope:all', 'scope:project:Atlas', 'scope:project:Nova', 'scope:none', 'scope:repo:acme/web', 'scope:manage-projects'])
+  assert.match(open, /<div class="menu-sep" role="separator"><\/div><button class="menu-item"[^>]*data-value="manage-projects">/, 'last, under a hairline')
   assert.deepEqual(selectedPicks(open), ['project:Nova'])
   assert.match(open, /All work.*<div class="menu-group" role="presentation">Projects<\/div>.*Atlas.*No project.*<div class="menu-group" role="presentation">Repositories<\/div>.*acme\/web/s)
   assert.match(open, /class="menu-item is-active"[^>]*data-value="project:Atlas"/)
@@ -315,11 +323,29 @@ test('projects show as a dot and name unless the view is focused on one; the pic
     [
       ['all', 'All work', undefined, '0'],
       ['project:Gone', 'Gone', 'Projects', '0'],
-      ['none', 'No project', 'Projects', '0']
+      ['none', 'No project', 'Projects', '0'],
+      ['manage-projects', 'Manage projects…', undefined, undefined]
     ],
     'a focused project stays listed'
   )
   assert.match(scopePickerHtml([], 'repo:acme/gone'), /menu-button-label">acme\/gone</, 'so does a focused repo')
+  // Records: a project without to-dos is listed with its own colour; a linked repo is a repo focus.
+  const records = [
+    { name: 'Docs', color: 'teal' as const, repo: 'acme/docs', createdAt: 0 },
+    { name: 'Nova', color: 'pink' as const, repo: null, createdAt: 0 }
+  ]
+  const withRecords = scopeItems([t], 'all', records)
+  assert.deepEqual(withRecords.map((i) => [i.value, i.hint]), [
+    ['all', '1'],
+    ['project:Docs', '0'],
+    ['project:Nova', '1'],
+    ['none', '0'],
+    ['repo:acme/docs', '0'],
+    ['repo:acme/web', '1'],
+    ['manage-projects', undefined]
+  ])
+  assert.match(withRecords[2].mark ?? '', /data-color="pink"/)
+  assert.match(listHtml([t], 'active', '', 'any', {}, true, new Map(), { nova: 'pink' }), /class="project" data-color="pink" title="Project: Nova"/)
 })
 
 test('menus escape their labels and values', () => {
@@ -463,16 +489,63 @@ test('the focus menu lists workspaces with linked to-dos and names the focused o
   ]
   const items = scopeItems(list, 'all')
   assert.deepEqual(
-    items.slice(-2).map((i) => [i.value, i.label, i.group, i.hint]),
+    items.slice(-3, -1).map((i) => [i.value, i.label, i.group, i.hint]),
     [
       ['workspace:ws2', 'api', 'Workspaces', '1'],
       ['workspace:ws1', 'web', 'Workspaces', '1']
     ]
   )
-  assert.match(items.at(-1)?.mark ?? '', /^<svg/, 'a workspace icon')
+  assert.match(items.at(-2)?.mark ?? '', /^<svg/, 'a workspace icon')
   const open = scopePickerHtml(list, 'workspace:ws1', true, -1)
   assert.match(open, /<span class="menu-button-label">web<\/span>/)
   assert.match(open, /<div class="menu-group" role="presentation">Workspaces<\/div>.*data-value="workspace:ws2".*data-value="workspace:ws1"/s)
   assert.deepEqual(selectedPicks(open), ['workspace:ws1'])
   assert.match(scopePickerHtml([], 'workspace:gone'), /menu-button-label">Workspace</, 'a focused workspace stays listed')
+})
+
+test('the header’s gear opens Settings, lit while a page is open', () => {
+  assert.match(headerHtml([], 'light', false), /data-action="theme"[^>]*>.*<\/button>\n  <button class="icon-btn" type="button" data-action="settings" aria-label="Settings"/)
+  assert.match(headerHtml([], 'light', false, '<h1>x</h1>', null, 'off', true), /class="icon-btn is-on" type="button" data-action="settings"/)
+})
+
+test('settings: one row each with a hint and its control; a page goes back to the list or to Settings', () => {
+  const html = settingsHtml({ notes: false, storage: 'files', projects: 3 }, pageNavHtml('panel', false))
+  assert.deepEqual(actions(html), ['close', 'set-notes', 'set-storage', 'set-storage', 'open-projects'])
+  assert.match(html, /Notes pane<\/span><span class="setting-hint">[^<]+<\/span><\/span>\n    <button class="switch"[^>]*role="switch" aria-checked="false"/)
+  assert.match(html, /class="segmented" role="radiogroup"[^>]*data-value="files"><button class="segment"[^>]*aria-checked="false"[^>]*>Orca<\/button><button class="segment"[^>]*aria-checked="true"[^>]*>Files</)
+  assert.match(html, /\.kanso\/todos/)
+  assert.match(html, /<span class="setting-value">3<svg/)
+  assert.match(pageNavHtml('panel', true), /data-action="page-back"[^>]*><svg[^>]*>.*<\/svg>Settings<\/button><\/div>$/)
+  assert.deepEqual(actions(pageNavHtml('board', true)), ['page-back', 'close'])
+  assert.deepEqual(actions(pageNavHtml('board', false)), ['close'])
+})
+
+test('manage projects: a row each with its mark, repo or a dash, open count and ⋯ menu; inline rename, palette and delete', () => {
+  const web = { name: 'Web', color: 'teal' as const, repo: 'acme/web', createdAt: 0, open: 2, total: 3 }
+  const docs = { name: 'Docs', color: 'pink' as const, repo: null, createdAt: 0, open: 0, total: 0 }
+  const view = { projects: [docs, web], menu: null, renaming: null, palette: null, confirming: null }
+  const rows = projectRowsHtml(view)
+  assert.match(rows, /<div class="proj-row"><span class="project" data-color="pink">.*<span class="proj-name">Docs<\/span><span class="proj-repo is-none">—<\/span><span class="proj-n"[^>]*>0<\/span><div class="menu proj-more" data-menu="proj:Docs">/)
+  assert.match(rows, /<span class="proj-repo"[^>]*>acme\/web<\/span><span class="proj-n" title="2 open">2</)
+  assert.ok(!rows.includes('menu-list'))
+  assert.match(projectRowsHtml({ ...view, projects: [] }), /No projects yet/)
+
+  const menu = projectRowsHtml({ ...view, menu: { name: 'proj:Web', active: 0, items: projectActions(web), current: '' } })
+  assert.deepEqual(picks(menu), ['proj:Web:rename', 'proj:Web:color', 'proj:Web:repo', 'proj:Web:delete'])
+  assert.match(menu, /<div class="menu-sep" role="separator"><\/div><button class="menu-item is-danger"/)
+  assert.match(menu, /<span class="menu-label">Repository<\/span><span class="menu-hint">acme\/web<\/span>/)
+
+  const items = repoItems(docs, ['acme/api', 'acme/web'], [docs, web])
+  assert.deepEqual(items.map((i) => [i.value, i.hint]), [['repo:', undefined], ['repo:acme/api', undefined], ['repo:acme/web', 'Web']])
+  assert.deepEqual(repoItems(web, null, [web]).map((i) => i.value), ['repo:', 'repo:acme/web'], 'its own repo while loading')
+
+  assert.match(projectRowsHtml({ ...view, renaming: 'web' }), /<input id="p-rename" class="proj-input" value="Web" data-tag="Web"/)
+  assert.match(projectRowsHtml({ ...view, palette: 'web' }), /<div class="proj-row is-picking">.*<\/div><div class="palette"[^>]*><button class="swatch"[^>]*data-action="project-color" data-tag="Web"/s)
+  const confirm = projectRowsHtml({ ...view, confirming: 'web' })
+  assert.match(confirm, /Delete Web\? Its 3 to-dos move to No project\./)
+  assert.deepEqual(actions(confirm).slice(-2), ['project-delete-cancel', 'project-delete'])
+  assert.match(projectRowsHtml({ ...view, confirming: 'docs' }), /Delete Docs\?<\/span>/)
+
+  assert.match(newProjectHtml(null), /data-action="project-new">.*New project<\/button>/)
+  assert.match(newProjectHtml('green'), /<span class="project" data-color="green">.*<input id="p-new"[^>]*placeholder="Project name"/)
 })

@@ -233,6 +233,23 @@ test('scopes focus on a project, no project, or a repository a to-do links to', 
   })
 })
 
+test('project records list empty projects; a linked repo is a repo focus that holds its project', () => {
+  const list = [todo({ id: 'w', project: 'web' }), todo({ id: 'l', links: ['https://github.com/acme/web/issues/1'] })]
+  const records = [
+    { name: 'Web', repo: 'acme/web' },
+    { name: 'Docs', repo: null }
+  ]
+  const repos = new Map([['web', 'acme/web']])
+  assert.deepEqual(list.filter((t) => matchesScope(t, 'repo:ACME/web', repos)).map((t) => t.id), ['w', 'l'])
+  assert.deepEqual(list.filter((t) => matchesScope(t, 'repo:acme/web')).map((t) => t.id), ['l'], 'without records, links only')
+  const scopes = scopesOf(list, records)
+  assert.deepEqual(scopes.projects, [
+    { name: 'Docs', open: 0 },
+    { name: 'Web', open: 1 }
+  ])
+  assert.deepEqual(scopes.repos, [{ name: 'acme/web', open: 2 }])
+})
+
 test('linking a session puts it first, replaces the same terminal or session, and caps the list', () => {
   const list = [
     todo({ id: 'a', sessions: [session({ terminalId: 't1', sessionId: 's1', at: 1 }), session({ sessionId: 's2', at: 2 })] }),

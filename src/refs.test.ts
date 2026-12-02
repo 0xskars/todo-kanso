@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import type { Todo } from './model'
-import { findByRef, parseRefState, prefixCandidates, withRefs, type RefState } from './refs'
+import { findByRef, parseRefState, prefixCandidates, renamePrefix, retirePrefix, withRefs, type RefState } from './refs'
 
 const todo = (over: Partial<Todo>): Todo => ({
   id: 'x',
@@ -76,6 +76,24 @@ test('a duplicate ref goes to the newer to-do; refs from files push the counter 
   )
   assert.deepEqual(refsOf(todos), { old: 'WEB-7', new: 'WEB-8' })
   assert.equal(state.next.WEB, 9)
+})
+
+test('a renamed project keeps its prefix; a deleted one’s to-dos keep their refs and its prefix is never given again', () => {
+  const start = withRefs([todo({ id: 'a', project: 'web' }), todo({ id: 'b', project: 'api', createdAt: 1 })], empty)
+  const renamed = renamePrefix(start.state, 'web', 'Website')
+  assert.deepEqual(renamed.prefixes, { website: 'WEB', api: 'API' })
+  const after = withRefs([{ ...start.todos[0], project: 'Website' }, start.todos[1], todo({ id: 'c', project: 'Website', createdAt: 2 })], renamed)
+  assert.deepEqual(refsOf(after.todos), { a: 'WEB-1', b: 'API-1', c: 'WEB-2' })
+  assert.equal(renamePrefix(renamed, 'Website', 'WEBSITE'), renamed, 'case only: nothing moves')
+
+  const retired = retirePrefix(after.state, 'website')
+  assert.deepEqual(retired.retired, ['WEB'])
+  const loose = withRefs([...after.todos.map((t) => (t.project === 'Website' ? { ...t, project: null } : t)), todo({ id: 'd', project: 'web', createdAt: 3 })], retired)
+  assert.deepEqual(refsOf(loose.todos), { a: 'WEB-1', b: 'API-1', c: 'WEB-2', d: 'WE-1' })
+  // Moving into another project still gives a new ref there.
+  const moved = withRefs([{ ...loose.todos[0], project: 'api' }], loose.state)
+  assert.equal(moved.todos[0].ref, 'API-2')
+  assert.deepEqual(parseRefState(JSON.parse(JSON.stringify(loose.state))), loose.state)
 })
 
 test('refs are found case-insensitively; bad stored state is dropped', () => {

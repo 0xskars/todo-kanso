@@ -6,6 +6,7 @@ import {
   parseSynced,
   parseTodoFile,
   pickFolder,
+  projectFolders,
   planWrites,
   serializeTodo,
   shouldWrite,
@@ -144,6 +145,24 @@ test('the folder is the main checkout, else main or master, else the first', () 
   assert.equal(pickFolder([{ path: '/a', branch: 'feat', primary: false }, { path: '/b', branch: 'x', primary: true }]), '/b')
   assert.equal(pickFolder([{ path: '/a', branch: 'feat', primary: false }, { path: '/b', branch: 'main', primary: false }]), '/b')
   assert.equal(pickFolder([{ path: '/a', branch: 'feat', primary: false }]), '/a')
+})
+
+test('a project’s folder is its linked repo, else the repo named like it; unclaimed repos keep their name', () => {
+  const checkout = (project: string, path: string, primary = true) => ({ project, path, branch: 'main', primary })
+  const map = projectFolders(
+    [
+      { name: 'Website', repo: 'Web' },
+      { name: 'web', repo: null },
+      { name: 'API', repo: null },
+      { name: 'Docs', repo: 'docs' }
+    ],
+    [checkout('web', '/wt/web-feature', false), checkout('web', '/src/web'), checkout('api', '/src/api'), checkout('tools', '/src/tools')]
+  )
+  assert.deepEqual([...map], [
+    ['website', { name: 'Website', path: '/src/web' }],
+    ['api', { name: 'API', path: '/src/api' }],
+    ['tools', { name: 'tools', path: '/src/tools' }]
+  ])
 })
 
 const folders: Folders = new Map([['web', { name: 'web', path: '/repo/web/' }], ['api', { name: 'api', path: '/repo/api' }]])

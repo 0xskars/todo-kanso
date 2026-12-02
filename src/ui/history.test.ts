@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { back, canBack, canForward, currentId, forward, LIST, previous, prune, push, startHistory, type Entry } from './history'
+import { back, canBack, canForward, current, currentId, forward, LIST, previous, prune, push, startHistory, type Entry } from './history'
 
 const details = (id: string): Entry => ({ kind: 'details', id })
 
@@ -60,4 +60,16 @@ test('a deleted current view falls back to the one before it', () => {
   const earlier = prune(back(h), (id) => id !== 'a')
   assert.equal(currentId(earlier), null)
   assert.equal(currentId(forward(earlier)), 'b')
+})
+
+test('settings and projects are pages in the history: back and forward reach them, prune keeps them', () => {
+  const settings: Entry = { kind: 'settings' }
+  const projects: Entry = { kind: 'projects' }
+  const h = push(push(push(startHistory(), settings), projects), details('a'))
+  const atProjects = back(h)
+  assert.equal(push(atProjects, projects), atProjects, 'already shown')
+  assert.deepEqual(current(atProjects), projects)
+  assert.deepEqual(previous(atProjects), settings)
+  assert.equal(currentId(atProjects), null)
+  assert.deepEqual(prune(h, () => false).entries, [LIST, settings, projects])
 })

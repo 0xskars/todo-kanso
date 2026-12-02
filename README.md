@@ -17,6 +17,7 @@
 - **List or board**: Backlog → Ready → In progress → In review → Done, in the sidebar or its own tab; drag to move.
 - **Projects, labels, priority**: markdown descriptions, checklists, links to issues and PRs, search with `/`. [Quick add →](docs/guide.md#quick-add)
 - **Addresses**: every to-do gets one like `WEB-12`, so agents can find it. [CLI →](docs/guide.md#cli)
+- **Manage projects**: rename, recolour, link a repo or delete; addresses never change. [Projects →](docs/guide.md#projects)
 - **Agent sessions**: start an agent on a to-do or let one claim it; its status follows the agent, one click jumps back.
 - **Notes pane**: quick markdown notes and `.md` files under your to-dos.
 - **File storage**: optionally keep each to-do as a `.md` file in its repo. [Format →](docs/guide.md#file-storage)

@@ -190,6 +190,33 @@ export function pickFolder(candidates: readonly { path: string; branch: string |
 /** Folders by lower-case project name. */
 export type Folders = ReadonlyMap<string, { name: string; path: string }>
 
+/** A local checkout of a workspace's repo (`project`, as `workspace.list` names it). */
+export type Checkout = { project: string; path: string; branch: string | null; primary: boolean }
+
+/**
+ * Each project's folder: its linked repo, else the repo named like it (unless another project links that repo).
+ * A repo no project claims stays under its own name, so Refresh can bring its files in.
+ */
+export function projectFolders(projects: readonly { name: string; repo: string | null }[], checkouts: readonly Checkout[]): Folders {
+  const byRepo = new Map<string, Checkout[]>()
+  for (const c of checkouts) byRepo.set(c.project.toLowerCase(), [...(byRepo.get(c.project.toLowerCase()) ?? []), c])
+  const linked = new Set(projects.flatMap((p) => (p.repo ? [p.repo.toLowerCase()] : [])))
+  const map = new Map<string, { name: string; path: string }>()
+  const claimed = new Set<string>()
+  for (const p of projects) {
+    const repo = p.repo?.toLowerCase() ?? (linked.has(p.name.toLowerCase()) ? null : p.name.toLowerCase())
+    if (!repo) continue
+    claimed.add(repo)
+    const path = pickFolder(byRepo.get(repo) ?? [])
+    if (path) map.set(p.name.toLowerCase(), { name: p.name, path })
+  }
+  for (const [repo, list] of byRepo) {
+    const path = claimed.has(repo) || map.has(repo) ? null : pickFolder(list)
+    if (path) map.set(repo, { name: list[0].project, path })
+  }
+  return map
+}
+
 /**
  * Files to write (changed since last written) and to delete: the to-do is gone, moved to another
  * project, or its ref or folder changed. Files of a project that is only unmapped for now stay.

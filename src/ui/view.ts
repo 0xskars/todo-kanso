@@ -23,6 +23,7 @@ import {
   type Scope,
   type Todo
 } from '../model'
+import { projectColors, type Project, type ProjectInfo } from '../projects'
 import { linkIcon, linkChip } from './links'
 import { esc, renderMarkdown } from './markdown'
 
@@ -119,12 +120,12 @@ function linksHtml(todo: Todo, max: number): string {
   return `<span class="links">${shown}${more > 0 ? `<span class="more" title="${more} more in the details">+${more}</span>` : ''}</span>`
 }
 
-/** A small rounded square, so a project never reads as a label. */
-export const projectMark = (name: string): string =>
-  `<span class="project" data-color="${tagColor(name.toLowerCase(), {})}"><span class="dot"></span></span>`
+/** A small rounded square, so a project never reads as a label; `colors`: lower-case project → its colour. */
+export const projectMark = (name: string, colors: Colors = {}): string =>
+  `<span class="project" data-color="${tagColor(name.toLowerCase(), colors)}"><span class="dot"></span></span>`
 
-export const projectChip = (name: string): string =>
-  `<span class="project" data-color="${tagColor(name.toLowerCase(), {})}" title="Project: ${esc(name)}"><span class="dot"></span>${esc(name)}</span>`
+export const projectChip = (name: string, colors: Colors = {}): string =>
+  `<span class="project" data-color="${tagColor(name.toLowerCase(), colors)}" title="Project: ${esc(name)}"><span class="dot"></span>${esc(name)}</span>`
 
 /** Agents the Start menu offers, `omp` first. */
 export const AGENTS = ['omp', 'claude', 'codex', 'opencode', 'cursor'] as const
@@ -160,10 +161,10 @@ export function sessionChip(todo: Todo, tag: 'span' | 'button'): string {
 }
 
 /** `leaving`: ticked done a moment ago, still shown where it was. */
-function rowHtml(todo: Todo, colors: Colors, showProject: boolean, leaving: boolean): string {
+function rowHtml(todo: Todo, colors: Colors, showProject: boolean, leaving: boolean, projectColors: Colors): string {
   const id = esc(todo.id)
   const name = PRIORITY_NAME[todo.priority ?? 'none']
-  const project = showProject && todo.project ? projectChip(todo.project) : ''
+  const project = showProject && todo.project ? projectChip(todo.project, projectColors) : ''
   return `<div class="row${isDone(todo) ? ' is-done' : ''}${leaving ? ' is-leaving' : ''}" draggable="true" data-drag-id="${id}">
   ${statusIcon(todo)}
   <button class="title" type="button" data-action="open" data-id="${id}" title="Open details"><span class="title-text">${esc(todo.title)}</span>${sessionChip(todo, 'span')}${project}${labelsHtml(todo, colors)}${progressHtml(todo)}</button>${linksHtml(todo, 1)}${refHtml(todo, 'row-ref')}
@@ -193,6 +194,9 @@ export type Refresh = 'off' | 'idle' | 'busy'
 /** Bar and legend order. */
 const SUMMARY_ORDER = ['done', 'review', 'doing', 'ready', 'backlog'] as const
 
+const GEAR_ICON =
+  '<svg class="gear" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>'
+
 /** Progress: a bar split by status, `n of m done`, and a legend of the non-empty statuses. */
 export function summaryHtml(todos: readonly Todo[]): string {
   const n = counts(todos)
@@ -218,7 +222,8 @@ export function headerHtml(
   searching: boolean,
   title = '<h1>To-dos</h1>',
   layout: Layout | null = null,
-  refresh: Refresh = 'off'
+  refresh: Refresh = 'off',
+  settingsOpen = false
 ): string {
   const themeLabel = appearance === 'light' ? 'Match Orca theme' : 'Always light'
   const themeIcon =
@@ -240,6 +245,7 @@ export function headerHtml(
 <div class="head-actions">${reload}${toggle}
   <button class="icon-btn${searching ? ' is-on' : ''}" type="button" data-action="search" aria-label="Search" title="Search (/)"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg></button>
   <button class="icon-btn" type="button" data-action="theme" aria-label="${themeLabel}" title="${themeLabel}">${themeIcon}</button>
+  <button class="icon-btn${settingsOpen ? ' is-on' : ''}" type="button" data-action="settings" aria-label="Settings" title="Settings">${GEAR_ICON}</button>
 </div>
 ${summaryHtml(todos)}`
 }
@@ -300,7 +306,8 @@ export function listHtml(
   priority: PriorityFilter,
   colors: Colors,
   showProject = true,
-  leaving: Leaving = new Map()
+  leaving: Leaving = new Map(),
+  projectColors: Colors = {}
 ): string {
   const shown = visibleTodos(placed(todos, leaving), current, query, priority)
   if (shown.length === 0) {
@@ -323,7 +330,7 @@ export function listHtml(
     .map((g) => {
       const rows = g.items.map((t) => {
         const real = byId.get(t.id) ?? t
-        return rowHtml(real, colors, showProject, real !== t)
+        return rowHtml(real, colors, showProject, real !== t, projectColors)
       })
       return `${titled ? `<div class="group" data-color="${STATUS_COLOR[g.status]}"><span class="dot"></span>${STATUS_NAME[g.status]}<span class="n">${g.items.length}</span></div>` : ''}<div class="group-items" data-drop-status="${g.status}">${rows.join('')}</div>`
     })
@@ -331,10 +338,10 @@ export function listHtml(
 }
 
 /** Title; then project, priority and labels; then a quiet line of progress, links and the agent session. */
-function cardHtml(todo: Todo, colors: Colors, showProject: boolean, leaving: boolean): string {
+function cardHtml(todo: Todo, colors: Colors, showProject: boolean, leaving: boolean, projectColors: Colors): string {
   const id = esc(todo.id)
   const meta = [
-    showProject && todo.project ? projectChip(todo.project) : '',
+    showProject && todo.project ? projectChip(todo.project, projectColors) : '',
     todo.priority ? priorityChip(todo.priority) : '',
     labelsHtml(todo, colors)
   ].join('')
@@ -350,7 +357,8 @@ export function boardHtml(
   priority: PriorityFilter,
   colors: Colors,
   showProject = true,
-  leaving: Leaving = new Map()
+  leaving: Leaving = new Map(),
+  projectColors: Colors = {}
 ): string {
   const shown = visibleTodos(placed(todos, leaving), 'all', query, priority)
   const byId = new Map(todos.map((t) => [t.id, t]))
@@ -358,7 +366,7 @@ export function boardHtml(
     const items = shown.filter((t) => t.status === status)
     const cards = items.map((t) => {
       const real = byId.get(t.id) ?? t
-      return cardHtml(real, colors, showProject, real !== t)
+      return cardHtml(real, colors, showProject, real !== t, projectColors)
     })
     return `<section class="column" aria-label="${STATUS_NAME[status]}">
   <header class="column-head" data-color="${STATUS_COLOR[status]}"><span class="dot"></span>${STATUS_NAME[status]}<span class="n">${items.length}</span></header>
@@ -370,20 +378,24 @@ export function boardHtml(
 const WORKSPACE_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="m5 6.5 1.75 1.5L5 9.5M8.5 10H11"/></svg>'
 const NO_PROJECT_MARK = '<span class="project is-none"><span class="dot"></span></span>'
 
-/** Each item leads with its mark and shows its open count. */
-export function scopeItems(todos: readonly Todo[], scope: Scope): MenuItem[] {
-  const { projects, repos, workspaces, noProject } = scopesOf(todos)
+/** The focus menu's last item, which opens the Manage projects page. */
+export const MANAGE_PROJECTS = 'manage-projects'
+
+/** Each item leads with its mark and shows its open count; `records` adds projects without to-dos and their colours. */
+export function scopeItems(todos: readonly Todo[], scope: Scope, records: readonly Project[] = []): MenuItem[] {
+  const { projects, repos, workspaces, noProject } = scopesOf(todos, records)
+  const colors = projectColors(records)
   const projectItems: MenuItem[] = projects.map((p) => ({
     value: `project:${p.name}`,
     label: p.name,
     group: 'Projects',
     hint: String(p.open),
-    mark: projectMark(p.name)
+    mark: projectMark(p.name, colors)
   }))
   // Keep the focused scope listed after its last to-do is gone.
   if (scope.startsWith('project:') && !projectItems.some((i) => i.value === scope)) {
     const name = scope.slice('project:'.length)
-    projectItems.push({ value: scope, label: name, group: 'Projects', hint: '0', mark: projectMark(name) })
+    projectItems.push({ value: scope, label: name, group: 'Projects', hint: '0', mark: projectMark(name, colors) })
   }
   if (projectItems.length) projectItems.push({ value: 'none', label: 'No project', group: 'Projects', hint: String(noProject), mark: NO_PROJECT_MARK })
   const repoMark = linkIcon('repo')
@@ -402,17 +414,23 @@ export function scopeItems(todos: readonly Todo[], scope: Scope): MenuItem[] {
     workspaceItems.push({ value: scope, label: 'Workspace', group: 'Workspaces', hint: '0', mark: WORKSPACE_ICON })
   }
   const open = todos.filter((t) => !isDone(t)).length
-  return [{ value: 'all', label: 'All work', hint: String(open) }, ...projectItems, ...repoItems, ...workspaceItems]
+  return [
+    { value: 'all', label: 'All work', hint: String(open) },
+    ...projectItems,
+    ...repoItems,
+    ...workspaceItems,
+    { value: MANAGE_PROJECTS, label: 'Manage projects…', divider: true }
+  ]
 }
 
-export function scopePickerHtml(todos: readonly Todo[], scope: Scope, open = false, active = -1): string {
-  const items = scopeItems(todos, scope)
+export function scopePickerHtml(todos: readonly Todo[], scope: Scope, open = false, active = -1, records: readonly Project[] = []): string {
+  const items = scopeItems(todos, scope, records)
   const label = items.find((i) => i.value === scope)?.label ?? (scope === 'none' ? 'No project' : 'All work')
   return menuHtml('scope', esc(label), items, scope, open, active, 'scope', 'Focus on a project, repository or workspace')
 }
 
-/** `mark`: trusted HTML before the label, a dot or an icon. */
-export type MenuItem = { value: string; label: string; group?: string; hint?: string; mark?: string }
+/** `mark`: trusted HTML before the label, a dot or an icon; `divider`: a hairline above it; `danger`: a destructive action. */
+export type MenuItem = { value: string; label: string; group?: string; hint?: string; mark?: string; divider?: boolean; danger?: boolean }
 
 const CHEVRON_ICON = '<svg class="menu-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m5 6.5 3 3 3-3"/></svg>'
 const TICK_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg>'
@@ -427,7 +445,8 @@ export function menuListHtml(name: string, items: readonly MenuItem[], current: 
     const on = item.value === current
     const mark = marked ? `<span class="menu-mark" aria-hidden="true">${item.mark ?? ''}</span>` : ''
     const hint = item.hint ? `<span class="menu-hint">${esc(item.hint)}</span>` : ''
-    return `${heading}<button class="menu-item${i === active ? ' is-active' : ''}" type="button" role="option" tabindex="-1" aria-selected="${on}" data-action="menu-pick" data-menu="${esc(name)}" data-value="${esc(item.value)}"><span class="menu-tick">${on ? TICK_ICON : ''}</span>${mark}<span class="menu-label">${esc(item.label)}</span>${hint}</button>`
+    const divider = item.divider && i > 0 ? '<div class="menu-sep" role="separator"></div>' : ''
+    return `${heading}${divider}<button class="menu-item${i === active ? ' is-active' : ''}${item.danger ? ' is-danger' : ''}" type="button" role="option" tabindex="-1" aria-selected="${on}" data-action="menu-pick" data-menu="${esc(name)}" data-value="${esc(item.value)}"><span class="menu-tick">${on ? TICK_ICON : ''}</span>${mark}<span class="menu-label">${esc(item.label)}</span>${hint}</button>`
   })
   if (rows.length === 0 && empty) return `<div class="menu-list" role="listbox"><div class="menu-empty">${esc(empty)}</div></div>`
   return `<div class="menu-list" role="listbox">${rows.join('')}</div>`
@@ -526,13 +545,128 @@ export function detailsLabelsHtml(todo: Todo, colors: Colors, paletteFor: string
     .join('')
 }
 
-export function paletteHtml(tag: string, current: TagColor): string {
+/** Swatches for a label, or for a project with `action` = `project-color`. */
+export function paletteHtml(tag: string, current: TagColor, action = 'tag-color'): string {
   const swatches = TAG_COLORS.map(
     (c) =>
-      `<button class="swatch${c === current ? ' is-on' : ''}" type="button" data-color="${c}" data-action="tag-color" data-tag="${esc(tag)}" data-value="${c}" aria-label="${c}" title="${c}"></button>`
+      `<button class="swatch${c === current ? ' is-on' : ''}" type="button" data-color="${c}" data-action="${action}" data-tag="${esc(tag)}" data-value="${c}" aria-label="${c}" title="${c}"></button>`
   ).join('')
   return `<div class="palette" role="group" aria-label="Colour for ${esc(tag)}">${swatches}</div>`
 }
+
+const BACK_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>'
+const CLOSE_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg>'
+const NEXT_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg>'
+const DOTS_ICON = '<svg class="dots" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="0.9"/><circle cx="8" cy="8" r="0.9"/><circle cx="12.5" cy="8" r="0.9"/></svg>'
+const PLUS_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>'
+const PENCIL_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.6 3.4a1.4 1.4 0 0 1 2 2L6 12l-2.5.5L4 10z"/></svg>'
+const TRASH_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/></svg>'
+
+/** A page's way out: back to the list, or to Settings when it came from there; the board's drawer also closes. */
+export function pageNavHtml(mode: 'panel' | 'board', fromSettings: boolean): string {
+  const back = fromSettings
+    ? `<button class="back" type="button" data-action="page-back" title="Back to Settings (Esc)">${BACK_ICON}Settings</button>`
+    : mode === 'panel'
+      ? `<button class="back" type="button" data-action="close" title="Back to the list (Esc)">${BACK_ICON}To-dos</button>`
+      : ''
+  const close = mode === 'board' ? `<button class="icon-btn close" type="button" data-action="close" aria-label="Close" title="Close (Esc)">${CLOSE_ICON}</button>` : ''
+  return `<div class="d-nav">${back}${close}</div>`
+}
+
+export type StorageMode = 'orca' | 'files'
+export type SettingsView = { notes: boolean; storage: StorageMode; projects: number }
+
+/** One row per setting: its name, a one-line hint and its control. */
+export function settingsHtml(s: SettingsView, nav: string): string {
+  const modes = (['orca', 'files'] as const)
+    .map(
+      (m) =>
+        `<button class="segment" type="button" role="radio" aria-checked="${s.storage === m}" data-action="set-storage" data-value="${m}">${m === 'orca' ? 'Orca' : 'Files'}</button>`
+    )
+    .join('')
+  return `${nav}
+<h1 class="page-title">Settings</h1>
+<div class="settings">
+  <div class="setting">
+    <span class="setting-text"><span class="setting-name" id="s-notes">Notes pane</span><span class="setting-hint">Quick notes and .md files under the to-dos.</span></span>
+    <button class="switch" type="button" role="switch" aria-checked="${s.notes}" aria-labelledby="s-notes" data-action="set-notes"><span class="switch-knob"></span></button>
+  </div>
+  <div class="setting">
+    <span class="setting-text"><span class="setting-name" id="s-storage">Storage</span><span class="setting-hint">Files also keeps each to-do as a .md in its repo’s .kanso/todos.</span></span>
+    <span class="segmented" role="radiogroup" aria-labelledby="s-storage" data-value="${s.storage}">${modes}</span>
+  </div>
+  <button class="setting setting-link" type="button" data-action="open-projects">
+    <span class="setting-text"><span class="setting-name">Projects</span><span class="setting-hint">Names, colours and linked repos.</span></span>
+    <span class="setting-value">${s.projects}${NEXT_ICON}</span>
+  </button>
+</div>`
+}
+
+export const projectsPageHtml = (nav: string): string =>
+  `${nav}\n<h1 class="page-title">Projects</h1>\n<div id="p-rows" class="proj-list"></div>\n<div id="p-add" class="proj-new"></div>`
+
+/** The menu name of a project's row. */
+export const projectMenu = (name: string): string => `proj:${name}`
+
+/** A project's ⋯ menu. */
+export const projectActions = (p: Project): MenuItem[] => [
+  { value: 'rename', label: 'Rename', mark: PENCIL_ICON },
+  { value: 'color', label: 'Colour', mark: `<span class="menu-dot" data-color="${p.color}"></span>` },
+  { value: 'repo', label: 'Repository', mark: linkIcon('repo'), hint: p.repo ?? 'None' },
+  { value: 'delete', label: 'Delete', mark: TRASH_ICON, danger: true, divider: true }
+]
+
+/** What Repository opens in the same menu: None, then the repos open in Orca (null while loading); one linked elsewhere names its project. */
+export function repoItems(p: Project, repos: readonly string[] | null, all: readonly Project[]): MenuItem[] {
+  const names = [...new Map([...(repos ?? []), ...(p.repo ? [p.repo] : [])].map((r) => [r.toLowerCase(), r])).values()]
+  return [
+    { value: 'repo:', label: 'None', group: 'Repository' },
+    ...names.map((name) => {
+      const owner = all.find((o) => o.name !== p.name && o.repo?.toLowerCase() === name.toLowerCase())
+      return { value: `repo:${name}`, label: name, group: 'Repository', ...(owner ? { hint: owner.name } : {}) }
+    })
+  ]
+}
+
+/** `menu`: the open row menu with its items; `renaming`, `palette`, `confirming`: lower-case project names. */
+export type ProjectsView = {
+  projects: readonly ProjectInfo[]
+  menu: { name: string; active: number; items: readonly MenuItem[]; current: string } | null
+  renaming: string | null
+  palette: string | null
+  confirming: string | null
+}
+
+/** A row per project: mark, name, linked repo, open count and its ⋯ menu; or the inline rename, palette or delete confirm. */
+export function projectRowsHtml(v: ProjectsView): string {
+  if (v.projects.length === 0) return empty('No projects yet', 'Create one below, or add +name to a to-do.')
+  return v.projects
+    .map((p) => {
+      const key = p.name.toLowerCase()
+      const mark = projectMark(p.name, { [key]: p.color })
+      if (v.confirming === key) {
+        const moves = p.total ? ` Its ${p.total} to-do${p.total === 1 ? '' : 's'} move${p.total === 1 ? 's' : ''} to No project.` : ''
+        return `<div class="proj-row is-confirm">${mark}<span class="confirm-text">Delete ${esc(p.name)}?${moves}</span><span class="confirm-actions"><button class="text-btn" type="button" data-action="project-delete-cancel">Cancel</button><button class="text-btn danger" type="button" data-action="project-delete" data-tag="${esc(p.name)}">Delete</button></span></div>`
+      }
+      const name =
+        v.renaming === key
+          ? `<input id="p-rename" class="proj-input" value="${esc(p.name)}" data-tag="${esc(p.name)}" maxlength="60" autocomplete="off" spellcheck="false" aria-label="Rename ${esc(p.name)}" />`
+          : `<span class="proj-name">${esc(p.name)}</span>`
+      const repo = p.repo ? `<span class="proj-repo" title="Linked repository">${esc(p.repo)}</span>` : '<span class="proj-repo is-none">—</span>'
+      const menuName = projectMenu(p.name)
+      const m = v.menu?.name === menuName ? v.menu : null
+      const more = menuHtml(menuName, DOTS_ICON, m?.items ?? [], m?.current ?? '', m !== null, m?.active ?? -1, 'proj-more', `${p.name}: rename, colour, repository, delete`)
+      const palette = v.palette === key ? paletteHtml(p.name, p.color, 'project-color') : ''
+      return `<div class="proj-row${v.palette === key ? ' is-picking' : ''}">${mark}${name}${repo}<span class="proj-n" title="${p.open} open">${p.open}</span>${more}</div>${palette}`
+    })
+    .join('')
+}
+
+/** `adding`: the colour the new project will get, or null for the + New project row. */
+export const newProjectHtml = (adding: TagColor | null): string =>
+  adding
+    ? `<div class="proj-row is-new"><span class="project" data-color="${adding}"><span class="dot"></span></span><input id="p-new" class="proj-input" placeholder="Project name" maxlength="60" autocomplete="off" spellcheck="false" aria-label="New project name" /></div>`
+    : `<button class="proj-add" type="button" data-action="project-new">${PLUS_ICON}New project</button>`
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 

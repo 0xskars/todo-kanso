@@ -46,6 +46,13 @@ function morph(node: Element, next: Element): void {
   for (const extra of have.slice(want.length)) extra.remove()
 }
 
+/** Sets `el` to `html` by changing its nodes in place, so their CSS transitions run; for regions without menus. */
+export function morphTo(el: HTMLElement, html: string): void {
+  const next = el.cloneNode(false) as HTMLElement
+  next.innerHTML = html
+  morph(el, next)
+}
+
 /** `lists`: the host's own lists, open or closing; `next`: the list it should show, if any. */
 function syncList(host: Element, lists: HTMLElement[], next: HTMLElement | null): void {
   const open = lists.find((l) => !l.classList.contains('is-closing'))
