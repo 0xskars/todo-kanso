@@ -362,11 +362,11 @@ test('the hand-off names the ref and title, the file in file mode, then the deta
   const t = todo({ id: 'a1', ref: 'WEB-12', title: 'Fix login', description: 'Steps', notes: 'Asked Sam', links: ['https://x.dev/a'] })
   assert.equal(
     handoffText(t, '/src/web/.kanso/todos/WEB-12.md'),
-    ['Kanso to-do WEB-12: Fix login', 'File: /src/web/.kanso/todos/WEB-12.md', 'Steps', 'Notes:\nAsked Sam', 'Links:\n- https://x.dev/a'].join('\n\n')
+    ['Todo Kanso to-do WEB-12: Fix login', 'File: /src/web/.kanso/todos/WEB-12.md', 'Steps', 'Notes:\nAsked Sam', 'Links:\n- https://x.dev/a'].join('\n\n')
   )
-  assert.equal(handoffText(t), ['Kanso to-do WEB-12: Fix login', 'Steps', 'Notes:\nAsked Sam', 'Links:\n- https://x.dev/a'].join('\n\n'))
+  assert.equal(handoffText(t), ['Todo Kanso to-do WEB-12: Fix login', 'Steps', 'Notes:\nAsked Sam', 'Links:\n- https://x.dev/a'].join('\n\n'))
   assert.equal(handoffText(t, null), handoffText(t))
-  assert.equal(handoffText(todo({ id: 'a1', title: 'x' })), 'Kanso to-do a1: x', 'no ref yet: the id')
+  assert.equal(handoffText(todo({ id: 'a1', title: 'x' })), 'Todo Kanso to-do a1: x', 'no ref yet: the id')
   assert.ok(!/orca plugin|local\./.test(handoffText(t, '/f.md')))
 })
 

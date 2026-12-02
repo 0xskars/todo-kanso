@@ -70,7 +70,7 @@ test('send to session: lists running agents everywhere, pastes the hand-off (sho
   await worker.request('todos.update', { id: a.id, description: 'Line one\nLine two' })
   const sent = (await worker.request('todos.send', { id: a.id, terminalId: 'term_1' })) as Todo
   assert.deepEqual(worker.host.callsOf('terminal.sendText'), [
-    { terminalId: 'term_1', text: '\x1b[200~Kanso to-do WEB-1: Fix login\r\rLine one\rLine two\x1b[201~', enter: true }
+    { terminalId: 'term_1', text: '\x1b[200~Todo Kanso to-do WEB-1: Fix login\r\rLine one\rLine two\x1b[201~', enter: true }
   ])
   assert.deepEqual(worker.host.callsOf('terminal.focus'), [], 'already in the focused workspace')
   assert.equal(sent.status, 'doing')

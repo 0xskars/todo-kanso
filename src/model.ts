@@ -396,7 +396,7 @@ export function agentPrompt(todo: Todo): string {
 // No `orca plugin dev request` line: a plugin cannot learn its own key or whether it is a development load.
 /** What an agent is handed: the address and title, the file in file mode, then the description, notes and links. */
 export function handoffText(todo: Todo, file?: string | null): string {
-  return [`Kanso to-do ${todo.ref || todo.id}: ${todo.title}`, file ? `File: ${file}` : '', ...promptDetails(todo)]
+  return [`Todo Kanso to-do ${todo.ref || todo.id}: ${todo.title}`, file ? `File: ${file}` : '', ...promptDetails(todo)]
     .filter(Boolean)
     .join('\n\n')
 }
@@ -581,7 +581,7 @@ export function statusBarText(todos: readonly Todo[]): { text: string; tooltip: 
   const parts = [n.open ? `${n.open} open` : 'No open to-dos']
   if (n.doing) parts.push(`${n.doing} in progress`)
   if (n.review) parts.push(`${n.review} in review`)
-  return { text: parts.join(' · '), tooltip: 'Kanso: toggle sidebar' }
+  return { text: parts.join(' · '), tooltip: 'Todo Kanso: toggle sidebar' }
 }
 
 /** Group 1: marker and indent; group 2: the tick. */

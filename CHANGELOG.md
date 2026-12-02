@@ -12,6 +12,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A **Settings** page behind the gear in the header: Notes pane, Storage and Projects, in step with Orca's Settings.
 - Requests `projects.list`, `projects.add`, `projects.update` and `projects.remove`.
 
+### Changed
+
+- Kanso is now called **Todo Kanso**, so it is easier to find in the Orca plugin directory. Its id, repository, data and addresses stay the same.
+
 ## [0.1.0] - 2026-12-03
 
 ### Added
@@ -27,6 +31,6 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Notes pane: temporary markdown notes and `.md` files, with copy, delete and Undo.
 - Back and forward with swipes, Cmd+[ / Cmd+] and the mouse's buttons.
 - Created, updated and completed dates.
-- Optional file storage in `<repo>/.kanso/todos/*.md`, with a Refresh button and **Kanso: Reload to-dos from files**.
+- Optional file storage in `<repo>/.kanso/todos/*.md`, with a Refresh button and **Todo Kanso: Reload to-dos from files**.
 - Settings: **Notes pane** and **Storage**.
 - Requests for agents and scripts through `orca plugin dev request`.

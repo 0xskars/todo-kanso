@@ -2,9 +2,9 @@
   "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
   "manifestVersion": 2,
   "id": "todo-kanso",
-  "name": "Kanso",
+  "name": "Todo Kanso",
   "version": "0.1.0",
-  "description": "A to-do list and board for Orca.",
+  "description": "To-do list and kanban board for Orca, with projects, labels, priorities, markdown notes and tasks you can hand to your coding agents.",
   "author": {
     "name": "0xskars"
   },
@@ -19,7 +19,7 @@
     "panels": [
       {
         "id": "todo-kanso",
-        "title": "Kanso",
+        "title": "Todo Kanso",
         "icon": "check",
         "entry": "src/ui/panel.html"
       }
@@ -47,12 +47,12 @@
     "commands": [
       {
         "id": "kanso.toggleSidebar",
-        "title": "Kanso: Toggle sidebar",
+        "title": "Todo Kanso: Toggle sidebar",
         "action": "sidebar.right.toggle"
       },
       {
         "id": "kanso.refresh",
-        "title": "Kanso: Reload to-dos from files"
+        "title": "Todo Kanso: Reload to-dos from files"
       }
     ],
     "statusBarItems": [
@@ -118,7 +118,7 @@
   ],
   "cover": {
     "path": "images/cover.png",
-    "alt": "Kanso: a quiet to-do list, board and notes for Orca, over its board"
+    "alt": "Todo Kanso: a quiet to-do list, board and notes for Orca, over its board"
   },
   "screenshots": [
     {

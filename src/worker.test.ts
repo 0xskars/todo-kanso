@@ -236,7 +236,7 @@ test('session requests refuse bad input, and a denied permission says so', async
   }
   await assert.rejects(
     worker.request('todos.start', { id: 'a', workspaceId: 'wt1', agent: 'claude' }),
-    (e: unknown) => e instanceof Error && 'code' in e && e.code === 'capability_denied' && /Could not list workspaces.*Allow Kanso/.test(e.message)
+    (e: unknown) => e instanceof Error && 'code' in e && e.code === 'capability_denied' && /Could not list workspaces.*Allow Todo Kanso/.test(e.message)
   )
 })
 

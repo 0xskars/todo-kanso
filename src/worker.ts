@@ -93,7 +93,7 @@ function hostFailed(what: string, error: unknown): Error {
   const reason = error instanceof Error ? error.message : String(error)
   const hint =
     code === 'capability_denied' || code === 'consent_required'
-      ? ' Allow Kanso its workspace and agent permissions in Orca, then try again.'
+      ? ' Allow Todo Kanso its workspace and agent permissions in Orca, then try again.'
       : ''
   return Object.assign(new Error(`Could not ${what}: ${reason}.${hint}`), { code })
 }
@@ -574,7 +574,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   /** Reads every mapped .kanso/todos folder into the list; the files win where they changed. */
   const refreshFiles = (): Promise<RefreshSummary> =>
     serial(async () => {
-      if (!(await fileMode())) throw invalid('Refresh reads .kanso/todos files: set Storage to "files" in Kanso’s settings first')
+      if (!(await fileMode())) throw invalid('Refresh reads .kanso/todos files: set Storage to "files" in Todo Kanso’s settings first')
       const map = await folders()
       const files: { path: string; project: string; text: string }[] = []
       const dirs: string[] = []
@@ -603,7 +603,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.commands.register('kanso.refresh', async () => {
     const { added, updated, removed, errors } = await refreshFiles()
     const failed = errors.length ? `; ${errors.length} file(s) not read: ${errors.map((e) => `${e.file} (${e.error})`).join(', ')}` : ''
-    return `Kanso: ${added} added, ${updated} updated, ${removed} removed${failed}`
+    return `Todo Kanso: ${added} added, ${updated} updated, ${removed} removed${failed}`
   })
 
   // `ref` such as "WEB-12" (any case) or `id`; `file` is its path in file mode.

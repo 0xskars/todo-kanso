@@ -15,7 +15,7 @@ orca plugin types .      # writes the Orca typings into .orca/
 orca plugin dev load .   # then re-run with the --approve <fingerprint> it prints
 ```
 
-Orca reloads the plugin when files change. A dev-loaded Kanso answers `orca plugin dev request local.todo-kanso <request>`.
+Orca reloads the plugin when files change. A dev-loaded Todo Kanso answers `orca plugin dev request local.todo-kanso <request>`.
 
 ## Checks
 
@@ -76,7 +76,7 @@ For collaborators:
 
 ## Forks
 
-Kanso is MIT licensed: you may fork it, change it and publish your own version. A fork cannot change this repository. If you publish a fork as an Orca plugin, give it its own name and `id` so it is not mistaken for Kanso.
+Todo Kanso is MIT licensed: you may fork it, change it and publish your own version. A fork cannot change this repository. If you publish a fork as an Orca plugin, give it its own name and `id` so it is not mistaken for Todo Kanso.
 
 ## Releases
 

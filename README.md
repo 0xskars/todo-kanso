@@ -1,6 +1,6 @@
-<h1 align="center">Kanso</h1>
+<h1 align="center">Todo Kanso</h1>
 
-<p align="center">A quiet to-do list, board and notes for <a href="https://orca.dev">Orca</a>.</p>
+<p align="center">To-do list and kanban board for <a href="https://orca.dev">Orca</a>, with projects, notes and tasks you can hand to your coding agents.</p>
 
 <p align="center">
   <a href="https://github.com/0xskars/todo-kanso/actions/workflows/ci.yml"><img src="https://github.com/0xskars/todo-kanso/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="images/board-dark.png" alt="Kanso board in Orca" width="960" />
+  <img src="images/board-dark.png" alt="Todo Kanso board in Orca" width="960" />
 </p>
 
 ## Features
@@ -25,7 +25,7 @@
 
 ## Install
 
-Get Kanso from [Orca plugins](https://orca.dev/plugins/0xskars/todo-kanso), or run:
+Get Todo Kanso from [Orca plugins](https://orca.dev/plugins/0xskars/todo-kanso), or run:
 
 ```sh
 orca plugin install 0xskars/todo-kanso

@@ -1,4 +1,4 @@
-# Kanso guide
+# Todo Kanso guide
 
 ## Quick add
 
@@ -10,7 +10,7 @@ Fix login #auth !high +web acme/web#42
 
 ## CLI
 
-Agents and scripts call Kanso's requests with `orca plugin dev request`, which works when Kanso is loaded as a development plugin (key `local.todo-kanso`).
+Agents and scripts call Todo Kanso's requests with `orca plugin dev request`, which works when Todo Kanso is loaded as a development plugin (key `local.todo-kanso`).
 
 ```sh
 K=local.todo-kanso
@@ -73,11 +73,11 @@ Description in markdown.
 Notes in markdown.
 ```
 
-Files are read back only on the header's Refresh button, **Kanso: Reload to-dos from files** or `todos.refresh`: new files become to-dos (a `title` is enough), changed files update theirs, deleted files remove theirs. When both sides changed, the newer `updated` wins.
+Files are read back only on the header's Refresh button, **Todo Kanso: Reload to-dos from files** or `todos.refresh`: new files become to-dos (a `title` is enough), changed files update theirs, deleted files remove theirs. When both sides changed, the newer `updated` wins.
 
 ## Settings
 
-Change them in Orca's Settings or on Kanso's own Settings page, behind the gear in its header.
+Change them in Orca's Settings or on Todo Kanso's own Settings page, behind the gear in its header.
 
 | Setting | Default | |
 | --- | --- | --- |
