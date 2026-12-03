@@ -15,6 +15,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Long rows no longer scroll the sidebar sideways: titles end in "…" on one line, the address and priority always show, and links, labels and other details give way on a narrow list.
 - Long labels, links, project names and code in the details, notes and board cards wrap or end in "…" instead of widening the panel.
 
+### Changed
+
+- A repo on this computer shows as its folder name, with the full path on hover.
+- The focus menu leaves out repos that only finished to-dos link to, unless a project links the repo or it is in focus.
+
 ## [0.2.0] - 2026-12-03
 
 ### Added

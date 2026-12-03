@@ -25,6 +25,7 @@ import {
   toggledStatus,
   unlinkSession,
   updateTodo,
+  repoLabel,
   repoOf,
   scopesOf,
   visibleTodos,
@@ -231,6 +232,13 @@ test('scopes focus on a project, no project, or a repository a to-do links to', 
     workspaces: [],
     noProject: 1
   })
+})
+
+test('a local repo path shows as its folder; other repos as given', () => {
+  assert.equal(repoLabel('/Users/sam/Workspaces/agent-monitor/'), 'agent-monitor')
+  assert.equal(repoLabel('~/code/web'), 'web')
+  assert.equal(repoLabel('C:\\src\\api'), 'api')
+  assert.equal(repoLabel('acme/web'), 'acme/web')
 })
 
 test('project records list empty projects; a linked repo is a repo focus that holds its project', () => {

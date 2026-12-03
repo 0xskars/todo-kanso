@@ -8,6 +8,7 @@ import {
   STATUS_NAME,
   STATUSES,
   TAG_COLORS,
+  repoLabel,
   scopesOf,
   tagColor,
   todoChecklist,
@@ -405,10 +406,20 @@ export function scopeItems(todos: readonly Todo[], scope: Scope, records: readon
   }
   if (projectItems.length) projectItems.push({ value: 'none', label: 'No project', group: 'Projects', hint: String(noProject), mark: NO_PROJECT_MARK })
   const repoMark = linkIcon('repo')
-  const repoItems: MenuItem[] = repos.map((r) => ({ value: `repo:${r.name}`, label: r.name, group: 'Repositories', hint: String(r.open), mark: repoMark }))
-  if (scope.startsWith('repo:') && !repoItems.some((i) => i.value === scope)) {
-    repoItems.push({ value: scope, label: scope.slice('repo:'.length), group: 'Repositories', hint: '0', mark: repoMark })
-  }
+  const linkedRepos = new Set(records.flatMap((p) => (p.repo ? [p.repo.toLowerCase()] : [])))
+  const repoItem = (name: string, open: number): MenuItem => ({
+    value: `repo:${name}`,
+    label: repoLabel(name),
+    group: 'Repositories',
+    hint: String(open),
+    mark: repoMark,
+    ...(repoLabel(name) !== name ? { title: name } : {})
+  })
+  // A repo that only done to-dos link to drops out, unless a project links it or it is in focus.
+  const repoItems: MenuItem[] = repos
+    .filter((r) => r.open > 0 || linkedRepos.has(r.name.toLowerCase()) || scope === `repo:${r.name}`)
+    .map((r) => repoItem(r.name, r.open))
+  if (scope.startsWith('repo:') && !repoItems.some((i) => i.value === scope)) repoItems.push(repoItem(scope.slice('repo:'.length), 0))
   const workspaceItems: MenuItem[] = workspaces.map((w) => ({
     value: `workspace:${w.id}`,
     label: w.name,
@@ -436,7 +447,7 @@ export function scopePickerHtml(todos: readonly Todo[], scope: Scope, open = fal
 }
 
 /** `mark`: trusted HTML before the label, a dot or an icon; `divider`: a hairline above it; `danger`: a destructive action. */
-export type MenuItem = { value: string; label: string; group?: string; hint?: string; mark?: string; divider?: boolean; danger?: boolean }
+export type MenuItem = { value: string; label: string; group?: string; hint?: string; mark?: string; title?: string; divider?: boolean; danger?: boolean }
 
 const CHEVRON_ICON = '<svg class="menu-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m5 6.5 3 3 3-3"/></svg>'
 const TICK_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg>'
@@ -452,7 +463,8 @@ export function menuListHtml(name: string, items: readonly MenuItem[], current: 
     const mark = marked ? `<span class="menu-mark" aria-hidden="true">${item.mark ?? ''}</span>` : ''
     const hint = item.hint ? `<span class="menu-hint">${esc(item.hint)}</span>` : ''
     const divider = item.divider && i > 0 ? '<div class="menu-sep" role="separator"></div>' : ''
-    return `${heading}${divider}<button class="menu-item${i === active ? ' is-active' : ''}${item.danger ? ' is-danger' : ''}" type="button" role="option" tabindex="-1" aria-selected="${on}" data-action="menu-pick" data-menu="${esc(name)}" data-value="${esc(item.value)}"><span class="menu-tick">${on ? TICK_ICON : ''}</span>${mark}<span class="menu-label">${esc(item.label)}</span>${hint}</button>`
+    const title = item.title ? ` title="${esc(item.title)}"` : ''
+    return `${heading}${divider}<button class="menu-item${i === active ? ' is-active' : ''}${item.danger ? ' is-danger' : ''}" type="button" role="option" tabindex="-1" aria-selected="${on}" data-action="menu-pick" data-menu="${esc(name)}" data-value="${esc(item.value)}"${title}><span class="menu-tick">${on ? TICK_ICON : ''}</span>${mark}<span class="menu-label">${esc(item.label)}</span>${hint}</button>`
   })
   if (rows.length === 0 && empty) return `<div class="menu-list" role="listbox"><div class="menu-empty">${esc(empty)}</div></div>`
   return `<div class="menu-list" role="listbox">${rows.join('')}</div>`
@@ -618,7 +630,7 @@ export const projectMenu = (name: string): string => `proj:${name}`
 export const projectActions = (p: Project): MenuItem[] => [
   { value: 'rename', label: 'Rename', mark: PENCIL_ICON },
   { value: 'color', label: 'Colour', mark: `<span class="menu-dot" data-color="${p.color}"></span>` },
-  { value: 'repo', label: 'Repository', mark: linkIcon('repo'), hint: p.repo ?? 'None' },
+  { value: 'repo', label: 'Repository', mark: linkIcon('repo'), hint: p.repo ? repoLabel(p.repo) : 'None' },
   { value: 'delete', label: 'Delete', mark: TRASH_ICON, danger: true, divider: true }
 ]
 
@@ -629,7 +641,7 @@ export function repoItems(p: Project, repos: readonly string[] | null, all: read
     { value: 'repo:', label: 'None', group: 'Repository' },
     ...names.map((name) => {
       const owner = all.find((o) => o.name !== p.name && o.repo?.toLowerCase() === name.toLowerCase())
-      return { value: `repo:${name}`, label: name, group: 'Repository', ...(owner ? { hint: owner.name } : {}) }
+      return { value: `repo:${name}`, label: repoLabel(name), group: 'Repository', ...(repoLabel(name) !== name ? { title: name } : {}), ...(owner ? { hint: owner.name } : {}) }
     })
   ]
 }
@@ -658,7 +670,7 @@ export function projectRowsHtml(v: ProjectsView): string {
         v.renaming === key
           ? `<input id="p-rename" class="proj-input" value="${esc(p.name)}" data-tag="${esc(p.name)}" maxlength="60" autocomplete="off" spellcheck="false" aria-label="Rename ${esc(p.name)}" />`
           : `<span class="proj-name">${esc(p.name)}</span>`
-      const repo = p.repo ? `<span class="proj-repo" title="Linked repository">${esc(p.repo)}</span>` : '<span class="proj-repo is-none">—</span>'
+      const repo = p.repo ? `<span class="proj-repo" title="${esc(p.repo)}">${esc(repoLabel(p.repo))}</span>` : '<span class="proj-repo is-none">—</span>'
       const menuName = projectMenu(p.name)
       const m = v.menu?.name === menuName ? v.menu : null
       const more = menuHtml(menuName, DOTS_ICON, m?.items ?? [], m?.current ?? '', m !== null, m?.active ?? -1, 'proj-more', `${p.name}: rename, colour, repository, delete`)

@@ -477,6 +477,12 @@ export function repoOf(href: string): string | null {
   return null
 }
 
+/** A repo's short name: the last folder of a local path, else the repo as given. */
+export function repoLabel(repo: string): string {
+  if (!/^(\/|~|[A-Za-z]:[\\/])/.test(repo)) return repo
+  return repo.split(/[\\/]/).filter(Boolean).pop() ?? repo
+}
+
 /** `repos`: lower-case project → the repo it is linked to, which a repo focus also matches. */
 export function matchesScope(todo: Todo, scope: Scope, repos: ReadonlyMap<string, string> = new Map()): boolean {
   if (scope === 'all') return true

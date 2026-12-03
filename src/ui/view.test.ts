@@ -351,6 +351,24 @@ test('projects show as a dot and name unless the view is focused on one; the pic
   assert.match(listHtml([t], 'active', '', 'any', {}, true, new Map(), { nova: 'pink' }), /class="project" data-color="pink" title="Project: Nova"/)
 })
 
+test('the picker drops repos only done to-dos link to, keeps linked or focused ones, and shortens local paths', () => {
+  const done = todo({ status: 'done', links: ['https://github.com/acme/old/pull/1'] })
+  const open = todo({ project: 'Tools', links: ['https://github.com/acme/web/pull/2'] })
+  const records = [{ name: 'Tools', color: 'teal' as const, repo: '/Users/sam/Workspaces/agent-monitor', createdAt: 0 }]
+  const repos = (scope: 'all' | `repo:${string}`) =>
+    scopeItems([done, open], scope, records).filter((i) => i.group === 'Repositories').map((i) => [i.value, i.label, i.hint, i.title])
+  assert.deepEqual(repos('all'), [
+    ['repo:/Users/sam/Workspaces/agent-monitor', 'agent-monitor', '1', '/Users/sam/Workspaces/agent-monitor'],
+    ['repo:acme/web', 'acme/web', '1', undefined]
+  ])
+  assert.deepEqual(repos('repo:acme/old').map((r) => r[0]), ['repo:/Users/sam/Workspaces/agent-monitor', 'repo:acme/old', 'repo:acme/web'], 'kept while in focus')
+  const linkedOnly = scopeItems([], 'all', records).filter((i) => i.group === 'Repositories')
+  assert.deepEqual(linkedOnly.map((i) => i.hint), ['0'], 'a project still links it')
+  const html = menuHtml('scope', 'x', scopeItems([done, open], 'all', records), 'all', true, -1)
+  assert.match(html, /title="\/Users\/sam\/Workspaces\/agent-monitor"><span class="menu-tick">/)
+  assert.match(projectRowsHtml({ projects: [{ ...records[0], open: 1, total: 1 }], menu: null, renaming: null, palette: null, confirming: null }), /<span class="proj-repo" title="\/Users\/sam\/Workspaces\/agent-monitor">agent-monitor<\/span>/)
+})
+
 test('menus escape their labels and values', () => {
   const html = menuHtml('x', 'X', [{ value: '"><b>', label: '<i>', group: '<g>' }], '', true, -1)
   assert.ok(!html.includes('<b>') && !html.includes('<i>') && !html.includes('<g>'))
