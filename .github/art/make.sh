@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Renders every image in images/: the board and panel captures (demo/: the real UI against a demo host), the composites, the cover and the icon. macOS, needs Google Chrome and Node; npx fetches esbuild.
-# REUSE_CAPTURES=1 skips capturing and lays out the images from demo/captures, for iterating on composite.html or cover.html.
+# Renders every image in images/: the board and panel captures (demo/: the real UI against a demo host), the composites, the hero, the cover and the icon. macOS, needs Google Chrome and Node; npx fetches esbuild.
+# REUSE_CAPTURES=1 skips capturing and lays out the images from demo/captures, for iterating on composite.html, hero.html or cover.html.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -22,9 +22,10 @@ fi
 echo "Writing images"
 node "$art/demo/shoot.mjs" images "$art/demo/captures" "$root/images"
 
-# The icon is drawn at 1024 on a transparent background and kept at 512 (Orca allows at most 256 KB); the cover shows the new board-dark.png.
+node "$art/demo/shoot.mjs" render "$art/hero.html" 1280 720 2 "$root/images/hero.png"
+node "$art/demo/shoot.mjs" render "$art/cover.html" 1600 1000 1 "$root/images/cover.png"
+
+# The icon is drawn at 1024 on a transparent background and kept at 512 (Orca allows at most 256 KB).
 shot "$art/icon.svg" 1024 1024 "$work/icon.png" --default-background-color=00000000
 sips -Z 512 "$work/icon.png" --out "$root/images/icon.png" >/dev/null
-shot "$art/cover.html" 1600 1000 "$root/images/cover.png"
 echo "  images/icon.png"
-echo "  images/cover.png"

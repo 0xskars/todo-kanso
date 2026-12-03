@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="images/board-dark.png" alt="Todo Kanso board in Orca" width="960" />
+  <img src="images/hero.png" alt="Todo Kanso in Orca: the sidebar list and a to-do sent to a running agent, in front of the board" width="960" />
 </p>
 
 ## Features

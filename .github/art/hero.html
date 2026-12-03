@@ -1,0 +1,52 @@
+<!doctype html>
+<!-- The README hero (images/hero.png): two sidebar panels in front of the board. make.sh renders it at 1280×720 @2x. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1280px; height: 720px; overflow: hidden; }
+  body {
+    position: relative;
+    background:
+      radial-gradient(640px 360px at 62% 104%, rgba(124, 108, 240, 0.26), transparent 70%),
+      radial-gradient(520px 300px at 92% 4%, rgba(70, 120, 235, 0.12), transparent 70%),
+      radial-gradient(480px 320px at 6% 30%, rgba(120, 100, 220, 0.08), transparent 70%),
+      #0f1012;
+  }
+  /* A faint grid, fading out towards the edges. */
+  body::before {
+    content: ''; position: absolute; inset: 0;
+    background-image: linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+    background-size: 40px 40px; background-position: -1px -1px;
+    -webkit-mask-image: radial-gradient(760px 460px at 50% 50%, #000 20%, transparent 80%);
+  }
+  .frame { position: absolute; overflow: hidden; }
+  .frame img { display: block; width: 100%; height: 100%; }
+  /* A cascade, back to front: the board fading out, the list, then the details overlapping it. */
+  .board {
+    left: 40px; top: 40px; width: 860px; aspect-ratio: 1280 / 800; border-radius: 16px;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 40px 100px rgba(0, 0, 0, 0.55);
+    -webkit-mask-image: linear-gradient(105deg, #000 40%, transparent 90%), linear-gradient(to bottom, #000 50%, transparent 100%);
+    -webkit-mask-composite: source-in;
+  }
+  .board img { filter: brightness(0.62) saturate(0.85); }
+  .panel {
+    aspect-ratio: 420 / 800; border-radius: 14px;
+    box-shadow:
+      0 0 0 1px rgba(255, 255, 255, 0.11),
+      0 2px 6px rgba(0, 0, 0, 0.35),
+      0 30px 70px rgba(0, 0, 0, 0.55),
+      0 60px 140px rgba(8, 6, 30, 0.6);
+  }
+  .list { left: 548px; top: 68px; width: 324px; }
+  .list img { filter: brightness(0.92); }
+  .details { left: 832px; top: 28px; width: 352px; }
+</style>
+</head>
+<body>
+  <div class="frame board"><img src="demo/captures/board-dark.png" alt=""></div>
+  <div class="frame panel list"><img src="demo/captures/list-dark.png" alt=""></div>
+  <div class="frame panel details"><img src="demo/captures/details-dark.png" alt=""></div>
+</body>
+</html>

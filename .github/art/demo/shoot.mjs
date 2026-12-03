@@ -1,10 +1,11 @@
 // Drives headless Chrome over the DevTools protocol: captures the demo panel and board, then lays out the README and catalog images.
 // node shoot.mjs captures <bundle dir> <captures dir>   — each scene in both themes, from the esbuild bundles of panel.ts and board.ts
 // node shoot.mjs images <captures dir> <images dir>     — board-*.png, sidebar-*.png and settings-*.png
+// node shoot.mjs render <page.html> <width> <height> <scale> <png>   — one art page, such as hero.html or cover.html
 import { spawn } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
@@ -56,6 +57,9 @@ const COMPOSITES = {
     ['focus', 'Focus']
   ]
 }
+
+/** Repo files relative to the repo, others in full. */
+const shown = (file) => (relative(root, file).startsWith('..') ? file : relative(root, file))
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -111,8 +115,8 @@ async function openChrome() {
       for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) if (await evaluate(`Boolean(${expression})`)) return
       throw new Error(`Timed out waiting for ${expression}`)
     },
-    async open(url, [width, height]) {
-      await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false })
+    async open(url, [width, height], scale = 2) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false })
       await send('Page.navigate', { url: 'about:blank' })
       await send('Page.navigate', { url })
       await tab.waitFor(`location.href === ${sel(url)} && document.readyState === 'complete'`)
@@ -141,7 +145,7 @@ async function openChrome() {
       if (error) throw new Error(`${file}: the page shows an error: ${error}`)
       const { data } = await send('Page.captureScreenshot', { format: 'png' })
       writeFileSync(file, Buffer.from(data, 'base64'))
-      console.log(`  ${relative(root, file)}`)
+      console.log(`  ${shown(file)}`)
     },
     async close() {
       ws.close()
@@ -187,7 +191,7 @@ async function captures(bundles, out) {
 async function images(caps, out) {
   for (const theme of THEMES) {
     copyFileSync(join(caps, `board-${theme}.png`), join(out, `board-${theme}.png`))
-    console.log(`  ${relative(root, join(out, `board-${theme}.png`))}`)
+    console.log(`  ${shown(join(out, `board-${theme}.png`))}`)
   }
   const tab = await openChrome()
   try {
@@ -204,9 +208,20 @@ async function images(caps, out) {
   }
 }
 
+async function render(page, width, height, scale, out) {
+  const tab = await openChrome()
+  try {
+    await tab.open(pathToFileURL(resolve(page)).href, [Number(width), Number(height)], Number(scale))
+    await tab.shot(join(real(dirname(resolve(out))), basename(out)))
+  } finally {
+    await tab.close()
+  }
+}
+
 /** Real paths, so printed names are relative to the repo even under a symlinked /tmp. */
 const real = (dir) => (mkdirSync(dir, { recursive: true }), realpathSync(dir))
-const [command, from, to] = process.argv.slice(2)
-if (command === 'captures') await captures(real(from), real(to))
-else if (command === 'images') await images(real(from), real(to))
-else throw new Error('usage: node shoot.mjs captures <bundle dir> <captures dir> | images <captures dir> <images dir>')
+const [command, ...args] = process.argv.slice(2)
+if (command === 'captures') await captures(real(args[0]), real(args[1]))
+else if (command === 'images') await images(real(args[0]), real(args[1]))
+else if (command === 'render') await render(...args)
+else throw new Error('usage: node shoot.mjs captures <bundle dir> <captures dir> | images <captures dir> <images dir> | render <page.html> <w> <h> <scale> <png>')
