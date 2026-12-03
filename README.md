@@ -1,3 +1,5 @@
+<p align="center"><img src="images/icon.png" alt="" width="128" /></p>
+
 <h1 align="center">Todo Kanso</h1>
 
 <p align="center">To-do list and kanban board for <a href="https://orca.dev">Orca</a>, with projects, notes and tasks you can hand to your coding agents.</p>

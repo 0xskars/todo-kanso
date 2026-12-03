@@ -2,6 +2,12 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- An icon: two phases of one circle, an empty silver ring and a charcoal disc, meeting in porcelain.
+
 ## [0.2.0] - 2026-12-03
 
 ### Added

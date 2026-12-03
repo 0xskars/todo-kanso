@@ -1,0 +1,48 @@
+<!-- The plugin icon (images/icon.png): two phases of one circle, an empty silver ring and a charcoal disc; where they meet, porcelain: the work being done. make-icon.sh renders it. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <radialGradient id="tile" cx="0.5" cy="0.08" r="1.05">
+      <stop offset="0" stop-color="#2b2b2f" /><stop offset="0.45" stop-color="#111113" /><stop offset="1" stop-color="#050506" />
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.35" /><stop offset="0.3" stop-color="#fff" stop-opacity="0.06" />
+      <stop offset="0.85" stop-color="#fff" stop-opacity="0.03" /><stop offset="1" stop-color="#fff" stop-opacity="0.18" />
+    </linearGradient>
+    <clipPath id="tileclip"><rect x="100" y="100" width="824" height="824" rx="185" /></clipPath>
+    <filter id="drop" x="-30%" y="-30%" width="160%" height="170%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="18" /><feOffset dy="22" result="b" />
+      <feFlood flood-color="#000" flood-opacity="0.7" /><feComposite in2="b" operator="in" result="s" />
+      <feMerge><feMergeNode in="s" /><feMergeNode in="SourceGraphic" /></feMerge>
+    </filter>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="22" /></filter>
+    <filter id="inner" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="10" /><feOffset dy="-14" />
+      <feComposite in2="SourceAlpha" operator="arithmetic" k2="-1" k3="1" result="cut" />
+      <feFlood flood-color="#000" flood-opacity="0.45" /><feComposite in2="cut" operator="in" result="shade" />
+      <feMerge><feMergeNode in="SourceGraphic" /><feMergeNode in="shade" /></feMerge>
+    </filter>
+    <filter id="soft"><feGaussianBlur stdDeviation="6" /></filter>
+    <radialGradient id="eG" cx="0.32" cy="0.22" r="0.95">
+      <stop offset="0" stop-color="#9be3b4" /><stop offset="0.5" stop-color="#4fa877" /><stop offset="1" stop-color="#1f5a37" /></radialGradient><radialGradient id="eY" cx="0.32" cy="0.22" r="0.95">
+      <stop offset="0" stop-color="#ffe7a0" /><stop offset="0.5" stop-color="#e2b84a" /><stop offset="1" stop-color="#8a6414" /></radialGradient><radialGradient id="eA" cx="0.32" cy="0.22" r="0.95">
+      <stop offset="0" stop-color="#c9cdff" /><stop offset="0.5" stop-color="#7c85e8" /><stop offset="1" stop-color="#3a3f9c" /></radialGradient><linearGradient id="silver" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#ffffff" /><stop offset="0.35" stop-color="#d9dbe0" /><stop offset="0.7" stop-color="#9a9ca4" /><stop offset="1" stop-color="#e8e9ec" /></linearGradient>
+    <linearGradient id="spec" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.75" /><stop offset="1" stop-color="#fff" stop-opacity="0" /></linearGradient>
+    <clipPath id="cL"><circle cx="430" cy="512" r="236" /></clipPath>
+    <clipPath id="cR"><circle cx="594" cy="512" r="236" /></clipPath>
+    <linearGradient id="satinG" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#5fb985" /><stop offset="1" stop-color="#245c3b" /></linearGradient>
+    <linearGradient id="satinGd" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#2f6b48" /><stop offset="1" stop-color="#0f2a1b" /></linearGradient>
+    <linearGradient id="satinY" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#f1d27a" /><stop offset="1" stop-color="#b88a1c" /></linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0" stop-color="#fff1c4" /><stop offset="0.3" stop-color="#e2b84a" /><stop offset="0.65" stop-color="#9a7116" /><stop offset="1" stop-color="#f0d690" /></linearGradient>
+    <linearGradient id="pearl" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#f4f4f6" /><stop offset="1" stop-color="#9c9ea6" /></linearGradient>
+    <linearGradient id="char" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#4a4c53" /><stop offset="1" stop-color="#1b1c20" /></linearGradient>
+    <radialGradient id="goldGlow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#f6d887" stop-opacity="0.9" /><stop offset="1" stop-color="#e2b84a" stop-opacity="0.25" /></radialGradient>
+    <clipPath id="eL"><circle cx="446" cy="512" r="196" /></clipPath>
+    <clipPath id="eR"><circle cx="578" cy="512" r="196" /></clipPath>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)" />
+  <g clip-path="url(#tileclip)"><g filter="url(#drop)"><circle cx="578" cy="512" r="196" fill="url(#char)" /><g clip-path="url(#eL)"><circle cx="578" cy="512" r="196" fill="url(#pearl)" /></g><g clip-path="url(#eR)"><ellipse cx="548" cy="390.48" rx="156.8" ry="62.72" fill="url(#spec)" opacity="0.28" filter="url(#soft)" /></g><circle cx="578" cy="512" r="196.5" fill="none" stroke="#fff" stroke-opacity="0.2" stroke-width="1.5" /><circle cx="446" cy="512" r="196" fill="none" stroke="url(#silver)" stroke-width="12" /></g></g>
+  <rect x="101" y="101" width="822" height="822" rx="184" fill="none" stroke="url(#rim)" stroke-width="2" />
+</svg>
