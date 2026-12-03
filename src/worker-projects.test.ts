@@ -5,6 +5,16 @@ import type { Todo } from './model'
 import { defaultProjectColor, type ProjectInfo } from './projects'
 import * as workerModule from './worker'
 
+/** The folder's files once the debounced writes match `want`, or as they are after 5 s. */
+async function settledFiles(folder: string, want: string[]): Promise<string[]> {
+  const deadline = Date.now() + 5000
+  for (;;) {
+    const have = (await readdir(folder).catch(() => [] as string[])).sort()
+    if (have.join() === want.join() || Date.now() > deadline) return have
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+}
+
 let worker: TestWorker | undefined
 let dir: string | undefined
 afterEach(async () => {
@@ -122,8 +132,7 @@ test('a linked repo decides where files go, over the repo named like the project
   await worker.request('projects.update', { name: 'web', repo: 'site' })
   assert.equal(((await worker.request('todos.get', { id: a.id })) as { file?: string }).file, `${dir}/site/.kanso/todos/WEB-1.md`)
   // The real debounce: mountWorker has no fake clock.
-  await new Promise((resolve) => setTimeout(resolve, 400))
-  assert.deepEqual(await readdir(`${dir}/site/.kanso/todos`), ['WEB-1.md'])
+  assert.deepEqual(await settledFiles(`${dir}/site/.kanso/todos`, ['WEB-1.md']), ['WEB-1.md'])
   const inRepo = (await worker.request('todos.list', { repo: 'site' })) as Todo[]
   assert.deepEqual(inRepo.map((t) => t.id), [a.id])
   const scopes = (await worker.request('todos.projects')) as { repos: { name: string; open: number }[] }

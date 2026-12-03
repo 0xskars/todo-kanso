@@ -4,6 +4,16 @@ import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 
 import type { Todo } from './model'
 import * as workerModule from './worker'
 
+/** The folder's files once the debounced writes match `want`, or as they are after 5 s. */
+async function settledFiles(folder: string, want: string[]): Promise<string[]> {
+  const deadline = Date.now() + 5000
+  for (;;) {
+    const have = (await readdir(folder).catch(() => [] as string[])).sort()
+    if (have.join() === want.join() || Date.now() > deadline) return have
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+}
+
 let worker: TestWorker | undefined
 let dir: string | undefined
 afterEach(async () => {
@@ -96,8 +106,7 @@ test('file mode writes .kanso/todos/<REF>.md, and Refresh reads edits and deleti
   await worker.request('todos.add', { text: 'Second +web' })
   await worker.request('todos.add', { text: 'Not in a repo' })
   // The real debounce: mountWorker has no fake clock.
-  await new Promise((resolve) => setTimeout(resolve, 400))
-  assert.deepEqual((await readdir(todos)).sort(), ['WEB-1.md', 'WEB-2.md'])
+  assert.deepEqual(await settledFiles(todos, ['WEB-1.md', 'WEB-2.md']), ['WEB-1.md', 'WEB-2.md'])
   const text = await readFile(`${todos}/WEB-1.md`, 'utf8')
   assert.match(text, /^---\nid: .+\nref: WEB-1\ntitle: "Fix: login"\nstatus: ready\npriority:\nlabels: \[auth\]\n/)
   assert.equal(((await worker.request('todos.get', { ref: 'WEB-1' })) as { file?: string }).file, `${todos}/WEB-1.md`)
@@ -116,11 +125,11 @@ test('file mode writes .kanso/todos/<REF>.md, and Refresh reads edits and deleti
   assert.equal(updated.description, 'Repro steps')
   assert.equal(updated.notes, 'from the file')
   // The agent's file is renamed to its ref.
-  assert.deepEqual((await readdir(todos)).sort(), ['WEB-1.md', 'WEB-3.md'])
+  assert.deepEqual(await settledFiles(todos, ['WEB-1.md', 'WEB-3.md']), ['WEB-1.md', 'WEB-3.md'])
 
   await worker.request('todos.update', { id: a.id, project: null })
   await worker.request('todos.refresh')
-  assert.deepEqual(await readdir(todos), ['WEB-3.md'])
+  assert.deepEqual(await settledFiles(todos, ['WEB-3.md']), ['WEB-3.md'])
   assert.deepEqual(await worker.request('todos.refresh'), { added: 0, updated: 0, removed: 0, errors: [] })
   assert.deepEqual(worker.refusals, [])
 })
