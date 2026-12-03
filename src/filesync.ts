@@ -26,6 +26,11 @@ export async function writeAtomic(path: string, text: string): Promise<void> {
   }
 }
 
+/** Creates `path` holding `text` unless it exists; never overwrites. */
+export async function ensureFile(path: string, text: string): Promise<void> {
+  if ((await readText(path)) === null) await writeAtomic(path, text)
+}
+
 export const removeFile = (path: string): Promise<void> => rm(path, { force: true })
 
 /** The `.md` files in `dir`, or null when it does not exist. */

@@ -187,6 +187,7 @@ export type Layout = 'list' | 'board'
 const LIST_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01"/></svg>'
 const BOARD_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="3.5" height="11" rx="1"/><rect x="6.25" y="2.5" width="3.5" height="7" rx="1"/><rect x="10.5" y="2.5" width="3.5" height="9" rx="1"/></svg>'
 const REFRESH_ICON = icon16('<path d="M13.5 8a5.5 5.5 0 1 1-5.5-5.5c1.54 0 3.02.61 4.12 1.68L13.5 5.5"/><path d="M13.5 2.5v3h-3"/>')
+const EXPAND_ICON = icon16('<path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/>')
 
 /** The Refresh button: hidden unless to-dos live in files; `busy` spins while it reads them. */
 export type Refresh = 'off' | 'idle' | 'busy'
@@ -216,6 +217,7 @@ export function summaryHtml(todos: readonly Todo[]): string {
 </div>`
 }
 
+/** `expand`: the panel's button that opens the large view, a tab of its own. */
 export function headerHtml(
   todos: readonly Todo[],
   appearance: 'light' | 'auto',
@@ -223,7 +225,8 @@ export function headerHtml(
   title = '<h1>To-dos</h1>',
   layout: Layout | null = null,
   refresh: Refresh = 'off',
-  settingsOpen = false
+  settingsOpen = false,
+  expand = false
 ): string {
   const themeLabel = appearance === 'light' ? 'Match Orca theme' : 'Always light'
   const themeIcon =
@@ -236,13 +239,16 @@ export function headerHtml(
     layout === null
       ? ''
       : `\n  <button class="icon-btn" type="button" data-action="layout" data-value="${next}" aria-label="${toggleLabel}" title="${toggleLabel}">${next === 'board' ? BOARD_ICON : LIST_ICON}</button>`
+  const large = expand
+    ? `\n  <button class="icon-btn" type="button" data-action="expand" aria-label="Open large" title="Open large">${EXPAND_ICON}</button>`
+    : ''
   const busy = refresh === 'busy'
   const reload =
     refresh === 'off'
       ? ''
       : `\n  <button class="icon-btn refresh${busy ? ' is-busy' : ''}" type="button" data-action="refresh" aria-label="Reload from files" title="Reload the to-dos from their .md files"${busy ? ' aria-busy="true"' : ''}>${REFRESH_ICON}</button>`
   return `<div class="head-text">${title}</div>
-<div class="head-actions">${reload}${toggle}
+<div class="head-actions">${reload}${toggle}${large}
   <button class="icon-btn${searching ? ' is-on' : ''}" type="button" data-action="search" aria-label="Search" title="Search (/)"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg></button>
   <button class="icon-btn" type="button" data-action="theme" aria-label="${themeLabel}" title="${themeLabel}">${themeIcon}</button>
   <button class="icon-btn${settingsOpen ? ' is-on' : ''}" type="button" data-action="settings" aria-label="Settings" title="Settings">${GEAR_ICON}</button>

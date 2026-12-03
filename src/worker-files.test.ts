@@ -124,3 +124,25 @@ test('file mode writes .kanso/todos/<REF>.md, and Refresh reads edits and deleti
   assert.deepEqual(await worker.request('todos.refresh'), { added: 0, updated: 0, removed: 0, errors: [] })
   assert.deepEqual(worker.refusals, [])
 })
+
+test('board.open opens the large view on an empty .kanso/To-dos of the focused workspace, kept out of git and reused', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  let context: unknown = { workspaceId: 'wt1', branch: 'main', displayName: 'web', terminals: [] }
+  worker = await mountWorker(workerModule, {
+    host: mockHost({ results: { 'workspace.list': listing(dir), 'workspace.readContext': () => context, 'editor.open': { opened: true } } })
+  })
+  assert.deepEqual(await worker.request('board.open'), { opened: true })
+  assert.deepEqual(worker.host.callsOf('editor.open'), [{ workspaceId: 'wt1', path: '.kanso/To-dos' }])
+  assert.equal(await readFile(`${dir}/.kanso/To-dos`, 'utf8'), '')
+  assert.match(await readFile(`${dir}/.kanso/.gitignore`, 'utf8'), /\nTo-dos\n\.gitignore\n$/)
+
+  await writeFile(`${dir}/.kanso/.gitignore`, 'mine\n')
+  await worker.request('board.open')
+  assert.equal(await readFile(`${dir}/.kanso/.gitignore`, 'utf8'), 'mine\n', 'an existing file is never overwritten')
+  assert.deepEqual((await readdir(`${dir}/.kanso`)).sort(), ['.gitignore', 'To-dos'])
+  assert.equal(worker.host.callsOf('editor.open').length, 2)
+
+  context = null
+  await assert.rejects(worker.request('board.open'), invalid)
+  assert.deepEqual(worker.refusals, [])
+})

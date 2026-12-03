@@ -7,6 +7,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Added
 
 - An icon: three stones, settled, on a black tile.
+- **Open large**: the expand button in the panel's header opens Todo Kanso in a tab, with the list or the board.
+- Request `board.open`.
+
+### Fixed
+
+- Long rows no longer scroll the sidebar sideways: titles end in "…" on one line, the address and priority always show, and links, labels and other details give way on a narrow list.
+- Long labels, links, project names and code in the details, notes and board cards wrap or end in "…" instead of widening the panel.
 
 ## [0.2.0] - 2026-12-03
 

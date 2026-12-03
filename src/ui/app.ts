@@ -111,8 +111,8 @@ function linksFrom(text: string): { urls: string[]; bad: string | null } {
 
 export type Mode = 'panel' | 'board'
 
-/** Persisted view preferences. */
-type Ui = { filter: Filter; appearance: 'light' | 'auto'; scope: Scope; layout: Layout; agent: Agent }
+/** Persisted view preferences; `tabLayout` is the large view's own, so switching it leaves the panel alone. */
+type Ui = { filter: Filter; appearance: 'light' | 'auto'; scope: Scope; layout: Layout; tabLayout: Layout; agent: Agent }
 const UI_KEY = 'ui'
 
 const fieldsOf = (value: unknown): Record<string, unknown> =>
@@ -125,6 +125,7 @@ function parseUi(value: unknown): Ui {
     appearance: r.appearance === 'auto' ? 'auto' : 'light',
     scope: parseScope(r.scope),
     layout: r.layout === 'board' ? 'board' : 'list',
+    tabLayout: r.tabLayout === 'list' ? 'list' : 'board',
     agent: AGENTS.find((a) => a === r.agent) ?? 'omp'
   }
 }
@@ -313,7 +314,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     return kind === 'settings' || kind === 'projects' ? kind : null
   }
 
-  const listFilter = (): Filter => (mode === 'board' || ui.layout === 'board' ? 'all' : ui.filter)
+  const layoutNow = (): Layout => (mode === 'panel' ? ui.layout : ui.tabLayout)
+  const listFilter = (): Filter => (layoutNow() === 'board' ? 'all' : ui.filter)
   const projectInput = (): HTMLInputElement | null => detailsView.querySelector<HTMLInputElement>('#d-project')
 
   function menuOf(name: string): { items: MenuItem[]; current: string } {
@@ -348,13 +350,12 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     }
     const inScope = scoped()
     const showProject = !ui.scope.startsWith('project:')
-    const layout = mode === 'panel' ? ui.layout : null
-    const asBoard = mode === 'board' || ui.layout === 'board'
+    const asBoard = layoutNow() === 'board'
     const scopeActive = menu?.name === 'scope' ? menu.active : null
     const refresh = fileMode ? (refreshing ? 'busy' : 'idle') : 'off'
     const shownPage = page()
     const scopeHtml = scopePickerHtml(todos, ui.scope, scopeActive !== null, scopeActive ?? -1, projects)
-    paint(head, headerHtml(inScope, ui.appearance, searching, scopeHtml, layout, refresh, shownPage !== null))
+    paint(head, headerHtml(inScope, ui.appearance, searching, scopeHtml, layoutNow(), refresh, shownPage !== null, mode === 'panel'))
     searchRow.hidden = !searching
     const todo = selected()
     detailsView.hidden = !todo && !shownPage
@@ -375,10 +376,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     board.hidden = !asBoard
     if (asBoard) paint(board, boardHtml(inScope, query, priority, colors, showProject, leaving, marks))
     if (listView && tabs && list && foot) {
-      listView.hidden = !detailsView.hidden
+      // The panel swaps the list for the details; the board tab's details are a drawer over it.
+      listView.hidden = mode === 'panel' ? !detailsView.hidden : asBoard
       tabs.hidden = asBoard
       list.hidden = asBoard
-      if (!detailsView.hidden) return
+      if (mode === 'panel' && !detailsView.hidden) return
       paint(tabs, tabsHtml(inScope, ui.filter))
       paint(list, listHtml(inScope, ui.filter, query, priority, colors, showProject, leaving, marks))
       const footer = asBoard ? '' : footHtml(inScope.filter((t) => t.status === 'done').length, confirmingClear)
@@ -1321,8 +1323,13 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         )
         break
       }
-      case 'layout':
-        saveUi({ layout: value === 'board' ? 'board' : 'list' })
+      case 'layout': {
+        const next: Layout = value === 'board' ? 'board' : 'list'
+        saveUi(mode === 'panel' ? { layout: next } : { tabLayout: next })
+        break
+      }
+      case 'expand':
+        run(orca.plugin.request('board.open'))
         break
       case 'theme':
         saveUi({ appearance: ui.appearance === 'light' ? 'auto' : 'light' })
@@ -1387,7 +1394,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     // A focused project applies unless the text has its own `+project`.
     const project = ui.scope.startsWith('project:') ? ui.scope.slice('project:'.length) : null
     // The Backlog tab adds to the backlog.
-    const status = mode === 'panel' && ui.filter === 'backlog' ? 'backlog' : 'ready'
+    const status = layoutNow() === 'list' && ui.filter === 'backlog' ? 'backlog' : 'ready'
     run(orca.plugin.request('todos.add', { text, project, status }))
   })
 

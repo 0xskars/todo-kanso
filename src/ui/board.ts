@@ -1,4 +1,4 @@
-// The board tab. Its `.todos` file stays empty; to-dos live in plugin storage.
+// The board tab, also the panel's large view: the board, or the list. Its file stays empty; to-dos live in plugin storage.
 import { startApp } from './app'
 
 startApp('board')

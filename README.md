@@ -16,7 +16,7 @@
 
 ## Features
 
-- **List or board**: Backlog → Ready → In progress → In review → Done, in the sidebar or its own tab; drag to move.
+- **List or board**: Backlog → Ready → In progress → In review → Done, in the sidebar or, one click away, a large tab; drag to move. [Large view →](docs/guide.md#large-view)
 - **Projects, labels, priority**: markdown descriptions, checklists, links to issues and PRs, search with `/`. [Quick add →](docs/guide.md#quick-add)
 - **Addresses**: every to-do gets one like `WEB-12`, so agents can find it. [CLI →](docs/guide.md#cli)
 - **Manage projects**: rename, recolour, link a repo or delete; addresses never change. [Projects →](docs/guide.md#projects)

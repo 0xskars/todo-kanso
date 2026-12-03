@@ -166,6 +166,20 @@ svg {
   order: 2;
 }
 
+/* A narrow tab: the progress goes under the title, as in the panel. */
+@media (max-width: 640px) {
+  .mode-board .head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .mode-board .summary {
+    flex: 1 0 100%;
+    order: 3;
+    margin-left: 0;
+  }
+}
+
 .bar {
   display: flex;
   gap: 2px;
@@ -555,8 +569,10 @@ html.dark[data-appearance='auto'] .menu-list {
 
 /* Rows */
 
+/* Rows answer to the list's width, so the same rules hold in the panel and the board tab. */
 .list {
   margin: 0 -6px;
+  container-type: inline-size;
 }
 
 .row {
@@ -745,7 +761,7 @@ html.dark[data-appearance='auto'] .menu-list {
   align-content: flex-start;
   gap: 16px 8px;
   flex: 1 1 auto;
-  min-width: 45%;
+  min-width: 0;
   height: 34px;
   padding: 7px 0;
   overflow: hidden;
@@ -1160,16 +1176,22 @@ html.dark[data-appearance='auto'] [data-color] {
 
 .labels-edit .labels {
   flex-wrap: wrap;
+  max-width: 100%;
   overflow: visible;
 }
 
 .labels-edit .label {
+  max-width: 100%;
   height: 22px;
   padding: 0 3px 0 7px;
 }
 
+/* A label too long for the column ends in an ellipsis. */
 .label-name {
+  min-width: 0;
+  overflow: hidden;
   color: inherit;
+  text-overflow: ellipsis;
 }
 
 .label-x {
@@ -1275,6 +1297,8 @@ html.dark[data-appearance='auto'] [data-color] {
   padding: 4px 6px;
   border-radius: var(--radius);
   line-height: 1.55;
+  /* Long links and words wrap, so nothing scrolls sideways. */
+  overflow-wrap: anywhere;
   text-align: left;
   cursor: text;
 }
@@ -1367,9 +1391,10 @@ html.dark[data-appearance='auto'] [data-color] {
   padding: 1px 4px;
 }
 
+/* Code wraps too: the panel is narrow and never scrolls sideways. */
 .md pre {
   padding: 8px 10px;
-  overflow: auto;
+  white-space: pre-wrap;
 }
 
 .md pre code {
@@ -1616,25 +1641,35 @@ html.dark[data-appearance='auto'] [data-color] {
   padding: 18px 20px 24px;
 }
 
+/* Wraps in a narrow tab rather than scrolling sideways. */
 .board-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-bottom: 16px;
 }
 
 .board-bar .composer {
-  flex: 1;
+  flex: 1 1 240px;
+  min-width: 0;
   max-width: 460px;
 }
 
 .board-bar .search {
   width: 240px;
+  max-width: 100%;
   margin: 0;
 }
 
 .board-bar .priority-menu {
   margin-left: auto;
+}
+
+/* The large view's list: one centred column, the header, bar and rows sharing its edges. */
+.mode-board:has(.tab-list:not([hidden])) .app {
+  max-width: 1040px;
+  margin: 0 auto;
 }
 
 /* Columns scroll sideways once out of width. */
@@ -1830,7 +1865,32 @@ html.dark[data-appearance='auto'] [data-color] {
 
 .card-meta .labels {
   flex-wrap: wrap;
+  max-width: 100%;
   overflow: visible;
+}
+
+/* A project or label too long for the card ends in an ellipsis: flow layout, so text-overflow applies. */
+.card-meta .project,
+.card-meta .label {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card-meta .project {
+  line-height: 20px;
+}
+
+.card-meta .label {
+  line-height: 18px;
+}
+
+.card-meta .project .dot,
+.card-meta .label::before {
+  display: inline-block;
+  margin-right: 5px;
+  vertical-align: 1px;
 }
 
 /* A quiet last line: checklist progress, links and the agent session. */
@@ -1928,7 +1988,7 @@ html.dark[data-appearance='auto'] [data-color] {
   font-size: 11.5px;
 }
 
-/* One link chip per row, kept whole; the title (min 45%) shrinks first. */
+/* One link chip per row, kept whole; the title shrinks first, and the chip itself goes on a narrow list. */
 .row .links {
   flex: none;
   margin-left: 4px;
@@ -1944,11 +2004,16 @@ html.dark[data-appearance='auto'] [data-color] {
   padding: 5px 0;
 }
 
+/* Wraps within the column; a chip too long for a line ends in an ellipsis. */
 .links-edit .links {
+  flex: 0 1 auto;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .links-edit .link-chip {
+  min-width: 0;
   max-width: 230px;
   height: 22px;
 }
@@ -1956,6 +2021,8 @@ html.dark[data-appearance='auto'] [data-color] {
 .link-item {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .link-item .label-x {
@@ -1964,6 +2031,7 @@ html.dark[data-appearance='auto'] [data-color] {
 
 .link-add {
   width: 190px;
+  max-width: 100%;
 }
 
 .md a[title] {
@@ -2191,8 +2259,9 @@ html.dark[data-appearance='auto'] [data-color] {
 
 .agent-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
 }
 
 .start-btn {
@@ -2370,6 +2439,7 @@ html.dark[data-appearance='auto'] [data-color] {
 .agent-handoff {
   position: relative;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   margin-left: -8px;
@@ -2398,6 +2468,7 @@ html.dark[data-appearance='auto'] [data-color] {
 .agent-handoff .copy-handoff {
   height: 26px;
   font-size: 12.5px;
+  white-space: nowrap;
 }
 
 .send-pick .menu-hint {
@@ -2455,14 +2526,7 @@ html.dark[data-appearance='auto'] [data-color] {
   }
 }
 
-/* Too narrow for refs on rows: titles keep the room. */
-@media (max-width: 340px) {
-  .row-ref {
-    display: none;
-  }
-}
-
-/* Narrow panel: tighter tabs, icon-only link chips, agent-only session chips. */
+/* Narrow panel: tighter tabs. */
 @media (max-width: 420px) {
   .tabs {
     gap: 0;
@@ -2471,12 +2535,18 @@ html.dark[data-appearance='auto'] [data-color] {
   .tab {
     padding: 0 6px;
   }
+}
 
-  .row .link-chip span {
+/* Narrow list: icon-only link chips and agent-only session chips; narrower still, links go. The ref and priority always stay. */
+@container (max-width: 440px) {
+  .row .link-chip span,
+  .row .session-where {
     display: none;
   }
+}
 
-  .row .session-where {
+@container (max-width: 320px) {
+  .row .links {
     display: none;
   }
 }

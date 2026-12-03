@@ -45,7 +45,7 @@ orca plugin release-entry .                     # the catalog entry builds
 | `src/filesync.ts` | File storage, Node side: reads, atomic writes, deletes. |
 | `src/node.d.ts` | Types for the few Node built-ins the worker uses. |
 | `src/ui/panel.html`, `panel.ts` | The sidebar panel: to-dos on top, notes below. |
-| `src/ui/board.html`, `board.ts` | The board tab. |
+| `src/ui/board.html`, `board.ts` | The board tab, also the panel's large view: the board or the list. |
 | `src/ui/app.ts` | Controller for the panel and the board: events, menus, navigation. |
 | `src/ui/view.ts` | Pure HTML builders for the list, board and details. |
 | `src/ui/notes.ts`, `notes-view.ts` | The Notes pane: controller and HTML builders. |

@@ -248,10 +248,13 @@ test('the header shows progress: a bar split by status, n of m done and a legend
   assert.ok(!empty.includes('class="legend"'))
 })
 
-test('the panel header toggles between list and board; the board tab has no toggle', () => {
+test('the header toggles between list and board; only the panel offers the large view, after the toggle', () => {
   assert.match(headerHtml([], 'light', false, '<h1>x</h1>', 'list'), /data-action="layout" data-value="board" aria-label="Board view"/)
   assert.match(headerHtml([], 'light', false, '<h1>x</h1>', 'board'), /data-action="layout" data-value="list" aria-label="List view"/)
   assert.ok(!headerHtml([], 'light', false).includes('data-action="layout"'))
+  const panel = headerHtml([], 'light', false, '<h1>x</h1>', 'list', 'off', false, true)
+  assert.match(panel, /data-action="layout"[^>]*>.*<\/button>\n  <button class="icon-btn" type="button" data-action="expand" aria-label="Open large" title="Open large"><svg/)
+  assert.ok(!headerHtml([], 'light', false, '<h1>x</h1>', 'board').includes('data-action="expand"'))
 })
 
 test('empty states say why the list is empty', () => {

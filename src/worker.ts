@@ -1,5 +1,5 @@
 // The list's only writer: panels, the board and AI agents all go through these requests.
-import type { HostParams } from 'orca/host'
+import type { HostParams, HostResult } from 'orca/host'
 import type { HostCallError, OrcaWorkerApi } from 'orca/worker'
 import {
   addTodo,
@@ -49,7 +49,7 @@ import {
   syncProjects,
   type Project
 } from './projects'
-import { isMainCheckout, listMarkdown, readText, removeFile, writeAtomic } from './filesync'
+import { ensureFile, isMainCheckout, listMarkdown, readText, removeFile, writeAtomic } from './filesync'
 import {
   FILES_KEY,
   mergeFiles,
@@ -102,6 +102,19 @@ const host = <T>(what: string, call: Promise<T>): Promise<T> =>
   call.catch((error: unknown) => {
     throw hostFailed(what, error)
   })
+
+/** The focused workspace's row, matched by name and branch when its ids differ. */
+const focusedIn = <W extends { id: string; name: string; branch: string | null }>(
+  list: readonly W[],
+  context: HostResult<'workspace.readContext'>
+): W | undefined =>
+  list.find((w) => w.id === context?.workspaceId) ?? list.find((w) => w.name === context?.displayName && w.branch === context?.branch)
+
+/** The large view's tab: an empty file the board editor opens by name (the manifest's `filenames`), the same path in every workspace. */
+export const BOARD_FILE = '.kanso/To-dos'
+/** Keeps that file, and itself, out of git; written once and never overwritten. */
+const BOARD_IGNORE = '.kanso/.gitignore'
+const BOARD_IGNORE_TEXT = '# Todo Kanso: the large view opens To-dos as a tab; it stays empty and out of git.\nTo-dos\n.gitignore\n'
 
 const FILES_DEBOUNCE_MS = 300
 
@@ -331,16 +344,28 @@ export default function activate(orca: OrcaWorkerApi): void {
       return { todos: linked.todos, result: linked.todo }
     })
 
-  // `focused` is the focused workspace's `workspace.list` id, matched by name and branch when its ids differ.
+  // `focused` is the focused workspace's `workspace.list` id.
   orca.panels.handle('workspaces.list', async () => {
     const [list, context] = await Promise.all([
       workspaces(),
       orca.host.call('workspace.readContext').catch(() => null)
     ])
-    const focused =
-      list.find((w) => w.id === context?.workspaceId) ??
-      list.find((w) => w.name === context?.displayName && w.branch === context?.branch)
-    return { workspaces: list, focused: focused?.id ?? null }
+    return { workspaces: list, focused: focusedIn(list, context)?.id ?? null }
+  })
+
+  // The large view: the board editor in a tab of the focused workspace, on an empty `.kanso/To-dos` kept out of git.
+  orca.panels.handle('board.open', async () => {
+    const [{ workspaces: rows }, context] = await Promise.all([
+      host('list workspaces', orca.host.call('workspace.list')),
+      orca.host.call('workspace.readContext').catch(() => null)
+    ])
+    const w = focusedIn(rows.map((r) => ({ ...r, name: r.project ?? r.name })), context)
+    if (!w) throw invalid('Open a workspace first: the large view opens as one of its tabs')
+    if (w.hostId !== null && w.hostId !== 'local') throw invalid('The large view needs a workspace on this computer')
+    const root = w.path.replace(/[\\/]+$/, '')
+    await ensureFile(`${root}/${BOARD_IGNORE}`, BOARD_IGNORE_TEXT)
+    await ensureFile(`${root}/${BOARD_FILE}`, '')
+    return host('open the large view', orca.host.call('editor.open', { workspaceId: w.id, path: BOARD_FILE }))
   })
 
   orca.panels.handle('sessions.recent', async (input) => {
