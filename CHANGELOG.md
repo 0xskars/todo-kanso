@@ -6,7 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
-- An icon: two phases of one circle, an empty silver ring and a charcoal disc, meeting in porcelain.
+- An icon: three stones, settled, on a black tile.
 
 ## [0.2.0] - 2026-12-03
 
