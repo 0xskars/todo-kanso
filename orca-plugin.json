@@ -21,7 +21,10 @@
       {
         "id": "todo-kanso",
         "title": "Todo Kanso",
-        "icon": "check",
+        "icon": {
+          "path": "M2.5 18.2 A9.5 3.8 0 1 0 21.5 18.2 A9.5 3.8 0 1 0 2.5 18.2 Z M5.4 10.4 A6.3 2.9 0 1 0 18 10.4 A6.3 2.9 0 1 0 5.4 10.4 Z M8.7 4.6 A3.6 2.1 0 1 0 15.9 4.6 A3.6 2.1 0 1 0 8.7 4.6 Z",
+          "mode": "fill"
+        },
         "entry": "src/ui/panel.html"
       }
     ],

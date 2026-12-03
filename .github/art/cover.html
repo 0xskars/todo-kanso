@@ -1,0 +1,37 @@
+<!doctype html>
+<!-- The catalog cover (images/cover.png): the icon, the name and the board. make.sh renders it at 1600×1000. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1600px; height: 1000px; overflow: hidden; }
+  body {
+    background: radial-gradient(1100px 620px at 70% 100%, rgba(120,110,200,0.14) 0%, rgba(0,0,0,0) 70%), #0f1012;
+    color: #ececef;
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", system-ui, sans-serif;
+    position: relative;
+  }
+  .text { position: absolute; left: 112px; top: 64px; display: flex; align-items: center; gap: 36px; }
+  .text img { width: 196px; height: 196px; margin-left: -24px; }
+  h1 { font-size: 104px; font-weight: 600; letter-spacing: -0.035em; line-height: 1; }
+  p { margin-top: 18px; font-size: 32px; color: #9a9ba3; letter-spacing: -0.01em; line-height: 1.35; }
+  .shot {
+    position: absolute; left: 112px; top: 340px; width: 1600px;
+    border-radius: 18px; overflow: hidden;
+    box-shadow: 0 0 0 1px rgba(255,255,255,0.12), 0 40px 120px rgba(0,0,0,0.55);
+  }
+  .shot img { display: block; width: 100%; }
+</style>
+</head>
+<body>
+  <div class="text">
+    <img src="icon.svg" alt="">
+    <div>
+      <h1>Todo Kanso</h1>
+      <p>To-do list and kanban board for Orca.</p>
+    </div>
+  </div>
+  <div class="shot"><img src="../../images/board-dark.png" alt=""></div>
+</body>
+</html>

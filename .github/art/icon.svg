@@ -1,4 +1,4 @@
-<!-- The plugin icon (images/icon.png): three stones, settled: a wide charcoal base, porcelain, and a small charcoal stone on top. Kanso, and a short list. make-icon.sh renders it. -->
+<!-- The plugin icon (images/icon.png): three stones, settled: a wide charcoal base, porcelain, and a small charcoal stone on top. Kanso, and a short list. make.sh renders it. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
     <radialGradient id="tile" cx="0.5" cy="0.08" r="1.05">
