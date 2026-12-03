@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- Three panel captures as framed cards with captions; shoot.mjs calls layout() and renders it at 1280×800. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1280px; height: 800px; overflow: hidden; }
+  body {
+    display: flex; justify-content: center; gap: 40px; padding-top: 54px;
+    background: radial-gradient(900px 420px at 50% 100%, rgba(120,110,200,0.14) 0%, rgba(0,0,0,0) 70%), #0f1012;
+    color: #9a9ba3;
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", system-ui, sans-serif;
+  }
+  body.light {
+    background: radial-gradient(900px 420px at 50% 100%, rgba(120,110,200,0.10) 0%, rgba(0,0,0,0) 70%), #f3f3f6;
+    color: #5d616c;
+  }
+  figure { width: 340px; }
+  img {
+    display: block; width: 340px; height: 648px; border-radius: 14px;
+    box-shadow: 0 0 0 1px rgba(255,255,255,0.10), 0 24px 64px rgba(0,0,0,0.5);
+  }
+  .light img { box-shadow: 0 0 0 1px rgba(16,17,20,0.08), 0 20px 56px rgba(40,40,70,0.12); }
+  figcaption { margin-top: 22px; text-align: center; font-size: 16px; letter-spacing: -0.01em; }
+</style>
+</head>
+<body>
+<script>
+  /** Lays out `cards` ([{ src, caption }]) and resolves once every image has loaded. */
+  function layout(theme, cards) {
+    document.body.className = theme
+    document.body.innerHTML = cards.map((c) => `<figure><img src="${c.src}" alt=""><figcaption>${c.caption}</figcaption></figure>`).join('')
+    return Promise.all([...document.images].map((img) => img.decode()))
+  }
+</script>
+</body>
+</html>

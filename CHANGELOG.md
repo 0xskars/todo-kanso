@@ -19,6 +19,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - A repo on this computer shows as its folder name, with the full path on hover.
 - The focus menu leaves out repos that only finished to-dos link to, unless a project links the repo or it is in focus.
+- The focus menu shows more before it scrolls.
 
 ## [0.2.0] - 2026-12-03
 

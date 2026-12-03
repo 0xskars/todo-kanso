@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Renders images/icon.png (icon.svg, drawn at 1024 on a transparent background, kept at 512: Orca allows at most 256 KB) and images/cover.png (cover.html at 1600×1000). macOS, needs Google Chrome.
+# Renders every image in images/: the board and panel captures (demo/: the real UI against a demo host), the composites, the cover and the icon. macOS, needs Google Chrome and Node; npx fetches esbuild.
+# REUSE_CAPTURES=1 skips capturing and lays out the images from demo/captures, for iterating on composite.html or cover.html.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -13,7 +14,17 @@ shot() { # <file> <width> <height> <png> [extra flags]
     --force-device-scale-factor=1 --window-size="$2,$3" "${@:5}" --screenshot="$4" "file://$1" >/dev/null 2>&1
 }
 
+if [[ "${REUSE_CAPTURES:-}" != 1 ]]; then
+  echo "Capturing demo/captures"
+  npx -y esbuild@0.25.10 "$art/demo/panel.ts" "$art/demo/board.ts" --bundle --format=iife --outdir="$work/demo" --log-level=warning
+  node "$art/demo/shoot.mjs" captures "$work/demo" "$art/demo/captures"
+fi
+echo "Writing images"
+node "$art/demo/shoot.mjs" images "$art/demo/captures" "$root/images"
+
+# The icon is drawn at 1024 on a transparent background and kept at 512 (Orca allows at most 256 KB); the cover shows the new board-dark.png.
 shot "$art/icon.svg" 1024 1024 "$work/icon.png" --default-background-color=00000000
 sips -Z 512 "$work/icon.png" --out "$root/images/icon.png" >/dev/null
 shot "$art/cover.html" 1600 1000 "$root/images/cover.png"
-echo "Wrote images/icon.png and images/cover.png"
+echo "  images/icon.png"
+echo "  images/cover.png"

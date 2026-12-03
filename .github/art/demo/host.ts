@@ -1,0 +1,110 @@
+// A stand-in for Orca's frame API with neutral demo data; the page's hash picks the theme and the stored view state.
+import type { Note, NotesUi } from '../../../src/notes'
+import type { Project } from '../../../src/projects'
+import type { Todo } from '../../../src/model'
+
+type Seed = { theme?: 'light' | 'dark'; ui?: Record<string, unknown>; notesUi?: Partial<NotesUi> }
+const seed: Seed = location.hash.length > 1 ? JSON.parse(decodeURIComponent(location.hash.slice(1))) : {}
+document.documentElement.classList.add(seed.theme === 'dark' ? 'dark' : 'light')
+
+const now = Date.now()
+const min = 60_000
+const day = 24 * 60 * min
+
+let order = 0
+function todo(ref: string, title: string, status: Todo['status'], fields: Partial<Todo> = {}): Todo {
+  const createdAt = now - (12 - order) * day
+  return {
+    id: ref.toLowerCase(),
+    ref,
+    title,
+    status,
+    priority: null,
+    tags: [],
+    description: '',
+    notes: '',
+    links: [],
+    sessions: [],
+    project: { WEB: 'Web', API: 'API', DOC: 'Docs' }[ref.split('-')[0]] ?? null,
+    order: order++,
+    createdAt,
+    updatedAt: createdAt,
+    doneAt: status === 'done' ? createdAt + day : null,
+    ...fields
+  }
+}
+
+const todos: Todo[] = [
+  todo('WEB-1', 'Work around router.push after Back', 'backlog', { priority: 'high', tags: ['bug'], links: ['https://github.com/vercel/next.js/issues/102645'] }),
+  todo('WEB-2', 'Ship dark mode', 'doing', {
+    priority: 'high',
+    tags: ['ui'],
+    description: 'Follow the Orca theme in every view.\n\n- [x] Theme tokens\n- [x] Board and cards\n- [ ] Details drawer',
+    sessions: [{ workspaceId: 'ws-web', workspace: 'web', branch: 'feat/login', agent: 'claude', terminalId: 'term-claude', sessionId: 'session-claude', state: 'working', at: now - 4 * min }]
+  }),
+  todo('WEB-3', 'Fix flaky integration tests', 'ready', { priority: 'med', tags: ['ci'], links: ['https://github.com/tailwindlabs/tailwindcss/pull/20752'] }),
+  todo('WEB-4', 'Set up preview deploys', 'done', { tags: ['ci'] }),
+  todo('API-1', 'Rate-limit public endpoints', 'review', { priority: 'med', tags: ['security'] }),
+  todo('API-2', 'Pin Vitest until the spy fix lands', 'ready', { priority: 'low', tags: ['ci'], links: ['https://github.com/vitest-dev/vitest/issues/12188'] }),
+  todo('API-3', 'Retry webhooks with backoff', 'backlog', { priority: 'med', tags: ['backend'] }),
+  todo('API-4', 'Migrate to Postgres 17', 'done', { tags: ['backend'] }),
+  todo('DOC-1', 'Write the getting-started guide', 'ready', { priority: 'med', tags: ['docs'] }),
+  todo('DOC-2', 'Add search to the docs', 'backlog', { tags: ['docs'] })
+]
+
+const projects: Project[] = [
+  { name: 'Web', color: 'teal', repo: 'acme/web', createdAt: now - 30 * day },
+  { name: 'API', color: 'yellow', repo: 'acme/api', createdAt: now - 30 * day },
+  { name: 'Docs', color: 'green', repo: null, createdAt: now - 30 * day }
+]
+
+const note = (id: string, title: string, body: string, ago: number): Note => ({ id, title, body, source: null, createdAt: now - ago, updatedAt: now - ago })
+const notes: Note[] = [
+  note('release', 'Release checklist', '# Release checklist\n\n- [x] Bump the version\n- [x] Update the changelog\n- [ ] Tag the release\n\n```sh\ngit tag v0.3.0 && git push --tags\n```', 2 * 60 * min),
+  note('api-ideas', 'API ideas', '# API ideas\n\n- Cursor pagination for list endpoints\n- ETags on reads', day),
+  note('meeting', 'Meeting notes', '# Meeting notes\n\n- Docs search before the next release', day + 3 * 60 * min)
+]
+
+const storage: Record<string, unknown> = {
+  todos,
+  projects,
+  notes,
+  tagColors: {},
+  ui: { filter: 'active', appearance: 'auto', scope: 'all', layout: 'list', tabLayout: 'board', agent: 'claude', ...seed.ui },
+  notesUi: { split: 0.35, collapsed: false, selected: null, ...seed.notesUi }
+}
+const settings: Record<string, unknown> = { 'notes.enabled': true, 'storage.mode': 'orca' }
+
+const requests: Record<string, unknown> = {
+  'workspaces.list': {
+    workspaces: [
+      { id: 'ws-web', name: 'web', branch: 'feat/login', project: 'acme/web' },
+      { id: 'ws-api', name: 'api', branch: 'main', project: 'acme/api' }
+    ],
+    focused: 'ws-web'
+  },
+  'sessions.recent': [],
+  'agents.running': [
+    { terminalId: 'term-claude', agent: 'claude', title: 'Ship dark mode', state: 'working', workspace: 'web', branch: 'feat/login' },
+    { terminalId: 'term-codex', agent: 'codex', title: null, state: 'done', workspace: 'api', branch: 'main' }
+  ]
+}
+
+const quiet = { dispose: () => undefined }
+Object.assign(globalThis, {
+  orca: {
+    storage: {
+      get: async (key: string) => structuredClone(storage[key] ?? null),
+      set: async (key: string, value: unknown) => void (storage[key] = value),
+      onDidChange: () => quiet
+    },
+    settings: {
+      get: async (key: string) => settings[key],
+      set: async (key: string, value: unknown) => void (settings[key] = value),
+      onDidChange: () => quiet
+    },
+    plugin: { request: async (name: string) => structuredClone(requests[name] ?? null) },
+    shell: { openExternal: async () => undefined },
+    document: { get: async () => '' }
+  }
+})

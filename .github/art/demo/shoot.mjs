@@ -1,0 +1,212 @@
+// Drives headless Chrome over the DevTools protocol: captures the demo panel and board, then lays out the README and catalog images.
+// node shoot.mjs captures <bundle dir> <captures dir>   — each scene in both themes, from the esbuild bundles of panel.ts and board.ts
+// node shoot.mjs images <captures dir> <images dir>     — board-*.png, sidebar-*.png and settings-*.png
+import { spawn } from 'node:child_process'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, relative, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+const here = dirname(fileURLToPath(import.meta.url))
+const root = resolve(here, '../../..')
+const THEMES = ['dark', 'light']
+const PANEL = [420, 800]
+
+const sel = (s) => JSON.stringify(s)
+
+/** Each state as the page opens it (`ui`, `notesUi`: stored view state) and the clicks that follow. */
+const SCENES = {
+  board: { page: 'board', size: [1280, 800] },
+  list: { page: 'panel', notesUi: { split: 0.35 } },
+  note: { page: 'panel', notesUi: { split: 0.5, selected: 'release' }, ready: '.note-nav' },
+  details: {
+    page: 'panel',
+    notesUi: { collapsed: true },
+    steps: async (tab) => {
+      await tab.click('#list [data-action="open"][data-id="web-2"] .title-text', '#d-agent')
+      await tab.waitFor(`!document.querySelector('#d-agent')?.textContent.includes('Loading')`)
+      await tab.click('[data-action="menu"][data-value="send-session"]')
+      await tab.waitFor(`document.querySelectorAll('.send-pick .menu-list .menu-item').length === 2`)
+      await tab.fit('.send-pick .menu-list')
+    }
+  },
+  settings: { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => tab.click('[data-action="settings"]', '.settings') },
+  projects: {
+    page: 'panel',
+    notesUi: { collapsed: true },
+    steps: async (tab) => {
+      await tab.click('[data-action="settings"]', '.settings')
+      await tab.click('[data-action="open-projects"]', '#p-rows .proj-row')
+      await tab.click('[data-action="menu"][data-value="proj:Web"]', '.proj-more .menu-list')
+    }
+  },
+  focus: { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => tab.click('[data-action="menu"][data-value="scope"]', '.scope .menu-list') }
+}
+
+const COMPOSITES = {
+  sidebar: [
+    ['list', 'List and notes'],
+    ['note', 'Markdown notes'],
+    ['details', 'Details and agents']
+  ],
+  settings: [
+    ['settings', 'Settings'],
+    ['projects', 'Projects'],
+    ['focus', 'Focus']
+  ]
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+/** Headless Chrome with one tab, spoken to over its DevTools WebSocket. */
+async function openChrome() {
+  const profile = mkdtempSync(join(tmpdir(), 'kanso-chrome-'))
+  const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', '--disable-gpu', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+  const browserUrl = await new Promise((ok, fail) => {
+    let log = ''
+    chrome.stderr.on('data', (chunk) => {
+      log += chunk
+      const found = /DevTools listening on (ws:\/\/\S+)/.exec(log)
+      if (found) ok(found[1])
+    })
+    chrome.on('exit', () => fail(new Error(`Chrome exited:\n${log}`)))
+  })
+  const { host } = new URL(browserUrl)
+  const targets = await (await fetch(`http://${host}/json/list`)).json()
+  const ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl)
+  await new Promise((ok, fail) => {
+    ws.addEventListener('open', ok)
+    ws.addEventListener('error', fail)
+  })
+
+  let next = 0
+  const pending = new Map()
+  let pageError = null
+  ws.addEventListener('message', ({ data }) => {
+    const m = JSON.parse(data)
+    if (m.id) {
+      const p = pending.get(m.id)
+      pending.delete(m.id)
+      if (m.error) p.fail(new Error(`${p.method}: ${m.error.message}`))
+      else p.ok(m.result)
+    } else if (m.method === 'Runtime.exceptionThrown') pageError ??= m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text
+  })
+  const send = (method, params = {}) =>
+    new Promise((ok, fail) => {
+      pending.set(++next, { ok, fail, method })
+      ws.send(JSON.stringify({ id: next, method, params }))
+    })
+  const evaluate = async (expression) => {
+    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
+    if (exceptionDetails) throw new Error(`${expression}: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`)
+    return result.value
+  }
+  await send('Runtime.enable')
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+
+  const tab = {
+    evaluate,
+    async waitFor(expression, ms = 5000) {
+      for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) if (await evaluate(`Boolean(${expression})`)) return
+      throw new Error(`Timed out waiting for ${expression}`)
+    },
+    async open(url, [width, height]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false })
+      await send('Page.navigate', { url: 'about:blank' })
+      await send('Page.navigate', { url })
+      await tab.waitFor(`location.href === ${sel(url)} && document.readyState === 'complete'`)
+      pageError = null
+    },
+    /** A real mouse click in the middle of `selector`; then waits for `ready`, if given. */
+    async click(selector, ready) {
+      await tab.waitFor(`document.querySelector(${sel(selector)})`)
+      const { x, y } = await evaluate(`(() => { const r = document.querySelector(${sel(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+      for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
+      if (ready) await tab.waitFor(`document.querySelector(${sel(ready)})`)
+      await sleep(300)
+    },
+    /** Scrolls the nearest scrolling ancestor just enough to show all of `selector`. */
+    fit: (selector) =>
+      evaluate(`(() => {
+        const el = document.querySelector(${sel(selector)})
+        let box = el.parentElement
+        while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement
+        if (box) box.scrollTop += Math.max(0, el.getBoundingClientRect().bottom + 16 - box.getBoundingClientRect().bottom)
+      })()`),
+    async shot(file) {
+      await sleep(400)
+      if (pageError) throw new Error(`${file}: ${pageError}`)
+      const error = await evaluate(`(() => { const e = document.querySelector('#error'); return e && !e.hidden ? e.textContent : null })()`)
+      if (error) throw new Error(`${file}: the page shows an error: ${error}`)
+      const { data } = await send('Page.captureScreenshot', { format: 'png' })
+      writeFileSync(file, Buffer.from(data, 'base64'))
+      console.log(`  ${relative(root, file)}`)
+    },
+    async close() {
+      ws.close()
+      const gone = new Promise((ok) => chrome.once('exit', ok))
+      chrome.kill()
+      await gone
+      rmSync(profile, { recursive: true, force: true, maxRetries: 5 })
+    }
+  }
+  return tab
+}
+
+/** The plugin's own page, pointing at its stylesheet and the demo bundle. */
+function writePage(bundles, page) {
+  const ui = pathToFileURL(join(root, 'src/ui')).href
+  const html = readFileSync(join(root, `src/ui/${page}.html`), 'utf8')
+    .replace('href="./app.css"', `href="${ui}/app.css"`)
+    .replace(`<script type="module" src="./${page}.ts"></script>`, `<script src="./${page}.js"></script>`)
+  if (!html.includes(`${page}.js`)) throw new Error(`src/ui/${page}.html: its script tag changed; update writePage`)
+  writeFileSync(join(bundles, `${page}.html`), html)
+  return pathToFileURL(join(bundles, `${page}.html`)).href
+}
+
+async function captures(bundles, out) {
+  const pages = { panel: writePage(bundles, 'panel'), board: writePage(bundles, 'board') }
+  const tab = await openChrome()
+  try {
+    for (const [name, scene] of Object.entries(SCENES)) {
+      for (const theme of THEMES) {
+        const seed = encodeURIComponent(JSON.stringify({ theme, ui: scene.ui, notesUi: scene.notesUi }))
+        await tab.open(`${pages[scene.page]}#${seed}`, scene.size ?? PANEL)
+        await tab.waitFor(`document.querySelector('[data-action="open"]')`)
+        if (scene.ready) await tab.waitFor(`document.querySelector(${sel(scene.ready)})`)
+        await scene.steps?.(tab)
+        await tab.shot(join(out, `${name}-${theme}.png`))
+      }
+    }
+  } finally {
+    await tab.close()
+  }
+}
+
+async function images(caps, out) {
+  for (const theme of THEMES) {
+    copyFileSync(join(caps, `board-${theme}.png`), join(out, `board-${theme}.png`))
+    console.log(`  ${relative(root, join(out, `board-${theme}.png`))}`)
+  }
+  const tab = await openChrome()
+  try {
+    for (const [name, cards] of Object.entries(COMPOSITES)) {
+      for (const theme of THEMES) {
+        await tab.open(pathToFileURL(join(here, 'composite.html')).href, [1280, 800])
+        const list = cards.map(([scene, caption]) => ({ src: pathToFileURL(join(caps, `${scene}-${theme}.png`)).href, caption }))
+        await tab.evaluate(`layout(${sel(theme)}, ${JSON.stringify(list)})`)
+        await tab.shot(join(out, `${name}-${theme}.png`))
+      }
+    }
+  } finally {
+    await tab.close()
+  }
+}
+
+/** Real paths, so printed names are relative to the repo even under a symlinked /tmp. */
+const real = (dir) => (mkdirSync(dir, { recursive: true }), realpathSync(dir))
+const [command, from, to] = process.argv.slice(2)
+if (command === 'captures') await captures(real(from), real(to))
+else if (command === 'images') await images(real(from), real(to))
+else throw new Error('usage: node shoot.mjs captures <bundle dir> <captures dir> | images <captures dir> <images dir>')

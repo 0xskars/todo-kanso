@@ -995,6 +995,8 @@ html.dark[data-appearance='auto'] [data-color] {
 
 .scope .menu-list {
   left: -8px;
+  /* Grows with the view before it scrolls, never past the bottom of the frame. */
+  max-height: min(520px, calc(100vh - 96px));
 }
 
 .empty {

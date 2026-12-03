@@ -127,26 +127,38 @@
   "screenshots": [
     {
       "path": "images/board-dark.png",
-      "alt": "The board with five status columns, projects, labels, priorities and addresses",
+      "alt": "The board: five status columns of to-do cards with projects, priorities, labels, links, addresses and a running agent",
       "caption": "The board",
       "theme": "dark"
     },
     {
       "path": "images/board-light.png",
-      "alt": "The board with five status columns, projects, labels, priorities and addresses",
+      "alt": "The board: five status columns of to-do cards with projects, priorities, labels, links, addresses and a running agent",
       "caption": "The board",
       "theme": "light"
     },
     {
       "path": "images/sidebar-dark.png",
-      "alt": "The sidebar list with the notes pane, an open markdown note, and a to-do sent to a running agent",
+      "alt": "The sidebar: the list with the notes pane, a markdown note, and a to-do's details with the Send to session menu listing Claude and Codex",
       "caption": "List, notes and agents",
       "theme": "dark"
     },
     {
       "path": "images/sidebar-light.png",
-      "alt": "The sidebar list with the notes pane, an open markdown note, and a to-do sent to a running agent",
+      "alt": "The sidebar: the list with the notes pane, a markdown note, and a to-do's details with the Send to session menu listing Claude and Codex",
       "caption": "List, notes and agents",
+      "theme": "light"
+    },
+    {
+      "path": "images/settings-dark.png",
+      "alt": "The sidebar: the Settings page, Manage projects with a project's menu open, and the focus menu with projects and repositories",
+      "caption": "Settings and projects",
+      "theme": "dark"
+    },
+    {
+      "path": "images/settings-light.png",
+      "alt": "The sidebar: the Settings page, Manage projects with a project's menu open, and the focus menu with projects and repositories",
+      "caption": "Settings and projects",
       "theme": "light"
     }
   ]
