@@ -126,6 +126,18 @@
   },
   "screenshots": [
     {
+      "path": "images/hero-dark.png",
+      "alt": "The sidebar three ways: the list with notes, a to-do sent to a running agent, and projects with a markdown note",
+      "caption": "List, agents and projects",
+      "theme": "dark"
+    },
+    {
+      "path": "images/hero-light.png",
+      "alt": "The sidebar three ways: the list with notes, a to-do sent to a running agent, and projects with a markdown note",
+      "caption": "List, agents and projects",
+      "theme": "light"
+    },
+    {
       "path": "images/board-dark.png",
       "alt": "The board: five status columns of to-do cards with projects, priorities, labels, links, addresses and a running agent",
       "caption": "The board",
@@ -135,18 +147,6 @@
       "path": "images/board-light.png",
       "alt": "The board: five status columns of to-do cards with projects, priorities, labels, links, addresses and a running agent",
       "caption": "The board",
-      "theme": "light"
-    },
-    {
-      "path": "images/sidebar-dark.png",
-      "alt": "The sidebar: the list with the notes pane, a markdown note, and a to-do's details with the Send to session menu listing Claude and Codex",
-      "caption": "List, notes and agents",
-      "theme": "dark"
-    },
-    {
-      "path": "images/sidebar-light.png",
-      "alt": "The sidebar: the list with the notes pane, a markdown note, and a to-do's details with the Send to session menu listing Claude and Codex",
-      "caption": "List, notes and agents",
       "theme": "light"
     },
     {

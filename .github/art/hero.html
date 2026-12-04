@@ -1,52 +1,37 @@
 <!doctype html>
-<!-- The README hero (images/hero.png): two sidebar panels in front of the board. make.sh renders it at 1280×720 @2x. -->
+<!-- The README hero and first catalog screenshot (images/hero-dark.png, hero-light.png): three tall sidebar panels on soft colour, nothing else.
+     make.sh renders it at 1600×1000 ×1.6 (2560×1600, the catalog's largest); the hash picks the theme (#dark or #light). -->
 <html>
 <head>
-<meta charset="utf-8">
+<meta charset="utf-8" />
+<link rel="stylesheet" href="backdrop.css" />
 <style>
-  * { box-sizing: border-box; margin: 0; }
-  html, body { width: 1280px; height: 720px; overflow: hidden; }
-  body {
-    position: relative;
-    background:
-      radial-gradient(640px 360px at 62% 104%, rgba(124, 108, 240, 0.26), transparent 70%),
-      radial-gradient(520px 300px at 92% 4%, rgba(70, 120, 235, 0.12), transparent 70%),
-      radial-gradient(480px 320px at 6% 30%, rgba(120, 100, 220, 0.08), transparent 70%),
-      #0f1012;
-  }
-  /* A faint grid, fading out towards the edges. */
-  body::before {
-    content: ''; position: absolute; inset: 0;
-    background-image: linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
-    background-size: 40px 40px; background-position: -1px -1px;
-    -webkit-mask-image: radial-gradient(760px 460px at 50% 50%, #000 20%, transparent 80%);
-  }
-  .frame { position: absolute; overflow: hidden; }
-  .frame img { display: block; width: 100%; height: 100%; }
-  /* A cascade, back to front: the board fading out, the list, then the details overlapping it. */
-  .board {
-    left: 40px; top: 40px; width: 860px; aspect-ratio: 1280 / 800; border-radius: 16px;
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 40px 100px rgba(0, 0, 0, 0.55);
-    -webkit-mask-image: linear-gradient(105deg, #000 40%, transparent 90%), linear-gradient(to bottom, #000 50%, transparent 100%);
-    -webkit-mask-composite: source-in;
-  }
-  .board img { filter: brightness(0.62) saturate(0.85); }
-  .panel {
-    aspect-ratio: 420 / 800; border-radius: 14px;
-    box-shadow:
-      0 0 0 1px rgba(255, 255, 255, 0.11),
-      0 2px 6px rgba(0, 0, 0, 0.35),
-      0 30px 70px rgba(0, 0, 0, 0.55),
-      0 60px 140px rgba(8, 6, 30, 0.6);
-  }
-  .list { left: 548px; top: 68px; width: 324px; }
-  .list img { filter: brightness(0.92); }
-  .details { left: 832px; top: 28px; width: 352px; }
+  html, body { margin: 0; width: 1600px; height: 1000px; overflow: hidden; }
+  body { position: relative; }
+
+  .panels { position: absolute; inset: 64px 0 0; display: flex; justify-content: center; gap: 40px; }
+  .panel { width: 420px; height: 872px; border-radius: 14px; overflow: hidden; }
+  .dark .panel { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 34px 90px rgba(0, 0, 0, 0.6); }
+  .light .panel { box-shadow: 0 0 0 1px rgba(20, 20, 40, 0.1), 0 26px 70px rgba(40, 40, 80, 0.16); }
+  .panel img { display: block; width: 100%; }
 </style>
 </head>
 <body>
-  <div class="frame board"><img src="demo/captures/board-dark.png" alt=""></div>
-  <div class="frame panel list"><img src="demo/captures/list-dark.png" alt=""></div>
-  <div class="frame panel details"><img src="demo/captures/details-dark.png" alt=""></div>
+  <div class="backdrop">
+    <i style="--x: 800px; --y: 1040px; --s: 1100px"></i>
+    <i style="--x: 1450px; --y: 120px; --s: 700px"></i>
+    <i style="--x: 80px; --y: 760px; --s: 620px"></i>
+    <i style="--x: 260px; --y: 40px; --s: 520px"></i>
+  </div>
+  <div class="panels">
+    <div class="panel"><img data-shot="list" alt="" /></div>
+    <div class="panel"><img data-shot="details" alt="" /></div>
+    <div class="panel"><img data-shot="manage" alt="" /></div>
+  </div>
+  <script>
+    const theme = location.hash.slice(1) === 'light' ? 'light' : 'dark'
+    document.body.className = theme
+    for (const img of document.querySelectorAll('[data-shot]')) img.src = `demo/captures/${img.dataset.shot}-${theme}.png`
+  </script>
 </body>
 </html>

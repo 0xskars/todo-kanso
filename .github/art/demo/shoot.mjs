@@ -1,7 +1,7 @@
 // Drives headless Chrome over the DevTools protocol: captures the demo panel and board, then lays out the README and catalog images.
 // node shoot.mjs captures <bundle dir> <captures dir>   — each scene in both themes, from the esbuild bundles of panel.ts and board.ts
-// node shoot.mjs images <captures dir> <images dir>     — board-*.png, sidebar-*.png and settings-*.png
-// node shoot.mjs render <page.html> <width> <height> <scale> <png>   — one art page, such as hero.html or cover.html
+// node shoot.mjs images <captures dir> <images dir>     — board-*.png and settings-*.png
+// node shoot.mjs render <page.html[#hash]> <width> <height> <scale> <png>   — one art page, such as hero.html#dark or cover.html
 import { spawn } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -13,16 +13,18 @@ const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '../../..')
 const THEMES = ['dark', 'light']
 const PANEL = [420, 800]
+/** The hero's and the cover's panels, taller than the composites' cards. */
+const TALL = [420, 872]
 
 const sel = (s) => JSON.stringify(s)
 
 /** Each state as the page opens it (`ui`, `notesUi`: stored view state) and the clicks that follow. */
 const SCENES = {
   board: { page: 'board', size: [1280, 800] },
-  list: { page: 'panel', notesUi: { split: 0.35 } },
-  note: { page: 'panel', notesUi: { split: 0.5, selected: 'release' }, ready: '.note-nav' },
+  list: { page: 'panel', size: TALL, notesUi: { split: 0.35 } },
   details: {
     page: 'panel',
+    size: TALL,
     notesUi: { collapsed: true },
     steps: async (tab) => {
       await tab.click('#list [data-action="open"][data-id="web-2"] .title-text', '#d-agent')
@@ -42,15 +44,21 @@ const SCENES = {
       await tab.click('[data-action="menu"][data-value="proj:Web"]', '.proj-more .menu-list')
     }
   },
-  focus: { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => tab.click('[data-action="menu"][data-value="scope"]', '.scope .menu-list') }
+  focus: { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => tab.click('[data-action="menu"][data-value="scope"]', '.scope .menu-list') },
+  manage: {
+    page: 'panel',
+    size: TALL,
+    notesUi: { split: 0.42, selected: 'release' },
+    ready: '.note-nav',
+    steps: async (tab) => {
+      await tab.click('[data-action="settings"]', '.settings')
+      await tab.click('[data-action="open-projects"]', '#p-rows .proj-row')
+      await tab.click('[data-action="menu"][data-value="proj:Web"]', '.proj-more .menu-list')
+    }
+  }
 }
 
 const COMPOSITES = {
-  sidebar: [
-    ['list', 'List and notes'],
-    ['note', 'Markdown notes'],
-    ['details', 'Details and agents']
-  ],
   settings: [
     ['settings', 'Settings'],
     ['projects', 'Projects'],
@@ -209,9 +217,10 @@ async function images(caps, out) {
 }
 
 async function render(page, width, height, scale, out) {
+  const [file, hash] = page.split('#')
   const tab = await openChrome()
   try {
-    await tab.open(pathToFileURL(resolve(page)).href, [Number(width), Number(height)], Number(scale))
+    await tab.open(`${pathToFileURL(resolve(file)).href}${hash ? `#${hash}` : ''}`, [Number(width), Number(height)], Number(scale))
     await tab.shot(join(real(dirname(resolve(out))), basename(out)))
   } finally {
     await tab.close()
@@ -224,4 +233,4 @@ const [command, ...args] = process.argv.slice(2)
 if (command === 'captures') await captures(real(args[0]), real(args[1]))
 else if (command === 'images') await images(real(args[0]), real(args[1]))
 else if (command === 'render') await render(...args)
-else throw new Error('usage: node shoot.mjs captures <bundle dir> <captures dir> | images <captures dir> <images dir> | render <page.html> <w> <h> <scale> <png>')
+else throw new Error('usage: node shoot.mjs captures <bundle dir> <captures dir> | images <captures dir> <images dir> | render <page.html[#hash]> <w> <h> <scale> <png>')
