@@ -3624,12 +3624,10 @@ html.dark[data-appearance='auto'] .segmented::before {
   font-variant-numeric: tabular-nums;
 }
 
+/* Sized like the link chips' icons. */
 .sub-chip svg {
-  width: 11px;
-  height: 11px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.4;
+  width: 12px;
+  height: 12px;
 }
 
 .sub-chip.is-complete {

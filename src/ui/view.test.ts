@@ -637,15 +637,15 @@ test('nested list: sub-issues sit under their parent', () => {
 
   const nested = listHtml([parent, kid, other], 'all', '', 'any', {}, true, new Map(), {}, true)
   assert.match(nested, /data-drop-status="doing"><div class="row"[^>]*data-drag-id="p">[^]*?<div class="row is-child"[^>]*data-drag-id="k">/)
-  assert.match(nested, /In progress<span class="n">1<\/span>/, 'the group counts its own to-dos')
+  assert.match(nested, /In progress<span class="n">2<\/span>/, 'the group counts every row it shows, sub-issues included')
   assert.ok(!/data-drag-id="k"/.test(nested.split('data-drop-status="ready"')[1] ?? ''), 'not in its own status group')
-  assert.match(nested, /<div class="row is-child"[^>]*data-drag-id="k">[^]*?<span class="row-kin"[^>]*><span class="parent-label"[^>]*>↳ WEB-1</, 'the same parent label as in the flat list')
+  assert.ok(!/↳/.test(nested), 'indented under its parent, it drops the parent label')
 
   const alone = listHtml([parent, kid], 'all', 'Kid', 'any', {}, true, new Map(), {}, true)
   assert.match(alone, /<div class="row"[^>]*data-drag-id="k">[^]*↳ WEB-1/, 'a hidden parent leaves it in its own group')
 })
 
-test('rows: the parent label and sub-issue chip stay outside the title, whose chips give way first; nested rows are flat rows indented', () => {
+test('rows: the parent label and sub-issue chip stay outside the title, whose chips give way first; nested rows are flat rows indented, without the parent label', () => {
   const parent = todo({ id: 'p', ref: 'WEB-1', title: 'Parent', status: 'doing', project: 'Web', tags: ['ui'], links: ['https://github.com/a/b/pull/1'] })
   const kid = todo({ id: 'k', ref: 'WEB-2', title: 'Kid', status: 'doing', parentId: 'p', project: 'Web', tags: ['ui'] })
   const flat = listHtml([parent, kid], 'all', '', 'any', {})
@@ -658,7 +658,8 @@ test('rows: the parent label and sub-issue chip stay outside the title, whose ch
   assert.match(rowOf(flat, 'k'), /<\/button><span class="row-kin"[^>]*><span class="parent-label"[^>]*>↳ WEB-1<\/span><\/span><span class="row-ref">/)
 
   const nested = listHtml([parent, kid], 'all', '', 'any', {}, true, new Map(), {}, true)
-  assert.equal(rowOf(nested, 'k'), rowOf(flat, 'k').replace('class="row"', 'class="row is-child"'))
+  const flatKid = rowOf(flat, 'k').replace('class="row"', 'class="row is-child"').replace(/<span class="row-kin"[^>]*><span class="parent-label"[^>]*>[^<]*<\/span><\/span>/, '')
+  assert.equal(rowOf(nested, 'k'), flatKid)
 })
 
 test('settings: sub-issues placement', () => {

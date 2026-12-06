@@ -120,7 +120,8 @@ export function subChipHtml(progress: { done: number; total: number }): string {
   return `<span class="sub-chip${done === total ? ' is-complete' : ''}" title="${done} of ${total} sub-issues done">${SUB_MARK}${done}/${total}</span>`
 }
 
-const SUB_MARK = '<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="3.5" cy="3" r="1.6"/><circle cx="8.5" cy="9" r="1.6"/><path d="M3.5 4.6V7.5a1.5 1.5 0 0 0 1.5 1.5h1.9"/></svg>'
+/** A list tree: a parent line and two indented children off its spine. */
+const SUB_MARK = icon16('<path d="M3 3.5h10M5.5 3.5v9M5.5 8H13M5.5 12.5H13"/>')
 
 /** `↳ WEB-12` on a sub-issue's row or card, with the parent's title as its tooltip. */
 export const parentLabelHtml = (parent: Todo | null): string =>
@@ -188,12 +189,12 @@ export function sessionChip(todo: Todo, tag: 'span' | 'button'): string {
   return `<${tag} class="session-chip"${type} data-action="session-open" data-id="${esc(todo.id)}" data-key="${esc(sessionKey(s))}" title="${esc(title)}">${agentDot(s)}<span class="session-agent">${esc(agentName(s.agent))}</span><span class="session-where">· ${esc(s.workspace)}</span></${tag}>`
 }
 
-/** `leaving`: ticked done a moment ago, still shown where it was; `child`: indented under its parent. The parent label and sub-issue chip sit outside the title, so they stay while its chips wrap away. */
+/** `leaving`: ticked done a moment ago, still shown where it was; `child`: indented under its parent, which the indent names, so no parent label. The parent label and sub-issue chip sit outside the title, so they stay while its chips wrap away. */
 function rowHtml(todo: Todo, colors: Colors, showProject: boolean, leaving: boolean, projectColors: Colors, family: Family, child = false): string {
   const id = esc(todo.id)
   const name = PRIORITY_NAME[todo.priority ?? 'none']
   const project = showProject && todo.project ? projectChip(todo.project, projectColors) : ''
-  const kin = parentLabelHtml(family.parent) + subChipHtml(family.subs)
+  const kin = (child ? '' : parentLabelHtml(family.parent)) + subChipHtml(family.subs)
   return `<div class="row${isDone(todo) ? ' is-done' : ''}${leaving ? ' is-leaving' : ''}${child ? ' is-child' : ''}" draggable="true" data-drag-id="${id}">
   ${statusIcon(todo)}
   <button class="title" type="button" data-action="open" data-id="${id}" title="Open details"><span class="title-text">${esc(todo.title)}</span>${sessionChip(todo, 'span')}${project}${labelsHtml(todo, colors)}${progressHtml(todo)}</button>${kin ? `<span class="row-kin" data-action="open" data-id="${id}">${kin}</span>` : ''}${linksHtml(todo, 1)}${refHtml(todo, 'row-ref')}
@@ -362,8 +363,14 @@ export function listHtml(
   }
   const byId = new Map(todos.map((t) => [t.id, t]))
   const shownIds = new Set(shown.map((t) => t.id))
+  // Nested: each top row brings its shown sub-issues along, and the group counts them all.
   const groups = (['review', 'doing', 'ready', 'backlog', 'done'] as const)
-    .map((status) => ({ status, items: shown.filter((t) => t.status === status && !(nested && t.parentId !== null && shownIds.has(t.parentId))) }))
+    .map((status) => ({
+      status,
+      items: shown
+        .filter((t) => t.status === status && !(nested && t.parentId !== null && shownIds.has(t.parentId)))
+        .flatMap((t) => [{ t, child: false }, ...(nested ? shown.filter((c) => c.parentId === t.id).map((c) => ({ t: c, child: true })) : [])])
+    }))
     .filter((g) => g.items.length > 0)
   const titled = groups.length > 1
   const row = (t: Todo, child: boolean): string => {
@@ -372,7 +379,7 @@ export function listHtml(
   }
   return groups
     .map((g) => {
-      const rows = g.items.map((t) => row(t, false) + (nested ? shown.filter((c) => c.parentId === t.id).map((c) => row(c, true)).join('') : ''))
+      const rows = g.items.map((i) => row(i.t, i.child))
       return `${titled ? `<div class="group" data-color="${STATUS_COLOR[g.status]}"><span class="dot"></span>${STATUS_NAME[g.status]}<span class="n">${g.items.length}</span></div>` : ''}<div class="group-items" data-drop-status="${g.status}">${rows.join('')}</div>`
     })
     .join('')
