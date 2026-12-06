@@ -541,7 +541,7 @@ test('the header’s ? opens the Guide and its gear Settings, each lit while its
 
 test('settings: one row each with a hint and its control; a page goes back to the list or to Settings', () => {
   const html = settingsHtml({ notes: false, storage: 'files', projects: 3 }, pageNavHtml('panel', false))
-  assert.deepEqual(actions(html), ['close', 'set-notes', 'set-storage', 'set-storage', 'open-projects', 'guide'])
+  assert.deepEqual(actions(html), ['close', 'set-notes', 'set-storage', 'set-storage', 'set-subs', 'set-subs', 'open-projects', 'guide'])
   assert.match(html, /Notes pane<\/span><span class="setting-hint">[^<]+<\/span><\/span>\n    <button class="switch"[^>]*role="switch" aria-checked="false"/)
   assert.match(html, /class="segmented" role="radiogroup"[^>]*data-value="files"><button class="segment"[^>]*aria-checked="false"[^>]*>Orca<\/button><button class="segment"[^>]*aria-checked="true"[^>]*>Files</)
   assert.match(html, /\.kanso\/todos/)
@@ -590,13 +590,13 @@ test('sub-issue chip, parent label, details section and parent property', () => 
   const a = todo({ id: 'a', ref: 'WEB-15', title: 'Tokens', parentId: 'p', status: 'done' })
   const b = todo({ id: 'b', ref: 'WEB-16', title: 'Toggle', parentId: 'p' })
   assert.equal(parentLabelHtml(null), '')
-  assert.equal(parentLabelHtml(parent), '<span class="parent-label" title="Sub-issue of Ship &lt;dark&gt; mode">↳ WEB-12</span>')
+  assert.equal(parentLabelHtml(parent), '<span class="parent-label" title="Sub-issue of Ship &#60;dark&#62; mode">↳ WEB-12</span>')
 
   const all = [parent, a, b]
   const list = listHtml(all, 'all', '', 'any', {})
   assert.match(list, /data-drag-id="p">.*class="sub-chip"[^>]*>.*1\/2<\/span><\/button>/s, 'parent row shows its chip')
   assert.match(list, /data-drag-id="b">.*↳ WEB-12/s, 'child row names its parent')
-  assert.doesNotMatch(list, /data-drag-id="a">[^]*?sub-chip[^]*?data-drag-id/, 'a child has no chip')
+  assert.ok(!(list.split('data-drag-id="a"')[1] ?? '').split('data-drag-id')[0].includes('sub-chip'), 'a child has no chip')
   assert.match(boardHtml(all, '', 'any', {}), /data-drag-id="b"[^]*?<div class="card-meta"><span class="parent-label"/)
 
   assert.equal(subIssuesHtml(parent, []), '')
@@ -605,10 +605,10 @@ test('sub-issue chip, parent label, details section and parent property', () => 
   assert.match(section, /<div class="sub-row is-done"><button class="status-icon"[^>]*data-action="toggle" data-id="a">/)
   assert.match(section, /data-action="open" data-id="b"[^>]*><span class="title-text">Toggle<\/span><\/button><span class="row-ref">WEB-16<\/span>/)
   assert.match(subIssuesHtml(parent, [a]), /<span class="subs-done">All sub-issues done<\/span>/)
-  assert.doesNotMatch(subIssuesHtml({ ...parent, status: 'done' }, [a]), /All sub-issues done/, 'not once the parent is done too')
+  assert.ok(!/All sub-issues done/.test(subIssuesHtml({ ...parent, status: 'done' }, [a])), 'not once the parent is done too')
 
   const link = parentLinkHtml(parent)
-  assert.match(link, /data-action="open" data-id="p"[^>]*><span class="parent-ref">WEB-12<\/span><span class="parent-title">Ship &lt;dark&gt; mode<\/span>/)
+  assert.match(link, /data-action="open" data-id="p"[^>]*><span class="parent-ref">WEB-12<\/span><span class="parent-title">Ship &#60;dark&#62; mode<\/span>/)
   assert.match(link, /data-action="parent-detach"/)
 
   const plain = todo({ id: 'c', ref: 'WEB-20', title: 'Docs' })
@@ -623,7 +623,7 @@ test('sub-issue chip, parent label, details section and parent property', () => 
 
   const md = markdownViewHtml('description', '- [ ] one\n- [x] two', true)
   assert.match(md, /data-action="promote-item" data-field="description" data-index="0"[^]*data-action="promote-item" data-field="description" data-index="1"/)
-  assert.doesNotMatch(markdownViewHtml('description', '- [ ] one'), /promote-item/)
+  assert.ok(!/promote-item/.test(markdownViewHtml('description', '- [ ] one')), 'no promote buttons unless asked')
 })
 
 test('nested list: sub-issues sit under their parent', () => {
@@ -636,8 +636,8 @@ test('nested list: sub-issues sit under their parent', () => {
   const nested = listHtml([parent, kid, other], 'all', '', 'any', {}, true, new Map(), {}, true)
   assert.match(nested, /data-drop-status="doing"><div class="row"[^>]*data-drag-id="p">[^]*?<div class="row is-child"[^>]*data-drag-id="k">/)
   assert.match(nested, /In progress<span class="n">1<\/span>/, 'the group counts its own to-dos')
-  assert.doesNotMatch(nested.split('data-drop-status="ready"')[1] ?? '', /data-drag-id="k"/)
-  assert.doesNotMatch(nested, /is-child[^>]*>[^]*?↳/, 'no parent label under the parent')
+  assert.ok(!/data-drag-id="k"/.test(nested.split('data-drop-status="ready"')[1] ?? ''), 'not in its own status group')
+  assert.ok(!/is-child[^>]*>[^]*?↳/.test(nested), 'no parent label under the parent')
 
   const alone = listHtml([parent, kid], 'all', 'Kid', 'any', {}, true, new Map(), {}, true)
   assert.match(alone, /<div class="row"[^>]*data-drag-id="k">[^]*↳ WEB-1/, 'a hidden parent leaves it in its own group')
