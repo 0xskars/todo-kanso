@@ -19,7 +19,8 @@ const todo: Todo = {
   order: 0,
   createdAt: 0,
   updatedAt: 0,
-  doneAt: null
+  doneAt: null,
+  parentId: null
 }
 
 test('the Guide has its sections in order, with the back button and title', () => {

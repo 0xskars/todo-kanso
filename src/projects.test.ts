@@ -29,6 +29,7 @@ const todo = (over: Partial<Todo>): Todo => ({
   createdAt: 0,
   updatedAt: 0,
   doneAt: null,
+  parentId: null,
   ...over
 })
 const project = (name: string, over: Partial<Project> = {}): Project => ({ name, color: 'blue', repo: null, createdAt: 0, ...over })

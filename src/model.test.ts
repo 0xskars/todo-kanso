@@ -21,6 +21,9 @@ import {
   TAG_COLORS,
   tagColor,
   todoChecklist,
+  childrenOf,
+  parentOf,
+  subProgress,
   toggleChecklistItem,
   toggledStatus,
   unlinkSession,
@@ -49,6 +52,7 @@ const todo = (over: Partial<Todo>): Todo => ({
   createdAt: 0,
   updatedAt: 0,
   doneAt: null,
+  parentId: null,
   ...over
 })
 
@@ -430,4 +434,22 @@ test('labels get a stable pastel colour unless one was picked', () => {
   assert.equal(tagColor('backend', { backend: 'gray' }), 'gray')
   assert.deepEqual(parseTagColors({ a: 'green', b: '#ff0000', c: 3, '': 'red' }), { a: 'green' })
   assert.deepEqual(parseTagColors(['green']), {})
+})
+
+test('sub-issues: children oldest first, their parent while it exists, progress, and a stored parent read back', () => {
+  const parent = todo({ id: 'p' })
+  const list = [
+    parent,
+    todo({ id: 'b', parentId: 'p', createdAt: 2, status: 'done', doneAt: 3 }),
+    todo({ id: 'a', parentId: 'p', createdAt: 1 }),
+    todo({ id: 'other', parentId: 'gone' })
+  ]
+  assert.deepEqual(childrenOf(list, 'p').map((t) => t.id), ['a', 'b'])
+  assert.equal(parentOf(list, list[1])?.id, 'p')
+  assert.equal(parentOf(list, list[3]), null, 'a missing parent')
+  assert.equal(parentOf(list, parent), null)
+  assert.deepEqual(subProgress(list, 'p'), { done: 1, total: 2 })
+  assert.deepEqual(subProgress(list, 'a'), { done: 0, total: 0 })
+  const stored = parseTodos([{ id: 'c', title: 'C', parentId: 'p' }, { id: 'd', title: 'D', parentId: 7 }])
+  assert.deepEqual(stored.map((t) => t.parentId), ['p', null])
 })

@@ -18,6 +18,7 @@ const todo = (over: Partial<Todo>): Todo => ({
   createdAt: 0,
   updatedAt: 0,
   doneAt: null,
+  parentId: null,
   ...over
 })
 

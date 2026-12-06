@@ -298,6 +298,7 @@ export function mergeFiles(
         id,
         sessions: [],
         project,
+        parentId: null,
         order: edgeOrder(next, parsed.status, 'last'),
         createdAt: parsed.createdAt || now,
         updatedAt: parsed.updatedAt || now

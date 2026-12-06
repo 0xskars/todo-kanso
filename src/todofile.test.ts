@@ -33,11 +33,12 @@ const todo = (over: Partial<Todo>): Todo => ({
   createdAt: T0,
   updatedAt: T0,
   doneAt: null,
+  parentId: null,
   ...over
 })
 
 const fileFields = (t: Todo): FileTodo => {
-  const { sessions: _s, project: _p, order: _o, ...rest } = t
+  const { sessions: _s, project: _p, order: _o, parentId: _pa, ...rest } = t
   return rest
 }
 

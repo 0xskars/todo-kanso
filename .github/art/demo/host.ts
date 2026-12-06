@@ -26,6 +26,7 @@ function todo(ref: string, title: string, status: Todo['status'], fields: Partia
     links: [],
     sessions: [],
     project: { WEB: 'Web', API: 'API', DOC: 'Docs' }[ref.split('-')[0]] ?? null,
+    parentId: null,
     order: order++,
     createdAt,
     updatedAt: createdAt,

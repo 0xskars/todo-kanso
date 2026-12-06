@@ -19,6 +19,8 @@ export type Todo = {
   sessions: Session[]
   /** Matched case-insensitively. */
   project: string | null
+  /** The to-do this one is a sub-issue of; one level deep. */
+  parentId: string | null
   /** Sort key within its status. */
   order: number
   createdAt: number
@@ -175,6 +177,7 @@ export function addTodo(
     links: quick.links,
     sessions: [],
     project: name ? canonicalProject(todos, name) : null,
+    parentId: null,
     order: edgeOrder(todos, status, 'last'),
     createdAt: now,
     updatedAt: now,
@@ -623,6 +626,20 @@ export function todoChecklist(todo: Todo): { done: number; total: number } {
   return { done: a.done + b.done, total: a.total + b.total }
 }
 
+/** A to-do's sub-issues, oldest first. */
+export const childrenOf = (todos: readonly Todo[], id: string): Todo[] =>
+  todos.filter((t) => t.parentId === id).sort((a, b) => a.createdAt - b.createdAt)
+
+/** The to-do `todo` is a sub-issue of, if it still exists. */
+export const parentOf = (todos: readonly Todo[], todo: Todo): Todo | null =>
+  todo.parentId ? (todos.find((t) => t.id === todo.parentId) ?? null) : null
+
+/** How many of a to-do's sub-issues are done. */
+export function subProgress(todos: readonly Todo[], id: string): { done: number; total: number } {
+  const children = childrenOf(todos, id)
+  return { done: children.filter(isDone).length, total: children.length }
+}
+
 /** `WEB-12`: prefix and number. */
 export const REF_PATTERN = /^([A-Z0-9]{1,4})-([1-9]\d*)$/
 
@@ -680,6 +697,7 @@ export function parseTodos(value: unknown): Todo[] {
           : [],
         sessions: parseSessions(r.sessions),
         project: typeof r.project === 'string' && r.project.trim() ? r.project.trim().slice(0, PROJECT_MAX) : null,
+        parentId: typeof r.parentId === 'string' && r.parentId ? r.parentId : null,
         order: typeof r.order === 'number' && Number.isFinite(r.order) ? r.order : index,
         createdAt,
         updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : Math.max(createdAt, doneAt ?? 0),
