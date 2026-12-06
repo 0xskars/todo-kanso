@@ -8,7 +8,7 @@ The same in short, with instructions for your agent: the **?** in the panel's he
 Fix login #auth !high +web acme/web#42
 ```
 
-`#label` · `!high` `!med` `!low` · `+project` · links (URLs or `owner/repo#123`)
+`#label` · `!high` `!med` `!low` · `+project` · `^WEB-12` (a sub-issue of WEB-12; it starts with its project and labels) · links (URLs or `owner/repo#123`)
 
 ## CLI
 
@@ -20,6 +20,7 @@ orca plugin dev request $K todos.list --data '{"filter":"active"}' --json
 orca plugin dev request $K todos.add --data '{"text":"Fix login #auth !high +web"}' --json
 orca plugin dev request $K todos.get --data '{"ref":"WEB-12"}' --json
 orca plugin dev request $K todos.update --data '{"id":"<id>","status":"review"}' --json
+orca plugin dev request $K todos.add --data '{"text":"Write the tests","parent":"WEB-12"}' --json
 orca plugin dev request $K notes.add --data '{"body":"# Findings\n- [ ] Check the cache"}' --json
 ```
 
@@ -31,12 +32,14 @@ orca plugin dev request $K todos.claim --data "{\"id\":\"<id>\",\"workspace\":\"
 
 | Area | Requests |
 | --- | --- |
-| To-dos | `todos.list` (`filter?`, `priority?`, `query?`, `project?`, `repo?`), `todos.get` (`ref` or `id`), `todos.add` (`text`, `project?`, `status?`), `todos.update` (`id` plus any of `title`, `status`, `priority`, `tags`, `description`, `notes`, `project`, `links`), `todos.move` (`id`, `status?`, `beforeId?`), `todos.remove` (`id`), `todos.clearDone` (`ids?`), `todos.projects`, `todos.refresh` |
+| To-dos | `todos.list` (`filter?`, `priority?`, `query?`, `project?`, `repo?`), `todos.get` (`ref` or `id`), `todos.add` (`text`, `project?`, `status?`, `parent?`), `todos.update` (`id` plus any of `title`, `status`, `priority`, `tags`, `description`, `notes`, `project`, `links`, `parent`), `todos.move` (`id`, `status?`, `beforeId?`), `todos.remove` (`id`), `todos.clearDone` (`ids?`), `todos.projects`, `todos.refresh` |
 | Agents | `todos.start` (`id`, `workspaceId`, `agent`), `todos.claim` (`id`, `workspace`, `terminal`, `agent?`), `todos.send` (`id`, `terminalId`), `todos.linkSession` (`id`, `sessionId`), `todos.unlinkSession` (`id`, `key`), `sessions.open` (`id`, `key`), `sessions.recent` (`workspaceId?`), `agents.running`, `workspaces.list` |
 | Notes | `notes.list`, `notes.add` (`body`, `title?`, `source?`), `notes.update` (`id`, `title?`, `body?`), `notes.remove` (`id`) |
 | Labels | `tags.colors`, `tags.setColor` (`tag`, `color`) |
 | Projects | `projects.list`, `projects.add` (`name`, `color?`, `repo?`), `projects.update` (`name` plus any of `rename`, `color`, `repo`; `repo: null` unlinks), `projects.remove` (`name`) |
 | Views | `board.open` (the large view, in the focused workspace) |
+
+`parent` is a to-do's id or address, or `null` to clear it. Sub-issues go one level deep: a sub-issue cannot have its own, and a to-do with sub-issues cannot become one. `todos.get` adds `parent` and `children`; removing a parent keeps its sub-issues as plain to-dos.
 
 Statuses are `backlog`, `ready`, `doing`, `review`, `done`.
 
@@ -58,6 +61,7 @@ With **Storage** set to `files`, each to-do with a project is written to `<repo>
 ---
 id: mx6gpan3-yubw1z
 ref: WEB-12
+parent: WEB-3
 title: "Fix: the login bug"
 status: doing
 priority: high
@@ -76,7 +80,7 @@ Description in markdown.
 Notes in markdown.
 ```
 
-Files are read back only on the header's Refresh button, **Todo Kanso: Reload to-dos from files** or `todos.refresh`: new files become to-dos (a `title` is enough), changed files update theirs, deleted files remove theirs. When both sides changed, the newer `updated` wins.
+Files are read back only on the header's Refresh button, **Todo Kanso: Reload to-dos from files** or `todos.refresh`: new files become to-dos (a `title` is enough), changed files update theirs, deleted files remove theirs. When both sides changed, the newer `updated` wins. `parent` (only on sub-issues) is the parent's address; an address Refresh cannot find is reported and the to-do is kept as a plain one.
 
 ## Large view
 

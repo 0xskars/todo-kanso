@@ -5,6 +5,7 @@ import {
   addTodo,
   agentPrompt,
   applyAgentEvent,
+  childrenOf,
   asPaste,
   handoffText,
   isStatus,
@@ -12,6 +13,9 @@ import {
   linkSession,
   matchesScope,
   moveTodo,
+  parentOf,
+  parentProblem,
+  parseQuickAdd,
   parsePatch,
   parseTagColors,
   parseTodos,
@@ -266,15 +270,33 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   )
 
+  /** The to-do an id or address (any case) names. */
+  const byIdOrRef = (todos: readonly Todo[], key: string): Todo | undefined =>
+    todos.find((t) => t.id === key) ?? findByRef(todos, key)
+
+  /** The parent `key` names for `childId`, or invalid_params saying why it cannot be. */
+  const parentFor = (todos: readonly Todo[], childId: string, key: string): Todo => {
+    const parent = byIdOrRef(todos, key)
+    if (!parent) throw invalid(`parent: no to-do with id or address ${key}`)
+    const problem = parentProblem(todos, childId, parent.id)
+    if (problem) throw invalid(`parent: ${problem}`)
+    return parent
+  }
+
   orca.panels.handle('todos.add', (input) => {
-    const { text, project, status } = fields(input)
+    const { text, project, status, parent } = fields(input)
     if (typeof text !== 'string') throw invalid('text must be a string, such as "Fix login #auth !high +nova"')
     if (project !== undefined && project !== null && typeof project !== 'string') throw invalid('project must be a name or null')
     if (status !== undefined && !isStatus(status)) throw invalid(`status must be one of ${STATUSES.join(', ')}`)
+    if (parent !== undefined && parent !== null && (typeof parent !== 'string' || !parent.trim())) {
+      throw invalid('parent must be a to-do id or address, such as "WEB-12"')
+    }
     return change((todos) => {
       const id = newId()
-      const todo = addTodo(todos, text, Date.now(), id, typeof project === 'string' ? project.trim() || null : null, status)
-      if (!todo) throw invalid('text needs a title besides #tags, !priority, +project and links')
+      const key = (typeof parent === 'string' ? parent.trim() : null) ?? parseQuickAdd(text).parent
+      const parentTodo = key ? parentFor(todos, id, key) : null
+      const todo = addTodo(todos, text, Date.now(), id, typeof project === 'string' ? project.trim() || null : null, status, parentTodo)
+      if (!todo) throw invalid('text needs a title besides #tags, !priority, +project, ^parent and links')
       return { todos: [...todos, todo], result: todo }
     })
   })
@@ -283,10 +305,20 @@ export default function activate(orca: OrcaWorkerApi): void {
     const id = idOf(input)
     const patch = parsePatch(input)
     if (typeof patch === 'string') throw invalid(patch)
+    const fieldsIn = fields(input)
+    const parent = fieldsIn.parent
+    if ('parent' in fieldsIn && parent !== null && (typeof parent !== 'string' || !parent.trim())) {
+      throw invalid('parent must be a to-do id or address, such as "WEB-12", or null')
+    }
     return change((todos) => {
-      const updated = updateTodo(todos, id, patch, Date.now())
+      const now = Date.now()
+      const updated = updateTodo(todos, id, patch, now)
       if (!updated) throw invalid(`no to-do with id ${id}`)
-      return { todos: updated.todos, result: updated.todo }
+      if (!('parent' in fieldsIn)) return { todos: updated.todos, result: updated.todo }
+      const parentId = typeof parent === 'string' ? parentFor(todos, id, parent.trim()).id : null
+      if (parentId === updated.todo.parentId) return { todos: updated.todos, result: updated.todo }
+      const todo: Todo = { ...updated.todo, parentId, updatedAt: now }
+      return { todos: updated.todos.map((t) => (t.id === id ? todo : t)), result: todo }
     })
   })
 
@@ -310,7 +342,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     const id = idOf(input)
     return change((todos) => {
       if (!todos.some((t) => t.id === id)) throw invalid(`no to-do with id ${id}`)
-      return { todos: todos.filter((t) => t.id !== id), result: { removed: 1 } }
+      const kept = todos.filter((t) => t.id !== id).map((t) => (t.parentId === id ? { ...t, parentId: null } : t))
+      return { todos: kept, result: { removed: 1 } }
     })
   })
 
@@ -642,7 +675,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     const todo = typeof ref === 'string' ? findByRef(todos, ref) : todos.find((t) => t.id === id)
     if (!todo) throw invalid(typeof ref === 'string' ? `no to-do with ref ${ref}` : `no to-do with id ${id}`)
     const file = await fileOf(todo)
-    return file ? { ...todo, file } : todo
+    const parent = parentOf(todos, todo)
+    const family = {
+      parent: parent ? { id: parent.id, ref: parent.ref, title: parent.title } : null,
+      children: childrenOf(todos, todo.id).map((c) => ({ id: c.id, ref: c.ref, title: c.title, status: c.status }))
+    }
+    return file ? { ...todo, ...family, file } : { ...todo, ...family }
   })
 
   type Running = {
@@ -679,7 +717,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const todo = await todoOf(id)
     const agent = (await runningAgents()).find((a) => a.terminalId === terminalId)
     if (!agent) throw invalid(`no agent runs in terminal ${terminalId}; pick one from agents.running`)
-    const text = asPaste(handoffText(todo, await fileOf(todo)))
+    const text = asPaste(handoffText(todo, await fileOf(todo), await load()))
     // Orca types only into the focused workspace's terminals, so another workspace's agent is shown first.
     const context = await orca.host.call('workspace.readContext').catch(() => null)
     if (!context?.terminals.some((t) => t.id === terminalId)) {

@@ -105,19 +105,21 @@ export function normalizeLink(text: string): string | null {
 export const LINKS_MAX = 20
 const LINK_MAX_LENGTH = 2000
 
-/** Pulls `#tag`, `!priority`, `+project` and links out of quick-add text. */
+/** Pulls `#tag`, `!priority`, `+project`, `^REF` (parent) and links out of quick-add text. */
 export function parseQuickAdd(text: string): {
   title: string
   priority: Priority | null
   tags: string[]
   links: string[]
   project: string | null
+  parent: string | null
 } {
   const words: string[] = []
   const tags: string[] = []
   const links: string[] = []
   let priority: Priority | null = null
   let project: string | null = null
+  let parent: string | null = null
   for (const word of text.trim().split(/\s+/)) {
     const link = normalizeLink(word)
     if (link) {
@@ -135,6 +137,11 @@ export function parseQuickAdd(text: string): {
       project = named
       continue
     }
+    const ref = /^\^([A-Za-z0-9]{1,4}-[1-9]\d*)$/.exec(word)?.[1]
+    if (ref) {
+      parent = ref.toUpperCase()
+      continue
+    }
     const level = word.startsWith('!') ? PRIORITY_WORDS[word.slice(1).toLowerCase()] : undefined
     if (level) {
       priority = level
@@ -142,7 +149,7 @@ export function parseQuickAdd(text: string): {
     }
     if (word) words.push(word)
   }
-  return { title: words.join(' '), priority, tags, links, project }
+  return { title: words.join(' '), priority, tags, links, project, parent }
 }
 
 const byOrder = (a: Todo, b: Todo): number => a.order - b.order
@@ -153,31 +160,32 @@ export function edgeOrder(todos: readonly Todo[], status: Status, edge: 'first' 
   return edge === 'first' ? Math.min(...orders) - 1 : Math.max(...orders) + 1
 }
 
-/** Null when no title remains. A `+project` in the text beats `project`. */
+/** Null when no title remains. A `+project` in the text beats the parent's project, which beats `project`; a sub-issue starts with its parent's labels. */
 export function addTodo(
   todos: readonly Todo[],
   text: string,
   now: number,
   id: string,
   project: string | null = null,
-  status: Status = 'ready'
+  status: Status = 'ready',
+  parent: Todo | null = null
 ): Todo | null {
   const quick = parseQuickAdd(text)
   if (!quick.title) return null
-  const name = quick.project ?? project
+  const name = quick.project ?? parent?.project ?? project
   return {
     id,
     ref: '',
     title: quick.title,
     status,
     priority: quick.priority,
-    tags: quick.tags,
+    tags: parent ? [...new Set([...parent.tags, ...quick.tags])] : quick.tags,
     description: '',
     notes: '',
     links: quick.links,
     sessions: [],
     project: name ? canonicalProject(todos, name) : null,
-    parentId: null,
+    parentId: parent?.id ?? null,
     order: edgeOrder(todos, status, 'last'),
     createdAt: now,
     updatedAt: now,
@@ -397,9 +405,16 @@ export function agentPrompt(todo: Todo): string {
 }
 
 // No `orca plugin dev request` line: a plugin cannot learn its own key or whether it is a development load.
-/** What an agent is handed: the address and title, the file in file mode, then the description, notes and links. */
-export function handoffText(todo: Todo, file?: string | null): string {
-  return [`Todo Kanso to-do ${todo.ref || todo.id}: ${todo.title}`, file ? `File: ${file}` : '', ...promptDetails(todo)]
+/** What an agent is handed: the address and title, the file in file mode, the description, notes and links, then with `all` its parent or sub-issues. */
+export function handoffText(todo: Todo, file?: string | null, all: readonly Todo[] = []): string {
+  const parent = parentOf(all, todo)
+  const children = childrenOf(all, todo.id)
+  const family = parent
+    ? [`Sub-issue of ${parent.ref || parent.id}: ${parent.title}`, parent.description.trim()].filter(Boolean).join('\n\n')
+    : children.length
+      ? `Sub-issues:\n${children.map((c) => `- ${c.ref || c.id} (${STATUS_NAME[c.status]}): ${c.title}`).join('\n')}`
+      : ''
+  return [`Todo Kanso to-do ${todo.ref || todo.id}: ${todo.title}`, file ? `File: ${file}` : '', ...promptDetails(todo), family]
     .filter(Boolean)
     .join('\n\n')
 }
@@ -620,6 +635,17 @@ export function toggleChecklistItem(markdown: string, index: number): string {
     .join('\n')
 }
 
+/** Removes the index-th checklist line (counted like toggleChecklistItem) and returns its text; out of range changes nothing. */
+export function removeChecklistItem(markdown: string, index: number): { markdown: string; text: string } {
+  const lines = markdown.split('\n')
+  let seen = -1
+  const at = lines.findIndex((line) => CHECK_LINE.test(line) && ++seen === index)
+  if (at === -1) return { markdown, text: '' }
+  const text = lines[at].replace(CHECK_LINE, '').trim()
+  lines.splice(at, 1)
+  return { markdown: lines.join('\n'), text }
+}
+
 export function todoChecklist(todo: Todo): { done: number; total: number } {
   const a = checklist(todo.description)
   const b = checklist(todo.notes)
@@ -633,6 +659,17 @@ export const childrenOf = (todos: readonly Todo[], id: string): Todo[] =>
 /** The to-do `todo` is a sub-issue of, if it still exists. */
 export const parentOf = (todos: readonly Todo[], todo: Todo): Todo | null =>
   todo.parentId ? (todos.find((t) => t.id === todo.parentId) ?? null) : null
+
+/** Why `childId` cannot be a sub-issue of `parentId` (one level, never itself), or null when it can. */
+export function parentProblem(todos: readonly Todo[], childId: string, parentId: string): string | null {
+  if (childId === parentId) return 'a to-do cannot be its own parent'
+  const parent = todos.find((t) => t.id === parentId)
+  if (!parent) return `no parent to-do with id ${parentId}`
+  const name = parent.ref || parent.id
+  if (parent.parentId) return `${name} is itself a sub-issue; sub-issues go one level deep`
+  if (todos.some((t) => t.parentId === childId)) return 'a to-do with sub-issues cannot become a sub-issue'
+  return null
+}
 
 /** How many of a to-do's sub-issues are done. */
 export function subProgress(todos: readonly Todo[], id: string): { done: number; total: number } {

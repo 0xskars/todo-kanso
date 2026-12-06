@@ -258,3 +258,30 @@ test('a file renamed by hand moves its to-do instead of removing it', () => {
   assert.deepEqual(merged.summary, { added: 0, updated: 0, removed: 0, errors: [] })
   assert.deepEqual(merged.todos, [a])
 })
+
+test('sub-issues: parent round-trips, Refresh resolves it, an unknown address is reported', () => {
+  const dir = '/repo/web/.kanso/todos'
+  const folders: Folders = new Map([['web', { name: 'web', path: '/repo/web' }]])
+  const parent = todo({ id: 'p', ref: 'WEB-1', title: 'Parent' })
+  const child = todo({ id: 'c', ref: 'WEB-2', title: 'Child', parentId: 'p' })
+  const plan = planWrites([parent, child], folders, {})
+  const text = plan.write.find((w) => w.todo.id === 'c')!.text
+  assert.match(text, /^ref: WEB-2\nparent: WEB-1$/m)
+  assert.ok(!plan.write.find((w) => w.todo.id === 'p')!.text.includes('parent:'), 'only when set')
+  assert.equal((parseTodoFile(text) as FileTodo).parent, 'WEB-1')
+  assert.equal(fileHash(parent), fileHash({ ...parent, parent: null }), 'files without a parent hash as before')
+
+  const synced = Object.fromEntries(plan.write.map((w) => [w.path, w.record]))
+  const same = mergeFiles([parent, child], plan.write.map((w) => ({ path: w.path, project: 'web', text: w.text })), [dir], synced, T0, () => 'n')
+  assert.deepEqual(same.summary, { added: 0, updated: 0, removed: 0, errors: [] })
+
+  const files = [
+    { path: `${dir}/a.md`, project: 'web', text: '---\ntitle: Under one\nparent: web-1\n---\n' },
+    { path: `${dir}/b.md`, project: 'web', text: '---\ntitle: Lost\nparent: WEB-99\n---\n' }
+  ]
+  let n = 0
+  const merged = mergeFiles([parent], files, [dir], {}, T0, () => `n${++n}`)
+  assert.deepEqual(merged.todos.map((t) => [t.title, t.parentId]), [['Parent', null], ['Under one', 'p'], ['Lost', null]])
+  assert.deepEqual(merged.summary.errors.map((e) => e.file), [`${dir}/b.md`])
+  assert.match(merged.summary.errors[0].error, /WEB-99/)
+})

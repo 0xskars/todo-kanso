@@ -23,6 +23,8 @@ import {
   todoChecklist,
   childrenOf,
   parentOf,
+  parentProblem,
+  removeChecklistItem,
   subProgress,
   toggleChecklistItem,
   toggledStatus,
@@ -73,7 +75,7 @@ const { at: _at, ...unlinked } = session({})
 const ids = (list: readonly Todo[]): string[] => list.map((t) => t.id)
 
 test('quick add pulls tags, priority and links out of the title', () => {
-  const none = { links: [], project: null }
+  const none = { links: [], project: null, parent: null }
   assert.deepEqual(parseQuickAdd('Fix login #Auth !high #auth'), { title: 'Fix login', priority: 'high', tags: ['auth'], ...none })
   assert.deepEqual(parseQuickAdd('Close #123 !m'), { title: 'Close #123', priority: 'med', tags: [], ...none })
   assert.deepEqual(parseQuickAdd('Mail !boss'), { title: 'Mail !boss', priority: null, tags: [], ...none })
@@ -82,7 +84,8 @@ test('quick add pulls tags, priority and links out of the title', () => {
     priority: null,
     tags: ['review'],
     links: ['https://github.com/acme/web/pull/7', 'https://github.com/acme/web/issues/42'],
-    project: null
+    project: null,
+    parent: null
   })
 })
 
@@ -452,4 +455,56 @@ test('sub-issues: children oldest first, their parent while it exists, progress,
   assert.deepEqual(subProgress(list, 'a'), { done: 0, total: 0 })
   const stored = parseTodos([{ id: 'c', title: 'C', parentId: 'p' }, { id: 'd', title: 'D', parentId: 7 }])
   assert.deepEqual(stored.map((t) => t.parentId), ['p', null])
+})
+
+test('quick add ^REF names the parent, upper-cased, and leaves the title', () => {
+  const quick = parseQuickAdd('Write ^web-12 the tests')
+  assert.equal(quick.parent, 'WEB-12')
+  assert.equal(quick.title, 'Write the tests')
+  assert.equal(parseQuickAdd('Raise ^5 ^ to x^2').parent, null)
+})
+
+test('a sub-issue starts with its parent\'s project and labels; quick add still wins and adds', () => {
+  const parent = todo({ id: 'p', project: 'Web', tags: ['auth'] })
+  const others = [parent, todo({ id: 'q', project: 'Api' })]
+  const child = addTodo(others, 'Tests #qa', 1, 'c', null, 'ready', parent)!
+  assert.equal(child.parentId, 'p')
+  assert.equal(child.project, 'Web')
+  assert.deepEqual(child.tags, ['auth', 'qa'])
+  assert.equal(addTodo(others, 'Tests +api #auth', 1, 'c', 'Web', 'ready', parent)!.project, 'Api')
+  assert.deepEqual(addTodo(others, 'Tests #auth', 1, 'c', null, 'ready', parent)!.tags, ['auth'])
+  assert.equal(addTodo(others, 'Plain', 1, 'd')!.parentId, null)
+})
+
+test('sub-issues go one level deep, never under themselves', () => {
+  const list = [
+    todo({ id: 'p', ref: 'WEB-1' }),
+    todo({ id: 'c', parentId: 'p' }),
+    todo({ id: 'o' })
+  ]
+  assert.equal(parentProblem(list, 'o', 'p'), null)
+  assert.match(parentProblem(list, 'o', 'o')!, /own parent/)
+  assert.match(parentProblem(list, 'o', 'c')!, /itself a sub-issue/)
+  assert.match(parentProblem(list, 'p', 'o')!, /with sub-issues/)
+  assert.match(parentProblem(list, 'o', 'gone')!, /no parent/)
+})
+
+test('hand-offs name a sub-issue\'s parent and list a parent\'s sub-issues', () => {
+  const parent = todo({ id: 'p', ref: 'WEB-12', title: 'Login', description: 'Safari works.' })
+  const a = todo({ id: 'a', ref: 'WEB-15', title: 'Repro', parentId: 'p', status: 'done', createdAt: 1 })
+  const b = todo({ id: 'b', ref: 'WEB-16', title: 'Fix', parentId: 'p', createdAt: 2 })
+  const all = [parent, b, a]
+  const child = handoffText(b, null, all)
+  assert.ok(child.includes('Sub-issue of WEB-12: Login'))
+  assert.ok(child.includes('Safari works.'))
+  assert.ok(handoffText(parent, null, all).endsWith('Sub-issues:\n- WEB-15 (Done): Repro\n- WEB-16 (Ready): Fix'))
+  assert.equal(handoffText(b, '/f.md'), 'Todo Kanso to-do WEB-16: Fix\n\nFile: /f.md')
+  assert.equal(handoffText(parent), 'Todo Kanso to-do WEB-12: Login\n\nSafari works.')
+})
+
+test('removing a checklist item takes the right line and returns its text', () => {
+  const md = 'Intro\n- [ ] one\n- [x] two\n  * [ ] nested'
+  assert.deepEqual(removeChecklistItem(md, 1), { markdown: 'Intro\n- [ ] one\n  * [ ] nested', text: 'two' })
+  assert.deepEqual(removeChecklistItem(md, 2), { markdown: 'Intro\n- [ ] one\n- [x] two', text: 'nested' })
+  assert.deepEqual(removeChecklistItem(md, 9), { markdown: md, text: '' })
 })

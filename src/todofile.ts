@@ -1,5 +1,5 @@
 // File storage, pure side: one to-do as `.kanso/todos/<REF>.md` in its project's repo, and what to write, read and delete.
-import { canonicalProject, edgeOrder, isStatus, normalizeLink, REF_PATTERN, type Priority, type Todo } from './model'
+import { canonicalProject, edgeOrder, isStatus, normalizeLink, parentOf, parentProblem, REF_PATTERN, type Priority, type Todo } from './model'
 
 export const TODO_DIR = '.kanso/todos'
 
@@ -9,11 +9,17 @@ export const FILES_KEY = 'files'
 /** `orca` keeps .kanso/todos files out; `files` writes them. */
 export const MODE_SETTING = 'storage.mode'
 
-/** What a file holds; agent sessions, project and order stay in Orca. */
+/** What a file holds; agent sessions, project and order stay in Orca. `parent` is the parent's address. */
 export type FileTodo = Pick<
   Todo,
   'id' | 'ref' | 'title' | 'status' | 'priority' | 'tags' | 'links' | 'description' | 'notes' | 'createdAt' | 'updatedAt' | 'doneAt'
->
+> & { parent?: string | null }
+
+/** `todo` as its file holds it: with its parent's address. */
+export const fileView = (todos: readonly Todo[], todo: Todo): Todo & { parent: string | null } => ({
+  ...todo,
+  parent: parentOf(todos, todo)?.ref || null
+})
 
 /** A file as last synced: its to-do, content hash and lower-case project. */
 export type SyncRecord = { id: string; hash: string; project: string }
@@ -42,6 +48,7 @@ export function serializeTodo(todo: FileTodo): string {
   const front = [
     line('id', scalar(todo.id)),
     line('ref', todo.ref),
+    ...(todo.parent ? [line('parent', todo.parent)] : []),
     line('title', scalar(todo.title)),
     line('status', todo.status),
     line('priority', todo.priority ?? ''),
@@ -140,6 +147,7 @@ function readTodoFile(text: string): FileTodo | string {
   const completed = readDate(values.completed, 'completed')
   for (const d of [created, updated, completed]) if (typeof d === 'string') return d
   const ref = str('ref').toUpperCase()
+  const parent = str('parent').toUpperCase()
   const body = lines.slice(end + 1)
   let split = -1
   for (let i = body.length - 1; i >= 0 && split === -1; i--) if (NOTES_HEADING.test(body[i])) split = i
@@ -149,6 +157,7 @@ function readTodoFile(text: string): FileTodo | string {
   return {
     id: str('id'),
     ref: REF_PATTERN.test(ref) ? ref : '',
+    ...(isNull(parent) ? {} : { parent }),
     title,
     status,
     priority,
@@ -226,10 +235,10 @@ export function planWrites(
   folders: Folders,
   synced: Synced
 ): { write: { path: string; todo: Todo; text: string; record: SyncRecord }[]; remove: string[] } {
-  const desired = new Map<string, Todo>()
+  const desired = new Map<string, Todo & { parent: string | null }>()
   for (const t of todos) {
     const folder = t.project && t.ref ? folders.get(t.project.toLowerCase()) : undefined
-    if (folder) desired.set(todoPath(folder.path, t.ref), t)
+    if (folder) desired.set(todoPath(folder.path, t.ref), fileView(todos, t))
   }
   const write = [...desired].flatMap(([path, todo]) => {
     const hash = fileHash(todo)
@@ -252,7 +261,7 @@ export function planWrites(
  * Whether to overwrite `existing` with `todo`: not when it holds another to-do (Refresh imports
  * it), nor when it changed since last synced and its `updated` is newer.
  */
-export function shouldWrite(existing: string | null, todo: Todo, rec: SyncRecord | undefined): boolean {
+export function shouldWrite(existing: string | null, todo: FileTodo, rec: SyncRecord | undefined): boolean {
   if (existing === null) return true
   const parsed = parseTodoFile(existing)
   if (typeof parsed === 'string') return true
@@ -279,6 +288,8 @@ export function mergeFiles(
   const nextSynced = { ...synced }
   const summary: RefreshSummary = { added: 0, updated: 0, removed: 0, errors: [] }
   const seenIds = new Set<string>()
+  /** Parent addresses to resolve once every file is in. */
+  const parents: { id: string; file: string; ref: string | null }[] = []
   for (const file of files) {
     const parsed = parseTodoFile(file.text)
     if (typeof parsed === 'string') {
@@ -292,9 +303,12 @@ export function mergeFiles(
     const project = canonicalProject(next, file.project)
     const record = { id, hash, project: project.toLowerCase() }
     const local = next.find((t) => t.id === id)
+    const parentRef = parsed.parent ?? null
     if (!local) {
+      parents.push({ id, file: file.path, ref: parentRef })
+      const { parent: _new, ...fresh } = parsed
       next.push({
-        ...parsed,
+        ...fresh,
         id,
         sessions: [],
         project,
@@ -307,16 +321,18 @@ export function mergeFiles(
       summary.added++
       continue
     }
-    const localHash = fileHash(local)
+    const localHash = fileHash(fileView(next, local))
     const fileWins =
       hash !== localHash &&
       rec?.hash !== hash &&
       (rec?.hash === localHash || parsed.updatedAt >= local.updatedAt)
     if (hash === localHash || fileWins) nextSynced[file.path] = record
     if (!fileWins) continue
+    parents.push({ id, file: file.path, ref: parentRef })
+    const { parent: _changed, ...fields } = parsed
     const todo: Todo = {
       ...local,
-      ...parsed,
+      ...fields,
       id,
       ref: parsed.ref || local.ref,
       project,
@@ -325,6 +341,13 @@ export function mergeFiles(
     }
     next = next.map((t) => (t.id === id ? todo : t))
     summary.updated++
+  }
+  for (const p of parents) {
+    const parent = p.ref ? next.find((t) => t.ref === p.ref) : undefined
+    const problem = !p.ref ? null : parent ? parentProblem(next, p.id, parent.id) : 'no to-do has that address'
+    if (problem) summary.errors.push({ file: p.file, error: `parent ${p.ref}: ${problem}` })
+    const parentId = parent && !problem ? parent.id : null
+    next = next.map((t) => (t.id === p.id && t.parentId !== parentId ? { ...t, parentId } : t))
   }
   const present = new Set(files.map((f) => f.path))
   for (const [path, rec] of Object.entries(synced)) {

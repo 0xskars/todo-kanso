@@ -13,9 +13,10 @@ The user keeps to-dos in Todo Kanso, a to-do list in Orca.
 
 In file mode each to-do is also a file, \`.kanso/todos/<ADDRESS>.md\` in its repo; the hand-off names it on a \`File:\` line.
 
-- Front matter: \`id\`, \`ref\`, \`title\`, \`status\`, \`priority\`, \`labels\`, \`links\`, \`created\`, \`updated\`, \`completed\`. The description follows; notes go under \`## Notes\`.
+- Front matter: \`id\`, \`ref\`, \`parent\`, \`title\`, \`status\`, \`priority\`, \`labels\`, \`links\`, \`created\`, \`updated\`, \`completed\`. The description follows; notes go under \`## Notes\`.
 - You may change \`status\` (backlog, ready, doing, review, done) and the notes; then set \`updated\` to the current UTC time. Never change \`id\` or \`ref\`.
 - When you finish, set \`status: review\`.
+- A sub-issue is a file with \`parent: <ADDRESS>\`, its parent's address; a sub-issue cannot have its own.
 - To add a to-do, create a new \`.md\` file there; only \`title\` is needed:
 
 \`\`\`md
@@ -45,7 +46,8 @@ export const GUIDE_SECTIONS: readonly Section[] = [
       'List or board: {board} in the header switches. {expand} opens either in a large tab of its own.',
       'Click **All work** to focus on one project, repo or workspace.',
       '**Priority** shows one level at a time; the bar on top is your progress by status.',
-      'Click a to-do for its details: description, checklists, labels, links and agents.'
+      'Click a to-do for its details: description, checklists, labels, links and agents.',
+      'Sub-issues split a to-do one level deep; `^WEB-12` in quick add files one under WEB-12.'
     ]
   },
   {
@@ -57,6 +59,7 @@ export const GUIDE_SECTIONS: readonly Section[] = [
       '`#label` adds a label.',
       '`!high` `!med` `!low` set the priority.',
       '`+project` files it under a project, new or not.',
+      '`^WEB-12` makes it a sub-issue of WEB-12, with its project and labels.',
       'Links and `owner/repo#123` become link chips.'
     ]
   },
@@ -82,7 +85,8 @@ export const GUIDE_SECTIONS: readonly Section[] = [
       '**Copy for agent** copies the same hand-off for anywhere else.',
       'Linked agents show their live state; click one to jump back or resume it.',
       'Status follows the agent: working → In progress, done → In review.',
-      'An agent running in Orca can also claim a to-do itself, through the CLI on development loads.'
+      'An agent running in Orca can also claim a to-do itself, through the CLI on development loads.',
+      'Split a large to-do into sub-issues and hand each to its own agent; each hand-off names its parent.'
     ]
   },
   {

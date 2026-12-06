@@ -37,7 +37,7 @@ test('the Guide has its sections in order, with the back button and title', () =
 test('quick add examples parse as the Guide says', () => {
   assert.equal(QUICK_ADD_EXAMPLES.length, 2)
   const [first, second] = QUICK_ADD_EXAMPLES.map(parseQuickAdd)
-  assert.deepEqual(first, { title: 'Fix login on Safari', priority: 'high', tags: ['auth'], links: [], project: 'web' })
+  assert.deepEqual(first, { title: 'Fix login on Safari', priority: 'high', tags: ['auth'], links: [], project: 'web', parent: null })
   assert.deepEqual(second.links, ['https://github.com/acme/web/issues/42'])
   assert.equal(second.priority, 'low')
   const html = guideHtml('', null)
