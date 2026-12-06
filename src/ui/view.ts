@@ -113,13 +113,14 @@ export function progressHtml(todo: Todo): string {
   return `<span class="progress${done === total ? ' is-complete' : ''}" title="${done} of ${total} checklist items done">${CHECK_ICON}${done}/${total}</span>`
 }
 
-/** Sub-issues done of all, as a ring that fills; empty without sub-issues. */
+/** Sub-issues done of all, after a small branch mark (the checklist count has a tick); empty without sub-issues. */
 export function subChipHtml(progress: { done: number; total: number }): string {
   const { done, total } = progress
   if (total === 0) return ''
-  const arc = Math.round((done / total) * 100)
-  return `<span class="sub-chip${done === total ? ' is-complete' : ''}" title="${done} of ${total} sub-issues done"><svg viewBox="0 0 12 12" aria-hidden="true"><circle class="sub-track" cx="6" cy="6" r="4.5"/><circle class="sub-arc" cx="6" cy="6" r="4.5" pathLength="100" stroke-dasharray="${arc} 100" transform="rotate(-90 6 6)"/></svg>${done}/${total}</span>`
+  return `<span class="sub-chip${done === total ? ' is-complete' : ''}" title="${done} of ${total} sub-issues done">${SUB_MARK}${done}/${total}</span>`
 }
+
+const SUB_MARK = '<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="3.5" cy="3" r="1.6"/><circle cx="8.5" cy="9" r="1.6"/><path d="M3.5 4.6V7.5a1.5 1.5 0 0 0 1.5 1.5h1.9"/></svg>'
 
 /** `↳ WEB-12` on a sub-issue's row or card, with the parent's title as its tooltip. */
 export const parentLabelHtml = (parent: Todo | null): string =>
@@ -187,15 +188,15 @@ export function sessionChip(todo: Todo, tag: 'span' | 'button'): string {
   return `<${tag} class="session-chip"${type} data-action="session-open" data-id="${esc(todo.id)}" data-key="${esc(sessionKey(s))}" title="${esc(title)}">${agentDot(s)}<span class="session-agent">${esc(agentName(s.agent))}</span><span class="session-where">· ${esc(s.workspace)}</span></${tag}>`
 }
 
-/** `leaving`: ticked done a moment ago, still shown where it was; `child`: shown under its parent. */
+/** `leaving`: ticked done a moment ago, still shown where it was; `child`: indented under its parent. The parent label and sub-issue chip sit outside the title, so they stay while its chips wrap away. */
 function rowHtml(todo: Todo, colors: Colors, showProject: boolean, leaving: boolean, projectColors: Colors, family: Family, child = false): string {
   const id = esc(todo.id)
   const name = PRIORITY_NAME[todo.priority ?? 'none']
   const project = showProject && todo.project ? projectChip(todo.project, projectColors) : ''
-  const parent = child ? '' : parentLabelHtml(family.parent)
+  const kin = parentLabelHtml(family.parent) + subChipHtml(family.subs)
   return `<div class="row${isDone(todo) ? ' is-done' : ''}${leaving ? ' is-leaving' : ''}${child ? ' is-child' : ''}" draggable="true" data-drag-id="${id}">
   ${statusIcon(todo)}
-  <button class="title" type="button" data-action="open" data-id="${id}" title="Open details"><span class="title-text">${esc(todo.title)}</span>${parent}${sessionChip(todo, 'span')}${project}${labelsHtml(todo, colors)}${progressHtml(todo)}${subChipHtml(family.subs)}</button>${linksHtml(todo, 1)}${refHtml(todo, 'row-ref')}
+  <button class="title" type="button" data-action="open" data-id="${id}" title="Open details"><span class="title-text">${esc(todo.title)}</span>${sessionChip(todo, 'span')}${project}${labelsHtml(todo, colors)}${progressHtml(todo)}</button>${kin ? `<span class="row-kin" data-action="open" data-id="${id}">${kin}</span>` : ''}${linksHtml(todo, 1)}${refHtml(todo, 'row-ref')}
   <button class="prio" type="button" data-action="cycle" data-id="${id}" aria-label="Priority ${name}, change" title="Priority: ${name} (click to change)"${isDone(todo) ? ' disabled' : ''}>${priorityChip(todo.priority)}</button>
 </div>`
 }
@@ -612,11 +613,11 @@ export function subIssuesHtml(todo: Todo, children: readonly Todo[]): string {
 export const parentLinkHtml = (parent: Todo): string =>
   `<button class="parent-link" type="button" data-action="open" data-id="${esc(parent.id)}" title="Open ${esc(parent.title)}">${parent.ref ? `<span class="parent-ref">${esc(parent.ref)}</span>` : ''}<span class="parent-title">${esc(parent.title)}</span></button><button class="label-x" type="button" data-action="parent-detach" aria-label="Detach from ${esc(parent.ref || parent.title)}" title="Detach">${X_ICON}</button>`
 
-/** To-dos `todo` can become a sub-issue of, narrowed by `typed` (title or address). */
+/** Open to-dos `todo` can become a sub-issue of, narrowed by `typed` (title or address). */
 export function parentItems(todos: readonly Todo[], todo: Todo, typed: string): MenuItem[] {
   const q = typed.trim().toLowerCase()
   return todos
-    .filter((t) => canNest(todos, todo.id, t.id) && (!q || t.title.toLowerCase().includes(q) || t.ref.toLowerCase().includes(q)))
+    .filter((t) => !isDone(t) && canNest(todos, todo.id, t.id) && (!q || t.title.toLowerCase().includes(q) || t.ref.toLowerCase().includes(q)))
     .slice(0, 50)
     .map((t) => ({ value: t.id, label: t.title, ...(t.ref ? { hint: t.ref } : {}) }))
 }

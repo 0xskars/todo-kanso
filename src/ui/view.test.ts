@@ -583,7 +583,8 @@ test('manage projects: a row each with its mark, repo or a dash, open count and 
 
 test('sub-issue chip, parent label, details section and parent property', () => {
   assert.equal(subChipHtml({ done: 0, total: 0 }), '')
-  assert.match(subChipHtml({ done: 2, total: 4 }), /<span class="sub-chip" title="2 of 4 sub-issues done">.*stroke-dasharray="50 100".*2\/4<\/span>/s)
+  assert.match(subChipHtml({ done: 2, total: 4 }), /^<span class="sub-chip" title="2 of 4 sub-issues done"><svg[^]*<\/svg>2\/4<\/span>$/)
+  assert.ok(!subChipHtml({ done: 2, total: 4 }).includes('M2.6 6.3'), 'its mark is not the checklist tick')
   assert.match(subChipHtml({ done: 3, total: 3 }), /class="sub-chip is-complete"/)
 
   const parent = todo({ id: 'p', ref: 'WEB-12', title: 'Ship <dark> mode' })
@@ -594,7 +595,7 @@ test('sub-issue chip, parent label, details section and parent property', () => 
 
   const all = [parent, a, b]
   const list = listHtml(all, 'all', '', 'any', {})
-  assert.match(list, /data-drag-id="p">.*class="sub-chip"[^>]*>.*1\/2<\/span><\/button>/s, 'parent row shows its chip')
+  assert.match(list, /data-drag-id="p">[^]*?<\/button><span class="row-kin" data-action="open" data-id="p"><span class="sub-chip"[^>]*>[^]*?1\/2<\/span><\/span>/, 'parent row shows its chip')
   assert.match(list, /data-drag-id="b">.*↳ WEB-12/s, 'child row names its parent')
   assert.ok(!(list.split('data-drag-id="a"')[1] ?? '').split('data-drag-id')[0].includes('sub-chip'), 'a child has no chip')
   assert.match(boardHtml(all, '', 'any', {}), /data-drag-id="b"[^]*?<div class="card-meta"><span class="parent-label"/)
@@ -613,8 +614,9 @@ test('sub-issue chip, parent label, details section and parent property', () => 
 
   const plain = todo({ id: 'c', ref: 'WEB-20', title: 'Docs' })
   const lone = todo({ id: 'd', ref: 'API-3', title: 'Dark API' })
-  const items = parentItems([...all, plain, lone], plain, '')
-  assert.deepEqual(items.map((i) => i.value), ['p', 'd'], 'no sub-issues, never itself')
+  const shipped = todo({ id: 'e', ref: 'API-4', title: 'Shipped', status: 'done' })
+  const items = parentItems([...all, plain, lone, shipped], plain, '')
+  assert.deepEqual(items.map((i) => i.value), ['p', 'd'], 'open ones only, no sub-issues, never itself')
   assert.deepEqual(parentItems([...all, plain, lone], plain, 'api').map((i) => i.value), ['d'], 'matches the address')
   assert.deepEqual(parentItems([...all, plain, lone], parent, ''), [], 'a parent cannot become a sub-issue')
   assert.equal(canNest(all, 'b', 'p'), false, 'already its sub-issue')
@@ -637,10 +639,26 @@ test('nested list: sub-issues sit under their parent', () => {
   assert.match(nested, /data-drop-status="doing"><div class="row"[^>]*data-drag-id="p">[^]*?<div class="row is-child"[^>]*data-drag-id="k">/)
   assert.match(nested, /In progress<span class="n">1<\/span>/, 'the group counts its own to-dos')
   assert.ok(!/data-drag-id="k"/.test(nested.split('data-drop-status="ready"')[1] ?? ''), 'not in its own status group')
-  assert.ok(!/is-child[^>]*>[^]*?↳/.test(nested), 'no parent label under the parent')
+  assert.match(nested, /<div class="row is-child"[^>]*data-drag-id="k">[^]*?<span class="row-kin"[^>]*><span class="parent-label"[^>]*>↳ WEB-1</, 'the same parent label as in the flat list')
 
   const alone = listHtml([parent, kid], 'all', 'Kid', 'any', {}, true, new Map(), {}, true)
   assert.match(alone, /<div class="row"[^>]*data-drag-id="k">[^]*↳ WEB-1/, 'a hidden parent leaves it in its own group')
+})
+
+test('rows: the parent label and sub-issue chip stay outside the title, whose chips give way first; nested rows are flat rows indented', () => {
+  const parent = todo({ id: 'p', ref: 'WEB-1', title: 'Parent', status: 'doing', project: 'Web', tags: ['ui'], links: ['https://github.com/a/b/pull/1'] })
+  const kid = todo({ id: 'k', ref: 'WEB-2', title: 'Kid', status: 'doing', parentId: 'p', project: 'Web', tags: ['ui'] })
+  const flat = listHtml([parent, kid], 'all', '', 'any', {})
+  const rowOf = (html: string, id: string): string => html.match(new RegExp(`<div class="row[^"]*"[^>]*data-drag-id="${id}">[^]*?\\n</div>`))?.[0] ?? ''
+  const parentRow = rowOf(flat, 'p')
+  const title = parentRow.match(/<button class="title"[^]*?<\/button>/)?.[0] ?? ''
+  assert.match(title, /class="project"[^]*class="label"/, 'project and labels wrap away inside the title')
+  assert.ok(!title.includes('sub-chip') && !title.includes('parent-label'), 'kept chips are not in the title')
+  assert.match(parentRow, /<\/button><span class="row-kin"[^>]*><span class="sub-chip"[^]*<span class="links">[^]*<span class="row-ref">WEB-1<\/span>/, 'then the links (dropped when narrow), then the ref')
+  assert.match(rowOf(flat, 'k'), /<\/button><span class="row-kin"[^>]*><span class="parent-label"[^>]*>↳ WEB-1<\/span><\/span><span class="row-ref">/)
+
+  const nested = listHtml([parent, kid], 'all', '', 'any', {}, true, new Map(), {}, true)
+  assert.equal(rowOf(nested, 'k'), rowOf(flat, 'k').replace('class="row"', 'class="row is-child"'))
 })
 
 test('settings: sub-issues placement', () => {

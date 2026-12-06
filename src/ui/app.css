@@ -3613,7 +3613,7 @@ html.dark[data-appearance='auto'] .segmented::before {
 
 /* Sub-issues */
 
-/* A parent's ring of done sub-issues; muted, like checklist progress. */
+/* A parent's done sub-issues after a branch mark; muted, like checklist progress (which has a tick). */
 .sub-chip {
   display: inline-flex;
   flex: none;
@@ -3628,16 +3628,8 @@ html.dark[data-appearance='auto'] .segmented::before {
   width: 11px;
   height: 11px;
   fill: none;
-  stroke-width: 1.6;
-}
-
-.sub-track {
-  stroke: var(--border-strong);
-}
-
-.sub-arc {
   stroke: currentColor;
-  transition: stroke-dasharray 0.2s ease;
+  stroke-width: 1.4;
 }
 
 .sub-chip.is-complete {
@@ -3663,6 +3655,16 @@ html.dark[data-appearance='auto'] .segmented::before {
   min-width: 0;
 }
 
+/* On a row they sit outside the title, so its chips wrap away and its text truncates before these go; the label is capped at 9em. */
+.row-kin {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-left: 6px;
+  cursor: pointer;
+}
+
 /* Under their parent: indented, with a hairline back to it. */
 .row.is-child {
   margin-left: 18px;
@@ -3679,10 +3681,6 @@ html.dark[data-appearance='auto'] .segmented::before {
 }
 
 @container (max-width: 320px) {
-  .row .parent-label {
-    display: none;
-  }
-
   .row.is-child {
     margin-left: 10px;
   }
