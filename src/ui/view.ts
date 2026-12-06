@@ -3,10 +3,12 @@ import {
   counts,
   isDone,
   matchesStatus,
+  parentOf,
   priorityCounts,
   sessionKey,
   STATUS_NAME,
   STATUSES,
+  subProgress,
   TAG_COLORS,
   repoLabel,
   scopesOf,
@@ -111,6 +113,30 @@ export function progressHtml(todo: Todo): string {
   return `<span class="progress${done === total ? ' is-complete' : ''}" title="${done} of ${total} checklist items done">${CHECK_ICON}${done}/${total}</span>`
 }
 
+/** Sub-issues done of all, as a ring that fills; empty without sub-issues. */
+export function subChipHtml(progress: { done: number; total: number }): string {
+  const { done, total } = progress
+  if (total === 0) return ''
+  const arc = Math.round((done / total) * 100)
+  return `<span class="sub-chip${done === total ? ' is-complete' : ''}" title="${done} of ${total} sub-issues done"><svg viewBox="0 0 12 12" aria-hidden="true"><circle class="sub-track" cx="6" cy="6" r="4.5"/><circle class="sub-arc" cx="6" cy="6" r="4.5" pathLength="100" stroke-dasharray="${arc} 100" transform="rotate(-90 6 6)"/></svg>${done}/${total}</span>`
+}
+
+/** `↳ WEB-12` on a sub-issue's row or card, with the parent's title as its tooltip. */
+export const parentLabelHtml = (parent: Todo | null): string =>
+  parent ? `<span class="parent-label" title="Sub-issue of ${esc(parent.title)}">↳ ${esc(parent.ref || parent.title)}</span>` : ''
+
+/** What a row or card shows of its parent and sub-issues. */
+type Family = { parent: Todo | null; subs: { done: number; total: number } }
+const familyOf = (all: readonly Todo[], todo: Todo): Family => ({ parent: parentOf(all, todo), subs: subProgress(all, todo.id) })
+
+/** Whether `id` can become a sub-issue of `parentId`: one level deep, never itself. */
+export function canNest(todos: readonly Todo[], id: string, parentId: string): boolean {
+  const child = todos.find((t) => t.id === id)
+  const parent = todos.find((t) => t.id === parentId)
+  if (!child || !parent || id === parentId) return false
+  return parent.parentId === null && child.parentId !== parentId && !todos.some((t) => t.parentId === id)
+}
+
 const labelsHtml = (todo: Todo, colors: Colors): string =>
   todo.tags.length ? `<span class="labels">${todo.tags.map((t) => labelHtml(t, colors)).join('')}</span>` : ''
 
@@ -161,14 +187,15 @@ export function sessionChip(todo: Todo, tag: 'span' | 'button'): string {
   return `<${tag} class="session-chip"${type} data-action="session-open" data-id="${esc(todo.id)}" data-key="${esc(sessionKey(s))}" title="${esc(title)}">${agentDot(s)}<span class="session-agent">${esc(agentName(s.agent))}</span><span class="session-where">· ${esc(s.workspace)}</span></${tag}>`
 }
 
-/** `leaving`: ticked done a moment ago, still shown where it was. */
-function rowHtml(todo: Todo, colors: Colors, showProject: boolean, leaving: boolean, projectColors: Colors): string {
+/** `leaving`: ticked done a moment ago, still shown where it was; `child`: shown under its parent. */
+function rowHtml(todo: Todo, colors: Colors, showProject: boolean, leaving: boolean, projectColors: Colors, family: Family, child = false): string {
   const id = esc(todo.id)
   const name = PRIORITY_NAME[todo.priority ?? 'none']
   const project = showProject && todo.project ? projectChip(todo.project, projectColors) : ''
-  return `<div class="row${isDone(todo) ? ' is-done' : ''}${leaving ? ' is-leaving' : ''}" draggable="true" data-drag-id="${id}">
+  const parent = child ? '' : parentLabelHtml(family.parent)
+  return `<div class="row${isDone(todo) ? ' is-done' : ''}${leaving ? ' is-leaving' : ''}${child ? ' is-child' : ''}" draggable="true" data-drag-id="${id}">
   ${statusIcon(todo)}
-  <button class="title" type="button" data-action="open" data-id="${id}" title="Open details"><span class="title-text">${esc(todo.title)}</span>${sessionChip(todo, 'span')}${project}${labelsHtml(todo, colors)}${progressHtml(todo)}</button>${linksHtml(todo, 1)}${refHtml(todo, 'row-ref')}
+  <button class="title" type="button" data-action="open" data-id="${id}" title="Open details"><span class="title-text">${esc(todo.title)}</span>${parent}${sessionChip(todo, 'span')}${project}${labelsHtml(todo, colors)}${progressHtml(todo)}${subChipHtml(family.subs)}</button>${linksHtml(todo, 1)}${refHtml(todo, 'row-ref')}
   <button class="prio" type="button" data-action="cycle" data-id="${id}" aria-label="Priority ${name}, change" title="Priority: ${name} (click to change)"${isDone(todo) ? ' disabled' : ''}>${priorityChip(todo.priority)}</button>
 </div>`
 }
@@ -307,7 +334,7 @@ export function priorityMenuHtml(
 const empty = (title: string, hint: string): string =>
   `<div class="empty"><p class="empty-title">${esc(title)}</p><p class="empty-hint">${esc(hint)}</p></div>`
 
-/** Grouped by status once there is more than one; each group is a drop zone. */
+/** Grouped by status once there is more than one; each group is a drop zone. `nested`: shown sub-issues sit under their shown parent instead of in their own group; `all`: every to-do, for parents out of scope. */
 export function listHtml(
   todos: readonly Todo[],
   current: Filter,
@@ -316,7 +343,9 @@ export function listHtml(
   colors: Colors,
   showProject = true,
   leaving: Leaving = new Map(),
-  projectColors: Colors = {}
+  projectColors: Colors = {},
+  nested = false,
+  all: readonly Todo[] = todos
 ): string {
   const shown = visibleTodos(placed(todos, leaving), current, query, priority)
   if (shown.length === 0) {
@@ -331,30 +360,33 @@ export function listHtml(
     return empty('All clear', 'Add one above — try “Fix login #auth !high +project”.')
   }
   const byId = new Map(todos.map((t) => [t.id, t]))
+  const shownIds = new Set(shown.map((t) => t.id))
   const groups = (['review', 'doing', 'ready', 'backlog', 'done'] as const)
-    .map((status) => ({ status, items: shown.filter((t) => t.status === status) }))
+    .map((status) => ({ status, items: shown.filter((t) => t.status === status && !(nested && t.parentId !== null && shownIds.has(t.parentId))) }))
     .filter((g) => g.items.length > 0)
   const titled = groups.length > 1
+  const row = (t: Todo, child: boolean): string => {
+    const real = byId.get(t.id) ?? t
+    return rowHtml(real, colors, showProject, real !== t, projectColors, familyOf(all, real), child)
+  }
   return groups
     .map((g) => {
-      const rows = g.items.map((t) => {
-        const real = byId.get(t.id) ?? t
-        return rowHtml(real, colors, showProject, real !== t, projectColors)
-      })
+      const rows = g.items.map((t) => row(t, false) + (nested ? shown.filter((c) => c.parentId === t.id).map((c) => row(c, true)).join('') : ''))
       return `${titled ? `<div class="group" data-color="${STATUS_COLOR[g.status]}"><span class="dot"></span>${STATUS_NAME[g.status]}<span class="n">${g.items.length}</span></div>` : ''}<div class="group-items" data-drop-status="${g.status}">${rows.join('')}</div>`
     })
     .join('')
 }
 
-/** Title; then project, priority and labels; then a quiet line of progress, links and the agent session. */
-function cardHtml(todo: Todo, colors: Colors, showProject: boolean, leaving: boolean, projectColors: Colors): string {
+/** Title; then parent, project, priority and labels; then a quiet line of progress, sub-issues, links and the agent session. */
+function cardHtml(todo: Todo, colors: Colors, showProject: boolean, leaving: boolean, projectColors: Colors, family: Family): string {
   const id = esc(todo.id)
   const meta = [
+    parentLabelHtml(family.parent),
     showProject && todo.project ? projectChip(todo.project, projectColors) : '',
     todo.priority ? priorityChip(todo.priority) : '',
     labelsHtml(todo, colors)
   ].join('')
-  const foot = [progressHtml(todo), linksHtml(todo, 2), sessionChip(todo, 'button')].join('')
+  const foot = [progressHtml(todo), subChipHtml(family.subs), linksHtml(todo, 2), sessionChip(todo, 'button')].join('')
   return `<article class="card${isDone(todo) ? ' is-done' : ''}${leaving ? ' is-leaving' : ''}" draggable="true" data-drag-id="${id}" data-action="open" data-id="${id}" tabindex="0">
   <div class="card-head">${statusIcon(todo)}<p class="card-title"><span>${esc(todo.title)}</span></p>${refHtml(todo, 'card-ref')}</div>${meta ? `<div class="card-meta">${meta}</div>` : ''}${foot ? `<div class="card-foot">${foot}</div>` : ''}
 </article>`
@@ -367,7 +399,8 @@ export function boardHtml(
   colors: Colors,
   showProject = true,
   leaving: Leaving = new Map(),
-  projectColors: Colors = {}
+  projectColors: Colors = {},
+  all: readonly Todo[] = todos
 ): string {
   const shown = visibleTodos(placed(todos, leaving), 'all', query, priority)
   const byId = new Map(todos.map((t) => [t.id, t]))
@@ -375,7 +408,7 @@ export function boardHtml(
     const items = shown.filter((t) => t.status === status)
     const cards = items.map((t) => {
       const real = byId.get(t.id) ?? t
-      return cardHtml(real, colors, showProject, real !== t, projectColors)
+      return cardHtml(real, colors, showProject, real !== t, projectColors, familyOf(all, real))
     })
     return `<section class="column" aria-label="${STATUS_NAME[status]}">
   <header class="column-head" data-color="${STATUS_COLOR[status]}"><span class="dot"></span>${STATUS_NAME[status]}<span class="n">${items.length}</span></header>
@@ -508,10 +541,12 @@ export function detailsHtml(todo: Todo, mode: 'panel' | 'board'): string {
   return `<div class="d-nav">${nav}<span id="d-ref" class="d-ref"></span></div>
 <textarea id="d-title" class="d-title" aria-label="Title" maxlength="300" rows="1" spellcheck="false">${esc(todo.title)}</textarea>
 <div id="d-description" class="md-field" data-field="description"></div>
+<section id="d-subs-wrap" class="d-subs"><div id="d-subs"></div><label class="sub-add">${PLUS_ICON}<input id="d-sub-add" class="tag-add" placeholder="Add sub-issue" maxlength="300" autocomplete="off" aria-label="Add a sub-issue" /></label></section>
 <div class="props">
   <div class="prop"><span class="prop-name">Status</span><span class="prop-value chips" id="d-status" role="radiogroup" aria-label="Status"></span></div>
   <div class="prop"><span class="prop-name">Priority</span><span class="prop-value chips" id="d-priority" role="radiogroup" aria-label="Priority"></span></div>
   <div class="prop"><span class="prop-name">Project</span><span class="prop-value project-edit"><span id="d-project-dot"></span><input id="d-project" class="tag-add project-input" autocomplete="off" role="combobox" aria-autocomplete="list" aria-label="Project" placeholder="Add to a project" maxlength="60" /><span id="d-project-menu" class="project-menu"></span></span></div>
+  <div class="prop" id="d-parent-row"><span class="prop-name">Parent</span><span class="prop-value parent-edit"><span id="d-parent" class="parent-value"></span><input id="d-parent-find" class="tag-add parent-input" autocomplete="off" role="combobox" aria-autocomplete="list" aria-label="Make sub-issue of" placeholder="Make sub-issue of…" maxlength="60" /><span id="d-parent-menu" class="project-menu"></span></span></div>
   <div class="prop prop-top"><span class="prop-name">Labels</span><span class="prop-value labels-edit"><span id="d-labels" class="labels"></span><input id="d-tag-add" class="tag-add" aria-label="Add a label" placeholder="Add label" maxlength="40" /></span></div>
   <div id="d-palette"></div>
   <div class="prop prop-top"><span class="prop-name">Links</span><span class="prop-value links-edit"><span id="d-links" class="links"></span><input id="d-link-add" class="tag-add link-add" aria-label="Add a link" placeholder="Paste a link or owner/repo#123" /></span></div>
@@ -539,12 +574,51 @@ export function detailsPriorityHtml(todo: Todo): string {
     .join('')
 }
 
-export function markdownViewHtml(field: TextField, markdown: string): string {
+/** `promote`: each checklist item gets a button that turns it into a sub-issue. */
+export function markdownViewHtml(field: TextField, markdown: string, promote = false): string {
   const prompt = field === 'description' ? 'Add a description…' : 'Add notes…'
   if (!markdown.trim()) {
     return `<button class="md-empty" type="button" data-action="edit-field" data-field="${field}">${prompt}</button>`
   }
-  return `<div class="md" data-action="edit-field" data-field="${field}" title="Click to edit">${renderMarkdown(markdown, field)}</div>`
+  const html = renderMarkdown(markdown, field)
+  const body = promote
+    ? html.replace(
+        /(<li class="md-task[^>]*>[\s\S]*?data-index="(\d+)"[\s\S]*?)<\/li>/g,
+        (_, item: string, index: string) =>
+          `${item}<button class="promote" type="button" data-action="promote-item" data-field="${field}" data-index="${index}" aria-label="Turn into sub-issue" title="Turn into sub-issue">${SUB_ICON}</button></li>`
+      )
+    : html
+  return `<div class="md" data-action="edit-field" data-field="${field}" title="Click to edit">${body}</div>`
+}
+
+const SUB_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3v5.5a2 2 0 0 0 2 2h6.5M10 8l2.5 2.5L10 13"/></svg>'
+
+/** The Sub-issues section of a parent's details: a count, each child with its status icon, and a quiet note once all are done; empty without sub-issues. */
+export function subIssuesHtml(todo: Todo, children: readonly Todo[]): string {
+  if (children.length === 0) return ''
+  const done = children.filter(isDone).length
+  const n = `<span class="n">${done}/${children.length}</span>`
+  const allDone = done === children.length && !isDone(todo) ? '<span class="subs-done">All sub-issues done</span>' : ''
+  const rows = children
+    .map(
+      (c) =>
+        `<div class="sub-row${isDone(c) ? ' is-done' : ''}">${statusIcon(c)}<button class="sub-title" type="button" data-action="open" data-id="${esc(c.id)}" title="Open ${esc(c.title)}"><span class="title-text">${esc(c.title)}</span></button>${refHtml(c, 'row-ref')}</div>`
+    )
+    .join('')
+  return `<h2 class="d-section subs-head">Sub-issues${n}${allDone}</h2><div class="sub-list">${rows}</div>`
+}
+
+/** The Parent property: the parent's address and title, which open it, and × to detach. */
+export const parentLinkHtml = (parent: Todo): string =>
+  `<button class="parent-link" type="button" data-action="open" data-id="${esc(parent.id)}" title="Open ${esc(parent.title)}">${parent.ref ? `<span class="parent-ref">${esc(parent.ref)}</span>` : ''}<span class="parent-title">${esc(parent.title)}</span></button><button class="label-x" type="button" data-action="parent-detach" aria-label="Detach from ${esc(parent.ref || parent.title)}" title="Detach">${X_ICON}</button>`
+
+/** To-dos `todo` can become a sub-issue of, narrowed by `typed` (title or address). */
+export function parentItems(todos: readonly Todo[], todo: Todo, typed: string): MenuItem[] {
+  const q = typed.trim().toLowerCase()
+  return todos
+    .filter((t) => canNest(todos, todo.id, t.id) && (!q || t.title.toLowerCase().includes(q) || t.ref.toLowerCase().includes(q)))
+    .slice(0, 50)
+    .map((t) => ({ value: t.id, label: t.title, ...(t.ref ? { hint: t.ref } : {}) }))
 }
 
 export function detailsLinksHtml(todo: Todo): string {
@@ -594,7 +668,9 @@ export function pageNavHtml(mode: 'panel' | 'board', fromSettings: boolean): str
 }
 
 export type StorageMode = 'orca' | 'files'
-export type SettingsView = { notes: boolean; storage: StorageMode; projects: number }
+/** Where sub-issues show in the list: their own status group, or under their parent. */
+export type SubsMode = 'status' | 'parent'
+export type SettingsView = { notes: boolean; storage: StorageMode; projects: number; subs?: SubsMode }
 
 /** One row per setting: its name, a one-line hint and its control. */
 export function settingsHtml(s: SettingsView, nav: string): string {
@@ -602,6 +678,13 @@ export function settingsHtml(s: SettingsView, nav: string): string {
     .map(
       (m) =>
         `<button class="segment" type="button" role="radio" aria-checked="${s.storage === m}" data-action="set-storage" data-value="${m}">${m === 'orca' ? 'Orca' : 'Files'}</button>`
+    )
+    .join('')
+  const subs = s.subs ?? 'status'
+  const subModes = (['status', 'parent'] as const)
+    .map(
+      (m) =>
+        `<button class="segment" type="button" role="radio" aria-checked="${subs === m}" data-action="set-subs" data-value="${m}">${m === 'status' ? 'In their status' : 'Under their parent'}</button>`
     )
     .join('')
   return `${nav}
@@ -614,6 +697,10 @@ export function settingsHtml(s: SettingsView, nav: string): string {
   <div class="setting">
     <span class="setting-text"><span class="setting-name" id="s-storage">Storage</span><span class="setting-hint">Files also keeps each to-do as a .md in its repo’s .kanso/todos.</span></span>
     <span class="segmented" role="radiogroup" aria-labelledby="s-storage" data-value="${s.storage}">${modes}</span>
+  </div>
+  <div class="setting">
+    <span class="setting-text"><span class="setting-name" id="s-subs">Sub-issues</span><span class="setting-hint">Where sub-issues show in the list.</span></span>
+    <span class="segmented is-wide" role="radiogroup" aria-labelledby="s-subs" data-value="${subs}">${subModes}</span>
   </div>
   <button class="setting setting-link" type="button" data-action="open-projects">
     <span class="setting-text"><span class="setting-name">Projects</span><span class="setting-hint">Names, colours and linked repos.</span></span>

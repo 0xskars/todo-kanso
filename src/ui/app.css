@@ -3610,3 +3610,256 @@ html.dark[data-appearance='auto'] .segmented::before {
     display: none;
   }
 }
+
+/* Sub-issues */
+
+/* A parent's ring of done sub-issues; muted, like checklist progress. */
+.sub-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sub-chip svg {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke-width: 1.6;
+}
+
+.sub-track {
+  stroke: var(--border-strong);
+}
+
+.sub-arc {
+  stroke: currentColor;
+  transition: stroke-dasharray 0.2s ease;
+}
+
+.sub-chip.is-complete {
+  color: var(--success);
+}
+
+.card-foot .sub-chip {
+  height: 20px;
+}
+
+/* `↳ WEB-12` on a sub-issue: quiet monospace that truncates. */
+.parent-label {
+  max-width: 9em;
+  overflow: hidden;
+  color: var(--text-3);
+  font: 11px/20px ui-monospace, 'SF Mono', Menlo, monospace;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.card-meta .parent-label {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* Under their parent: indented, with a hairline back to it. */
+.row.is-child {
+  margin-left: 18px;
+}
+
+.row.is-child::after {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: -8px;
+  width: 1px;
+  background: var(--border);
+  content: '';
+}
+
+@container (max-width: 320px) {
+  .row .parent-label {
+    display: none;
+  }
+
+  .row.is-child {
+    margin-left: 10px;
+  }
+}
+
+/* Dropping here makes the dragged to-do a sub-issue. */
+.is-nest-target {
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  transition: box-shadow 0.15s ease, background 0.15s ease;
+}
+
+/* Details: the Sub-issues section. */
+.d-subs {
+  margin: 4px 0 14px;
+}
+
+.subs-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.subs-head .n {
+  color: var(--text-3);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.subs-done {
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--success);
+  font-weight: 400;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sub-list {
+  margin: 0 -6px;
+}
+
+.sub-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 0 0 0 6px;
+  border-radius: var(--radius);
+}
+
+.sub-row:hover {
+  background: var(--hover);
+}
+
+.sub-title {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+}
+
+.sub-title .title-text {
+  min-width: 0;
+}
+
+.sub-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  color: var(--text-3);
+  cursor: text;
+}
+
+.sub-add svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+.sub-add .tag-add {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Details: the Parent property. */
+.parent-edit {
+  position: relative;
+  gap: 4px;
+}
+
+.parent-value {
+  display: contents;
+}
+
+.parent-link {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border-radius: var(--radius);
+  text-align: left;
+}
+
+.parent-link:hover {
+  background: var(--hover);
+}
+
+.parent-ref {
+  flex: none;
+  color: var(--text-3);
+  font: 11px/1 ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+.parent-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.parent-input {
+  width: 100%;
+  height: 26px;
+}
+
+/* Turn a checklist item into a sub-issue: shows on hover. */
+.md-task {
+  position: relative;
+}
+
+.promote {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-left: auto;
+  border-radius: 5px;
+  color: var(--text-3);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.promote svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.md-task:hover .promote,
+.promote:focus-visible {
+  opacity: 1;
+}
+
+.promote:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+/* Settings: a two-choice control with longer labels; it moves under its text when narrow. */
+.setting:has(.segmented.is-wide) {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.segmented[data-value='parent']::before {
+  transform: translateX(100%);
+}
+
+.segmented.is-wide .segment {
+  padding: 0 10px;
+  white-space: nowrap;
+}
