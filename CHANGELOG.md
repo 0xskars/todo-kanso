@@ -7,6 +7,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Added
 
 - **Sub-issues**: a to-do can sit under another, one level deep. Type `^WEB-12` in quick add to add one; it starts with its parent's project and labels.
+- A parent shows its sub-issue progress (`2/3`) on rows and cards; a sub-issue shows `↳ WEB-12`. Details list a to-do's sub-issues with an inline "Add sub-issue", and a sub-issue's Parent row opens or detaches its parent.
+- "Make sub-issue of…" in details, dragging a to-do onto another, or turning a checklist item into a sub-issue.
+- Settings › Sub-issues: keep them in their status, or list them under their parent.
 - Hand-offs name a sub-issue's parent, and list a parent's sub-issues with their status.
 - Requests: `todos.add` and `todos.update` take `parent` (an id or address; `null` clears it); `todos.get` returns `parent` and `children`. Removing a parent keeps its sub-issues.
 - File storage writes `parent: WEB-12` on sub-issues and reads it back on Refresh.
