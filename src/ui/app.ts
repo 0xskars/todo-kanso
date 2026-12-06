@@ -1,5 +1,6 @@
 // Controller for the panel and the board tab: renders view.ts and sends changes to the worker.
 import {
+  childrenOf,
   cyclePriority,
   handoffText,
   isAgentState,
@@ -17,6 +18,8 @@ import {
   STORAGE_KEY,
   TAG_COLORS_KEY,
   tagColor,
+  parentOf,
+  removeChecklistItem,
   toggleChecklistItem,
   toggledStatus,
   unlinkSession,
@@ -56,6 +59,7 @@ import {
   boardHtml,
   detailsAgentHtml,
   detailsDatesHtml,
+  canNest,
   detailsHtml,
   detailsLabelsHtml,
   detailsLinksHtml,
@@ -64,6 +68,8 @@ import {
   footHtml,
   headerHtml,
   listHtml,
+  parentItems,
+  parentLinkHtml,
   markdownViewHtml,
   MANAGE_PROJECTS,
   newProjectHtml,
@@ -86,6 +92,7 @@ import {
   refChipHtml,
   runningItems,
   settingsHtml,
+  subIssuesHtml,
   tabsHtml,
   workspaceItems,
   type Agent,
@@ -93,6 +100,7 @@ import {
   type Layout,
   type MenuItem,
   type PastSession,
+  type SubsMode,
   type RunningAgent,
   type SendNote,
   type WorkspaceOption
@@ -113,7 +121,9 @@ function linksFrom(text: string): { urls: string[]; bad: string | null } {
 export type Mode = 'panel' | 'board'
 
 /** Persisted view preferences; `tabLayout` is the large view's own, so switching it leaves the panel alone. */
-type Ui = { filter: Filter; appearance: 'light' | 'auto'; scope: Scope; layout: Layout; tabLayout: Layout; agent: Agent }
+type Ui = { filter: Filter; appearance: 'light' | 'auto'; scope: Scope; layout: Layout; tabLayout: Layout; agent: Agent; subs: SubsMode }
+/** Menus that float under a typed field, which keeps focus and handles its own keys. */
+const fieldMenu = (name: string | undefined): boolean => name === 'project' || name === 'parent'
 const UI_KEY = 'ui'
 
 const fieldsOf = (value: unknown): Record<string, unknown> =>
@@ -127,7 +137,8 @@ function parseUi(value: unknown): Ui {
     scope: parseScope(r.scope),
     layout: r.layout === 'board' ? 'board' : 'list',
     tabLayout: r.tabLayout === 'list' ? 'list' : 'board',
-    agent: AGENTS.find((a) => a === r.agent) ?? 'omp'
+    agent: AGENTS.find((a) => a === r.agent) ?? 'omp',
+    subs: r.subs === 'parent' ? 'parent' : 'status'
   }
 }
 
@@ -326,6 +337,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       return { items: todo ? recentItems(todo, recent ?? [], Date.now()) : [], current: '' }
     }
     if (name === 'send-session') return { items: runningItems(running ?? []), current: '' }
+    if (name === 'parent') {
+      const todo = selected()
+      const typed = detailsView.querySelector<HTMLInputElement>('#d-parent-find')?.value ?? ''
+      return { items: todo ? parentItems(todos, todo, typed) : [], current: '' }
+    }
     if (name.startsWith('proj:')) {
       const p = projects.find((r) => projectMenu(r.name) === name)
       if (!p) return { items: [], current: '' }
@@ -376,7 +392,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     paint(filterNote, note)
     filterNote.hidden = note === ''
     board.hidden = !asBoard
-    if (asBoard) paint(board, boardHtml(inScope, query, priority, colors, showProject, leaving, marks))
+    if (asBoard) paint(board, boardHtml(inScope, query, priority, colors, showProject, leaving, marks, todos))
     if (listView && tabs && list && foot) {
       // The panel swaps the list for the details; the board tab's details are a drawer over it.
       listView.hidden = mode === 'panel' ? !detailsView.hidden : asBoard
@@ -384,7 +400,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       list.hidden = asBoard
       if (mode === 'panel' && !detailsView.hidden) return
       paint(tabs, tabsHtml(inScope, ui.filter))
-      paint(list, listHtml(inScope, ui.filter, query, priority, colors, showProject, leaving, marks))
+      paint(list, listHtml(inScope, ui.filter, query, priority, colors, showProject, leaving, marks, ui.subs === 'parent', todos))
       const footer = asBoard ? '' : footHtml(inScope.filter((t) => t.status === 'done').length, confirmingClear)
       paint(foot, footer)
       foot.hidden = footer === ''
@@ -402,7 +418,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       const html =
         kind === 'guide'
           ? guideHtml(nav, copied?.what === 'brief' ? copied.result : null)
-          : settingsHtml({ notes: notesEnabled, storage: fileMode ? 'files' : 'orca', projects: projects.length }, nav)
+          : settingsHtml({ notes: notesEnabled, storage: fileMode ? 'files' : 'orca', projects: projects.length, subs: ui.subs }, nav)
       if (fresh) {
         detailsView.innerHTML = html
         // A long page starts at its top, wherever the view before was scrolled.
@@ -469,6 +485,17 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         Date.now()
       )
     )
+    const parent = parentOf(todos, todo)
+    const children = childrenOf(todos, todo.id)
+    element('#d-subs-wrap', detailsView).hidden = parent !== null
+    paint(element('#d-subs', detailsView), parent ? '' : subIssuesHtml(todo, children))
+    element('#d-parent-row', detailsView).hidden = !parent && children.length > 0
+    paint(element('#d-parent', detailsView), parent ? parentLinkHtml(parent) : '')
+    const find = element<HTMLInputElement>('#d-parent-find', detailsView)
+    find.hidden = parent !== null
+    const picking = menu?.name === 'parent' ? menu.active : null
+    paint(element('#d-parent-menu', detailsView), picking === null ? '' : menuListHtml('parent', menuOf('parent').items, '', picking, 'No to-dos to pick'))
+    find.setAttribute('aria-expanded', String(picking !== null))
     for (const field of ['description', 'notes'] as const) renderField(todo, field)
   }
 
@@ -476,7 +503,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   function renderField(todo: Todo, field: TextField): void {
     const box = element(`#d-${field}`, detailsView)
     if (editing !== field) {
-      paint(box, markdownViewHtml(field, todo[field]))
+      paint(box, markdownViewHtml(field, todo[field], todo.parentId === null))
       return
     }
     if (box.querySelector('textarea')) return
@@ -1108,6 +1135,16 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     menu = null
     if (name.startsWith('proj:')) return pickProject(name, value)
     if (name === 'scope' && value === MANAGE_PROJECTS) return openPage('projects')
+    if (name === 'parent') {
+      const field = detailsView.querySelector<HTMLInputElement>('#d-parent-find')
+      if (field) {
+        field.value = ''
+        field.blur()
+      }
+      const todo = selected()
+      if (todo) setParent(todo.id, value)
+      return render()
+    }
     if (name === 'project') {
       const field = projectInput()
       if (field) {
@@ -1145,7 +1182,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const { items } = menuOf(m.name)
     const last = items.length - 1
     // Home and End stay with the text in the project field.
-    const inField = m.name === 'project'
+    const inField = fieldMenu(m.name)
     let active = m.active
     if (event.key === 'ArrowDown') active = active >= last ? 0 : active + 1
     else if (event.key === 'ArrowUp') active = active <= 0 ? last : active - 1
@@ -1176,7 +1213,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   })
   // Focus leaving a header menu closes it.
   document.addEventListener('focusin', (event) => {
-    if (!menu || menu.name === 'project') return
+    if (!menu || fieldMenu(menu.name)) return
     if (event.target instanceof Element && event.target.closest('.menu')) return
     menu = null
     render()
@@ -1185,7 +1222,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   document.addEventListener('click', (event) => {
     // A click outside an open header menu closes it.
     const inMenu = event.target instanceof Element && event.target.closest('.menu, .menu-list')
-    if (menu && menu.name !== 'project' && !inMenu) {
+    if (menu && !fieldMenu(menu.name) && !inMenu) {
       menu = null
       render()
     }
@@ -1197,6 +1234,22 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     switch (target.dataset.action) {
       case 'toggle':
         if (todo) toggle(todo, target)
+        break
+      case 'parent-detach':
+        if (current) setParent(current.id, null)
+        break
+      case 'promote-item': {
+        const field = target.dataset.field
+        const index = Number(target.dataset.index)
+        if (!current || !isTextField(field) || !Number.isInteger(index)) break
+        const { markdown, text } = removeChecklistItem(current[field], index)
+        if (!text.trim()) break
+        update(current.id, { [field]: markdown })
+        run(orca.plugin.request('todos.add', { text, parent: current.id }))
+        break
+      }
+      case 'set-subs':
+        saveUi({ subs: value === 'parent' ? 'parent' : 'status' })
         break
       case 'cycle':
         if (todo) update(todo.id, { priority: cyclePriority(todo.priority) })
@@ -1392,7 +1445,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       case 'copy-handoff':
         if (current) {
           void fileFor(current)
-            .then((file) => copyText(handoffText(current, file)))
+            .then((file) => copyText(handoffText(current, file, todos)))
             .then((ok) => flashCopied('handoff', ok))
         }
         break
@@ -1424,8 +1477,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (event.target instanceof HTMLInputElement && event.target.id === 'd-project') saveProject(event.target)
   })
   detailsView.addEventListener('focusin', (event) => {
-    if (event.target instanceof HTMLInputElement && event.target.id === 'd-project') {
-      menu = { name: 'project', active: -1 }
+    if (event.target instanceof HTMLInputElement && (event.target.id === 'd-project' || event.target.id === 'd-parent-find')) {
+      menu = { name: event.target.id === 'd-project' ? 'project' : 'parent', active: -1 }
       render()
     }
   })
@@ -1452,6 +1505,28 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     }
     const todo = selected()
     if (!todo) return
+    if (field instanceof HTMLInputElement && field.id === 'd-parent-find') {
+      if (menu?.name === 'parent' && menuKey(event)) return
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        menu = { name: 'parent', active: 0 }
+        render()
+      } else if (event.key === 'Escape') {
+        field.value = ''
+        field.blur()
+      }
+      return
+    }
+    if (field instanceof HTMLInputElement && field.id === 'd-sub-add') {
+      if (event.key === 'Escape') {
+        field.value = ''
+        field.blur()
+      } else if (event.key === 'Enter' && !event.isComposing && field.value.trim()) {
+        run(orca.plugin.request('todos.add', { text: field.value, parent: todo.id }))
+        field.value = ''
+      }
+      return
+    }
     if (field instanceof HTMLInputElement && field.id === 'd-project') {
       if (menu?.name === 'project' && menuKey(event)) return
       if (event.key === 'ArrowDown') {
@@ -1528,8 +1603,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   })
   detailsView.addEventListener('input', (event) => {
     const field = event.target
-    if (field instanceof HTMLInputElement && field.id === 'd-project') {
-      menu = { name: 'project', active: -1 }
+    if (field instanceof HTMLInputElement && (field.id === 'd-project' || field.id === 'd-parent-find')) {
+      menu = { name: field.id === 'd-project' ? 'project' : 'parent', active: -1 }
       render()
       return
     }
@@ -1552,7 +1627,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       }
       return
     }
-    if (field instanceof HTMLInputElement && field.id === 'd-project' && menu?.name === 'project') {
+    if (field instanceof HTMLInputElement && (field.id === 'd-project' || field.id === 'd-parent-find') && (menu?.name === 'project' || menu?.name === 'parent')) {
       menu = null
       render()
       return
@@ -1581,7 +1656,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   }
 
   document.addEventListener('keydown', (event) => {
-    if (menu && menu.name !== 'project' && menuKey(event)) return
+    if (menu && !fieldMenu(menu.name) && menuKey(event)) return
     const typing = isTyping(event.target)
     if (event.key === '/' && !typing && (mode === 'board' || !selectedId)) {
       event.preventDefault()
@@ -1688,8 +1763,28 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   // Drag and drop.
   let dragId: string | null = null
 
+  /** Hovering a to-do's body this long while dragging makes the drop nest under it. */
+  const NEST_MS = 300
+  let nestHover: string | null = null
+  let nestId: string | null = null
+  let nestTimer: ReturnType<typeof setTimeout> | undefined
+
   function clearDropMarks(): void {
     for (const el of document.querySelectorAll('.drop-before, .drop-end')) el.classList.remove('drop-before', 'drop-end')
+  }
+
+  function clearNest(): void {
+    clearTimeout(nestTimer)
+    nestHover = null
+    nestId = null
+    for (const el of document.querySelectorAll('.is-nest-target')) el.classList.remove('is-nest-target')
+  }
+
+  /** Optimistic like `update`; the worker checks the rules. */
+  function setParent(id: string, parent: string | null): void {
+    todos = todos.map((t) => (t.id === id ? { ...t, parentId: parent, updatedAt: Date.now() } : t))
+    render()
+    run(orca.plugin.request('todos.update', { id, parent }))
   }
 
   /** The item a drop at `y` lands before; null for the end. */
@@ -1714,6 +1809,27 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     item.classList.add('is-dragging')
   })
   document.addEventListener('dragover', (event) => {
+    // The middle half of another to-do, held for a beat, nests; its edges reorder as before.
+    const over = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-drag-id]') : null
+    const box = over?.getBoundingClientRect()
+    const overId = over?.dataset.dragId ?? null
+    const body =
+      dragId && overId && box && Math.abs(event.clientY - (box.top + box.height / 2)) < box.height / 4 && canNest(todos, dragId, overId) ? overId : null
+    if (body !== nestHover) {
+      clearNest()
+      nestHover = body
+      if (body && over) {
+        nestTimer = setTimeout(() => {
+          nestId = body
+          clearDropMarks()
+          over.classList.add('is-nest-target')
+        }, NEST_MS)
+      }
+    }
+    if (nestId && dragId) {
+      event.preventDefault()
+      return
+    }
     const zone = zoneOf(event)
     if (!zone || !dragId) return
     event.preventDefault()
@@ -1723,6 +1839,14 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     else zone.classList.add('drop-end')
   })
   document.addEventListener('drop', (event) => {
+    if (nestId && dragId) {
+      event.preventDefault()
+      const child = dragId
+      const parent = nestId
+      clearNest()
+      setParent(child, parent)
+      return
+    }
     const zone = zoneOf(event)
     const id = dragId
     const status: Status | undefined = isStatus(zone?.dataset.dropStatus) ? zone?.dataset.dropStatus : undefined
@@ -1740,6 +1864,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   })
   document.addEventListener('dragend', () => {
     dragId = null
+    clearNest()
     clearDropMarks()
     for (const el of document.querySelectorAll('.is-dragging')) el.classList.remove('is-dragging')
   })
