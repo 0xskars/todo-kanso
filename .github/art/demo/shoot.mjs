@@ -1,5 +1,5 @@
 // Drives headless Chrome over the DevTools protocol: captures the demo panel and board, then lays out the README and catalog images.
-// node shoot.mjs captures <bundle dir> <captures dir>   — each scene in both themes, from the esbuild bundles of panel.ts and board.ts
+// node shoot.mjs captures <bundle dir> <captures dir> [scene…]   — each scene (or those named) in both themes, from the esbuild bundles of panel.ts and board.ts
 // node shoot.mjs images <captures dir> <images dir>     — board-*.png and settings-*.png
 // node shoot.mjs render <page.html[#hash]> <width> <height> <scale> <png>   — one art page, such as hero.html#dark or cover.html
 import { spawn } from 'node:child_process'
@@ -55,7 +55,39 @@ const SCENES = {
       await tab.click('[data-action="open-projects"]', '#p-rows .proj-row')
       await tab.click('[data-action="menu"][data-value="proj:Web"]', '.proj-more .menu-list')
     }
-  }
+  },
+  'header-300': { page: 'panel', size: [300, 360], notesUi: { collapsed: true } },
+  'header-420': { page: 'panel', size: [420, 360], notesUi: { collapsed: true } },
+  /** The fullest header: file storage adds Refresh. */
+  'header-300-files': {
+    page: 'panel',
+    size: [300, 360],
+    notesUi: { collapsed: true },
+    steps: async (tab) => {
+      await tab.click('[data-action="settings"]', '.settings')
+      await tab.click('[data-action="set-storage"][data-value="files"]', '.segmented[data-value="files"]')
+      await tab.click('[data-action="close"]', '[data-action="refresh"]')
+    }
+  },
+  guide: { page: 'panel', notesUi: { collapsed: true }, steps: openGuide },
+  'guide-agents': { page: 'panel', notesUi: { collapsed: true }, steps: async (tab) => (await openGuide(tab), tab.top('#g-keys')) },
+  'guide-brief': { page: 'panel', notesUi: { collapsed: true }, steps: async (tab) => (await openGuide(tab), tab.top('#g-agent-brief')) },
+  'guide-brief-300': { page: 'panel', size: [300, 800], notesUi: { collapsed: true }, steps: async (tab) => (await openGuide(tab), tab.top('#g-agent-brief')) },
+  'guide-copied': {
+    page: 'panel',
+    notesUi: { collapsed: true },
+    steps: async (tab) => {
+      await openGuide(tab)
+      await tab.top('#g-agent-brief')
+      await tab.click('[data-action="copy-brief"]', '.guide-copy.is-copied')
+    }
+  },
+  'guide-board': { page: 'board', size: [1280, 800], steps: openGuide }
+}
+
+/** The Guide from the header's ? button. */
+async function openGuide(tab) {
+  await tab.click('[data-action="guide"]', '.guide')
 }
 
 const COMPOSITES = {
@@ -138,6 +170,15 @@ async function openChrome() {
       if (ready) await tab.waitFor(`document.querySelector(${sel(ready)})`)
       await sleep(300)
     },
+    /** Scrolls the nearest scrolling ancestor, else the page, so `selector` starts at its top. */
+    top: (selector) =>
+      evaluate(`(() => {
+        const el = document.querySelector(${sel(selector)})
+        let box = el.parentElement
+        while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement
+        box ??= document.scrollingElement
+        box.scrollTop += el.getBoundingClientRect().top - (box === document.scrollingElement ? 0 : box.getBoundingClientRect().top) - 12
+      })()`),
     /** Scrolls the nearest scrolling ancestor just enough to show all of `selector`. */
     fit: (selector) =>
       evaluate(`(() => {
@@ -177,11 +218,13 @@ function writePage(bundles, page) {
   return pathToFileURL(join(bundles, `${page}.html`)).href
 }
 
-async function captures(bundles, out) {
+/** `only`: scene names to capture; all when empty. */
+async function captures(bundles, out, only = []) {
   const pages = { panel: writePage(bundles, 'panel'), board: writePage(bundles, 'board') }
   const tab = await openChrome()
   try {
     for (const [name, scene] of Object.entries(SCENES)) {
+      if (only.length && !only.includes(name)) continue
       for (const theme of THEMES) {
         const seed = encodeURIComponent(JSON.stringify({ theme, ui: scene.ui, notesUi: scene.notesUi }))
         await tab.open(`${pages[scene.page]}#${seed}`, scene.size ?? PANEL)
@@ -230,7 +273,7 @@ async function render(page, width, height, scale, out) {
 /** Real paths, so printed names are relative to the repo even under a symlinked /tmp. */
 const real = (dir) => (mkdirSync(dir, { recursive: true }), realpathSync(dir))
 const [command, ...args] = process.argv.slice(2)
-if (command === 'captures') await captures(real(args[0]), real(args[1]))
+if (command === 'captures') await captures(real(args[0]), real(args[1]), args.slice(2))
 else if (command === 'images') await images(real(args[0]), real(args[1]))
 else if (command === 'render') await render(...args)
-else throw new Error('usage: node shoot.mjs captures <bundle dir> <captures dir> | images <captures dir> <images dir> | render <page.html[#hash]> <w> <h> <scale> <png>')
+else throw new Error('usage: node shoot.mjs captures <bundle dir> <captures dir> [scene…] | images <captures dir> <images dir> | render <page.html[#hash]> <w> <h> <scale> <png>')

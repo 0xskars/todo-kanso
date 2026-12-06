@@ -3450,3 +3450,163 @@ html.dark[data-appearance='auto'] .segmented::before {
     animation: rise-in 140ms ease-out;
   }
 }
+
+/* The Guide page: short sections, keys and code that wrap, and the agent's instructions with Copy. */
+.guide {
+  display: grid;
+  gap: 22px;
+  margin-top: 4px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.guide-h {
+  margin: 0 0 6px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.006em;
+}
+
+.guide-lead {
+  margin: 0 0 6px;
+}
+
+.guide-sec > :last-child {
+  margin-bottom: 0;
+}
+
+.guide-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 16px;
+}
+
+.guide-list li::marker {
+  color: var(--text-3);
+}
+
+.guide strong {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.guide code,
+.guide kbd {
+  font: 11.5px/1.4 ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+.guide :not(pre) > code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* A header icon, drawn as in the header. */
+.guide-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin: 0 1px;
+  border-radius: 5px;
+  background: var(--hover);
+  color: var(--text);
+  vertical-align: -5px;
+}
+
+.guide-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.guide-keys {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.guide-keys li {
+  display: grid;
+  grid-template-columns: 60px 1fr;
+  gap: 10px;
+  align-items: baseline;
+}
+
+.guide-kbd {
+  display: flex;
+  gap: 3px;
+}
+
+.guide kbd {
+  min-width: 20px;
+  padding: 1px 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  color: var(--text);
+  text-align: center;
+}
+
+/* Wraps, never scrolls sideways; a wrapped bullet hangs under its text. */
+.guide-code {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--hover);
+  color: var(--text);
+  font: 12px/1.55 ui-monospace, 'SF Mono', Menlo, monospace;
+  white-space: pre-wrap;
+}
+
+.guide pre code {
+  font: inherit;
+}
+
+.guide-code .gl {
+  display: block;
+}
+
+.guide-code .gl.is-item {
+  padding-left: 2ch;
+  text-indent: -2ch;
+}
+
+.guide-brief {
+  margin-top: 8px;
+  border-radius: 8px;
+  background: var(--hover);
+}
+
+.guide-brief-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 4px 4px 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-3);
+  font: 11px/1 ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+.guide-brief .guide-code {
+  margin: 0;
+  padding: 10px 10px 12px;
+  background: none;
+  font-size: 11.5px;
+}
+
+.guide-copy:hover {
+  background: var(--active);
+}
+
+/* A narrow panel with Refresh has no room for the Guide's button; Settings links to it. */
+@media (max-width: 340px) {
+  .head-actions:has(.refresh) .guide-btn {
+    display: none;
+  }
+}

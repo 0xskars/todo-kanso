@@ -1,5 +1,7 @@
 # Todo Kanso guide
 
+The same in short, with instructions for your agent: the **?** in the panel's header, or **Guide** in Settings.
+
 ## Quick add
 
 ```

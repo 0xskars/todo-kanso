@@ -276,3 +276,27 @@ test('notes: add, derive titles, update, list newest first, remove', async () =>
     await assert.rejects(worker.request(name, input), (e: unknown) => e instanceof Error && 'code' in e && e.code === 'invalid_params')
   }
 })
+
+test('the Guide opens once, on a fresh install only; an upgrade just sets the flag', async () => {
+  const fresh = mockHost()
+  worker = await mountWorker(workerModule, { host: fresh })
+  const asked = await Promise.all([worker.request('guide.firstRun'), worker.request('guide.firstRun')])
+  assert.deepEqual(asked, [{ show: true }, { show: false }], 'two panels: only the first shows it')
+  assert.equal(fresh.data().storage[workerModule.GUIDE_SEEN_KEY], true)
+  await worker.request('todos.add', { text: 'First' })
+  assert.deepEqual(await worker.request('guide.firstRun'), { show: false })
+  await worker.deactivate()
+
+  for (const [name, input] of [
+    ['todos.add', { text: 'Kept' }],
+    ['notes.add', { body: 'Kept' }]
+  ] as const) {
+    const upgraded = mockHost()
+    worker = await mountWorker(workerModule, { host: upgraded })
+    await worker.request(name, input)
+    assert.deepEqual(await worker.request('guide.firstRun'), { show: false }, `with ${name}`)
+    assert.equal(upgraded.data().storage[workerModule.GUIDE_SEEN_KEY], true)
+    await worker.deactivate()
+  }
+  worker = undefined
+})

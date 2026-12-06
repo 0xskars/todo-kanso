@@ -52,6 +52,7 @@ orca plugin release-entry .                     # the catalog entry builds
 | `src/ui/view.ts` | Pure HTML builders for the list, board and details. |
 | `src/ui/notes.ts`, `notes-view.ts` | The Notes pane: controller and HTML builders. |
 | `src/ui/history.ts`, `panes.ts`, `swipe.ts` | Back/forward history, per pane, and two-finger swipes. |
+| `src/ui/guide.ts` | The Guide page's text, and the instructions for agents. |
 | `src/ui/markdown.ts` | A small, safe markdown renderer. |
 | `src/ui/links.ts` | Labels for link chips, from the URL alone. |
 | `src/ui/html.ts` | HTML escaping. |
@@ -60,7 +61,7 @@ orca plugin release-entry .                     # the catalog entry builds
 ## Conventions
 
 - The worker is the only writer of storage; the UI asks it through requests.
-- Keep logic pure and in testable modules (`model`, `refs`, `projects`, `notes`, `todofile`, `view`, `history`, `swipe`), with a `*.test.ts` beside each.
+- Keep logic pure and in testable modules (`model`, `refs`, `projects`, `notes`, `todofile`, `view`, `guide`, `history`, `swipe`), with a `*.test.ts` beside each.
 - No native `<select>` or `<datalist>`; use the existing menus.
 - Comments are one line.
 - Keep the UI minimal: a new control has to earn its place.

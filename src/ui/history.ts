@@ -1,7 +1,8 @@
 // Back/forward through the views, like a browser's history.
 
-/** `settings` and `projects` are the panel's pages; the board shows them in its drawer. */
-export type Entry = { kind: 'list' } | { kind: 'details'; id: string } | { kind: 'settings' } | { kind: 'projects' }
+/** The panel's pages; the board shows them in its drawer. */
+export type Page = 'settings' | 'projects' | 'guide'
+export type Entry = { kind: 'list' } | { kind: 'details'; id: string } | { kind: Page }
 export type History = { readonly entries: readonly Entry[]; readonly index: number }
 
 export const LIST: Entry = { kind: 'list' }

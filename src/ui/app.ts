@@ -47,6 +47,7 @@ import {
 } from '../projects'
 import { MODE_SETTING } from '../todofile'
 import { copyText } from './clipboard'
+import { AGENT_BRIEF, guideHtml } from './guide'
 import { continueList, lineEndOffset } from './markdown'
 import {
   AGENTS,
@@ -96,7 +97,7 @@ import {
   type SendNote,
   type WorkspaceOption
 } from './view'
-import { back, canBack, canForward, current, currentId, forward, LIST, previous, prune, push, startHistory, type Entry, type History } from './history'
+import { back, canBack, canForward, current, currentId, forward, LIST, previous, prune, push, startHistory, type Entry, type History, type Page } from './history'
 import type { NotesNav } from './notes'
 import { morphTo, repaint } from './paint'
 import { navPane, type Pane } from './panes'
@@ -269,7 +270,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let sendNote: SendNote | null = null
   let noteTimer: ReturnType<typeof setTimeout> | undefined
   /** Copy feedback in the details. */
-  let copied: { what: 'ref' | 'handoff'; result: Copied } | null = null
+  let copied: { what: 'ref' | 'handoff' | 'brief'; result: Copied } | null = null
   let copiedTimer: ReturnType<typeof setTimeout> | undefined
   /** `storage.mode` is `files`: Refresh shows and the hand-off names the to-do's file. */
   let fileMode = false
@@ -309,9 +310,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const repoOf = projectRepos(projects)
     return todos.filter((t) => matchesScope(t, ui.scope, repoOf))
   }
-  const page = (): 'settings' | 'projects' | null => {
+  const page = (): Page | null => {
     const { kind } = current(history)
-    return kind === 'settings' || kind === 'projects' ? kind : null
+    return kind === 'settings' || kind === 'projects' || kind === 'guide' ? kind : null
   }
 
   const layoutNow = (): Layout => (mode === 'panel' ? ui.layout : ui.tabLayout)
@@ -355,7 +356,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const refresh = fileMode ? (refreshing ? 'busy' : 'idle') : 'off'
     const shownPage = page()
     const scopeHtml = scopePickerHtml(todos, ui.scope, scopeActive !== null, scopeActive ?? -1, projects)
-    paint(head, headerHtml(inScope, ui.appearance, searching, scopeHtml, layoutNow(), refresh, shownPage !== null, mode === 'panel'))
+    const lit = shownPage === 'guide' ? 'guide' : shownPage ? 'settings' : null
+    paint(head, headerHtml(inScope, ui.appearance, searching, scopeHtml, layoutNow(), refresh, lit, mode === 'panel'))
     searchRow.hidden = !searching
     const todo = selected()
     detailsView.hidden = !todo && !shownPage
@@ -389,17 +391,23 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     }
   }
 
-  /** Settings changes in place, so its switch and segments slide; Manage projects keeps a rename being typed. */
-  function renderPage(kind: 'settings' | 'projects'): void {
-    const fromSettings = kind === 'projects' && previous(history)?.kind === 'settings'
+  /** Settings and the Guide change in place, so a switch slides and Copy crossfades; Manage projects keeps a rename being typed. */
+  function renderPage(kind: Page): void {
+    const fromSettings = kind !== 'settings' && previous(history)?.kind === 'settings'
     const nav = pageNavHtml(mode, fromSettings)
     const key = `page:${kind}:${fromSettings}`
     const fresh = detailsView.dataset.id !== key
     if (fresh) detailsView.dataset.id = key
-    if (kind === 'settings') {
-      const html = settingsHtml({ notes: notesEnabled, storage: fileMode ? 'files' : 'orca', projects: projects.length }, nav)
-      if (fresh) detailsView.innerHTML = html
-      else if (drawn.get(detailsView) !== html) morphTo(detailsView, html)
+    if (kind === 'settings' || kind === 'guide') {
+      const html =
+        kind === 'guide'
+          ? guideHtml(nav, copied?.what === 'brief' ? copied.result : null)
+          : settingsHtml({ notes: notesEnabled, storage: fileMode ? 'files' : 'orca', projects: projects.length }, nav)
+      if (fresh) {
+        detailsView.innerHTML = html
+        // A long page starts at its top, wherever the view before was scrolled.
+        if (kind === 'guide') for (const el of mode === 'board' ? [detailsView] : [document.scrollingElement, document.getElementById('top')]) el?.scrollTo(0, 0)
+      } else if (drawn.get(detailsView) !== html) morphTo(detailsView, html)
       drawn.set(detailsView, html)
       return
     }
@@ -604,7 +612,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   }
 
   const COPIED_MS = 1500
-  function flashCopied(what: 'ref' | 'handoff', ok: boolean): void {
+  function flashCopied(what: 'ref' | 'handoff' | 'brief', ok: boolean): void {
     clearTimeout(copiedTimer)
     copied = { what, result: ok ? 'ok' : 'failed' }
     render()
@@ -1019,13 +1027,13 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     navigate(previous(history)?.kind === 'list' ? back(history) : push(history, LIST), 'back')
   }
 
-  function openPage(kind: 'settings' | 'projects'): void {
+  function openPage(kind: Page): void {
     navigate(push(history, { kind }), 'forward')
   }
 
-  /** Manage projects opened from Settings goes back there; any other page closes. */
+  /** A page opened from Settings goes back there; any other page closes. */
   function leavePage(): void {
-    if (page() === 'projects' && previous(history)?.kind === 'settings') go('back')
+    if (page() !== 'settings' && previous(history)?.kind === 'settings') go('back')
     else closeDetails()
   }
 
@@ -1337,6 +1345,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       case 'refresh':
         refresh()
         break
+      case 'guide':
+        openPage('guide')
+        break
       case 'settings':
         openPage('settings')
         break
@@ -1374,6 +1385,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         break
       case 'copy-ref':
         if (current?.ref) void copyText(current.ref).then((ok) => flashCopied('ref', ok))
+        break
+      case 'copy-brief':
+        void copyText(AGENT_BRIEF).then((ok) => flashCopied('brief', ok))
         break
       case 'copy-handoff':
         if (current) {
@@ -1749,6 +1763,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     fileMode = storage === 'files'
     notesEnabled = notesOn !== false
     await loadTodos()
+    // A fresh install opens the Guide once; the worker decides and keeps the flag.
+    if (mode === 'panel' && fieldsOf(await orca.plugin.request('guide.firstRun').catch(() => null)).show === true) openPage('guide')
   }
 
   start().catch((error: unknown) => showError(error instanceof Error ? error.message : 'Could not load the to-dos.'))

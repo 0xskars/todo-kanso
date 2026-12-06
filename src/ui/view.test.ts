@@ -252,7 +252,7 @@ test('the header toggles between list and board; only the panel offers the large
   assert.match(headerHtml([], 'light', false, '<h1>x</h1>', 'list'), /data-action="layout" data-value="board" aria-label="Board view"/)
   assert.match(headerHtml([], 'light', false, '<h1>x</h1>', 'board'), /data-action="layout" data-value="list" aria-label="List view"/)
   assert.ok(!headerHtml([], 'light', false).includes('data-action="layout"'))
-  const panel = headerHtml([], 'light', false, '<h1>x</h1>', 'list', 'off', false, true)
+  const panel = headerHtml([], 'light', false, '<h1>x</h1>', 'list', 'off', null, true)
   assert.match(panel, /data-action="layout"[^>]*>.*<\/button>\n  <button class="icon-btn" type="button" data-action="expand" aria-label="Open large" title="Open large"><svg/)
   assert.ok(!headerHtml([], 'light', false, '<h1>x</h1>', 'board').includes('data-action="expand"'))
 })
@@ -524,14 +524,17 @@ test('the focus menu lists workspaces with linked to-dos and names the focused o
   assert.match(scopePickerHtml([], 'workspace:gone'), /menu-button-label">Workspace</, 'a focused workspace stays listed')
 })
 
-test('the header’s gear opens Settings, lit while a page is open', () => {
-  assert.match(headerHtml([], 'light', false), /data-action="theme"[^>]*>.*<\/button>\n  <button class="icon-btn" type="button" data-action="settings" aria-label="Settings"/)
-  assert.match(headerHtml([], 'light', false, '<h1>x</h1>', null, 'off', true), /class="icon-btn is-on" type="button" data-action="settings"/)
+test('the header’s ? opens the Guide and its gear Settings, each lit while its page is open', () => {
+  assert.match(headerHtml([], 'light', false), /data-action="theme"[^>]*>.*<\/button>\n  <button class="icon-btn guide-btn" type="button" data-action="guide" aria-label="Guide" title="Guide"><svg.*<\/button>\n  <button class="icon-btn" type="button" data-action="settings" aria-label="Settings"/)
+  assert.match(headerHtml([], 'light', false, '<h1>x</h1>', null, 'off', 'settings'), /class="icon-btn is-on" type="button" data-action="settings"/)
+  const guide = headerHtml([], 'light', false, '<h1>x</h1>', null, 'off', 'guide')
+  assert.match(guide, /class="icon-btn guide-btn is-on" type="button" data-action="guide"/)
+  assert.match(guide, /class="icon-btn" type="button" data-action="settings"/)
 })
 
 test('settings: one row each with a hint and its control; a page goes back to the list or to Settings', () => {
   const html = settingsHtml({ notes: false, storage: 'files', projects: 3 }, pageNavHtml('panel', false))
-  assert.deepEqual(actions(html), ['close', 'set-notes', 'set-storage', 'set-storage', 'open-projects'])
+  assert.deepEqual(actions(html), ['close', 'set-notes', 'set-storage', 'set-storage', 'open-projects', 'guide'])
   assert.match(html, /Notes pane<\/span><span class="setting-hint">[^<]+<\/span><\/span>\n    <button class="switch"[^>]*role="switch" aria-checked="false"/)
   assert.match(html, /class="segmented" role="radiogroup"[^>]*data-value="files"><button class="segment"[^>]*aria-checked="false"[^>]*>Orca<\/button><button class="segment"[^>]*aria-checked="true"[^>]*>Files</)
   assert.match(html, /\.kanso\/todos/)

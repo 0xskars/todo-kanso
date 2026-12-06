@@ -118,6 +118,9 @@ const BOARD_IGNORE_TEXT = '# Todo Kanso: the large view opens To-dos as a tab; i
 
 const FILES_DEBOUNCE_MS = 300
 
+/** Storage key of the flag set once the panel has asked whether to show the Guide. */
+export const GUIDE_SEEN_KEY = 'guide.seen'
+
 const newId = (): string => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
@@ -760,6 +763,16 @@ export default function activate(orca: OrcaWorkerApi): void {
       return { notes: notes.filter((n) => n.id !== id), result: { removed: 1 } }
     })
   })
+
+  // Asked once by the panel: a fresh install (no to-dos, no notes) gets the Guide; an upgrade only gets the flag.
+  orca.panels.handle('guide.firstRun', () =>
+    serial(async () => {
+      if ((await orca.storage.get(GUIDE_SEEN_KEY)) === true) return { show: false }
+      const show = (await load()).length === 0 && (await loadNotes()).length === 0
+      await orca.storage.set(GUIDE_SEEN_KEY, true)
+      return { show }
+    })
+  )
 
   const refreshStatus = (): void => {
     load()

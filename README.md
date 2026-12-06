@@ -27,6 +27,7 @@
 - **Notes pane**: quick markdown notes and `.md` files under your to-dos.
 - **File storage**: optionally keep each to-do as a `.md` file in its repo. [Format →](docs/guide.md#file-storage)
 - **Back and forward**: swipe, Cmd+[ / Cmd+], or the mouse buttons.
+- **Guide**: the **?** in the header explains it in short, with instructions to paste into your agent's AGENTS.md. [Guide →](docs/guide.md)
 
 ## Install
 
