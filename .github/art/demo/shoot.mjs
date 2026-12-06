@@ -82,7 +82,62 @@ const SCENES = {
       await tab.click('[data-action="copy-brief"]', '.guide-copy.is-copied')
     }
   },
-  'guide-board': { page: 'board', size: [1280, 800], steps: openGuide }
+  'guide-board': { page: 'board', size: [1280, 800], steps: openGuide },
+  'sub-list': { page: 'panel', notesUi: { collapsed: true } },
+  'sub-list-300': { page: 'panel', size: [300, 800], notesUi: { collapsed: true } },
+  'sub-board': { page: 'board', size: [1280, 800], scale: 1 },
+  'sub-parent-details': { page: 'panel', notesUi: { collapsed: true }, steps: async (tab) => (await openTodo(tab, 'web-2'), tab.top('#d-subs-wrap')) },
+  'sub-parent-add': {
+    page: 'panel',
+    notesUi: { collapsed: true },
+    steps: async (tab) => {
+      await openTodo(tab, 'web-2')
+      await tab.top('#d-subs-wrap')
+      await tab.click('#d-sub-add')
+      await tab.type('Keyboard focus rings')
+    }
+  },
+  'sub-child-details': { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => openTodo(tab, 'web-7') },
+  'sub-make-sub': {
+    page: 'panel',
+    notesUi: { collapsed: true },
+    steps: async (tab) => {
+      await openTodo(tab, 'web-3')
+      await tab.click('#d-parent-find', '#d-parent-menu .menu-item')
+      await tab.fit('#d-parent-menu .menu-list')
+    }
+  },
+  'sub-checklist-promote': {
+    page: 'panel',
+    notesUi: { collapsed: true },
+    steps: async (tab) => {
+      await openTodo(tab, 'web-2')
+      await tab.fit('.md-task:last-of-type')
+      await tab.hover('.md-task:last-of-type .promote')
+    }
+  },
+  'sub-nested-settings': {
+    page: 'panel',
+    notesUi: { collapsed: true },
+    steps: async (tab) => {
+      await tab.click('[data-action="settings"]', '.settings')
+      await tab.click('[data-action="set-subs"][data-value="parent"]', '[data-action="set-subs"][data-value="parent"][aria-checked="true"]')
+    }
+  },
+  'sub-nested': {
+    page: 'panel',
+    notesUi: { collapsed: true },
+    steps: async (tab) => {
+      await tab.click('[data-action="settings"]', '.settings')
+      await tab.click('[data-action="set-subs"][data-value="parent"]', '[data-action="set-subs"][data-value="parent"][aria-checked="true"]')
+      await tab.click('[data-action="close"]', '#list [data-action="open"]')
+    }
+  }
+}
+
+/** A to-do's details, opened from the list. */
+async function openTodo(tab, id) {
+  await tab.click(`#list [data-action="open"][data-id="${id}"] .title-text`, '#d-agent')
 }
 
 /** The Guide from the header's ? button. */
@@ -170,6 +225,14 @@ async function openChrome() {
       if (ready) await tab.waitFor(`document.querySelector(${sel(ready)})`)
       await sleep(300)
     },
+    /** Moves the mouse onto the middle of `selector`. */
+    async hover(selector) {
+      const { x, y } = await evaluate(`(() => { const r = document.querySelector(${sel(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+      await sleep(300)
+    },
+    /** Types into the focused field. */
+    type: (text) => send('Input.insertText', { text }),
     /** Scrolls the nearest scrolling ancestor, else the page, so `selector` starts at its top. */
     top: (selector) =>
       evaluate(`(() => {
@@ -227,7 +290,7 @@ async function captures(bundles, out, only = []) {
       if (only.length && !only.includes(name)) continue
       for (const theme of THEMES) {
         const seed = encodeURIComponent(JSON.stringify({ theme, ui: scene.ui, notesUi: scene.notesUi }))
-        await tab.open(`${pages[scene.page]}#${seed}`, scene.size ?? PANEL)
+        await tab.open(`${pages[scene.page]}#${seed}`, scene.size ?? PANEL, scene.scale)
         await tab.waitFor(`document.querySelector('[data-action="open"]')`)
         if (scene.ready) await tab.waitFor(`document.querySelector(${sel(scene.ready)})`)
         await scene.steps?.(tab)

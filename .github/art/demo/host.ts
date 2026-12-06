@@ -40,7 +40,7 @@ const todos: Todo[] = [
   todo('WEB-2', 'Ship dark mode', 'doing', {
     priority: 'high',
     tags: ['ui'],
-    description: 'Follow the Orca theme in every view.\n\n- [x] Theme tokens\n- [x] Board and cards\n- [ ] Details drawer',
+    description: 'Follow the Orca theme in every view.\n\n- [x] Check contrast in light mode\n- [ ] Screenshot both themes',
     sessions: [{ workspaceId: 'ws-web', workspace: 'web', branch: 'feat/login', agent: 'claude', terminalId: 'term-claude', sessionId: 'session-claude', state: 'working', at: now - 4 * min }]
   }),
   todo('WEB-3', 'Fix flaky integration tests', 'ready', { priority: 'med', tags: ['ci'], links: ['https://github.com/tailwindlabs/tailwindcss/pull/20752'] }),
@@ -50,7 +50,15 @@ const todos: Todo[] = [
   todo('API-3', 'Retry webhooks with backoff', 'backlog', { priority: 'med', tags: ['backend'] }),
   todo('API-4', 'Migrate to Postgres 17', 'done', { tags: ['backend'] }),
   todo('DOC-1', 'Write the getting-started guide', 'ready', { priority: 'med', tags: ['docs'] }),
-  todo('DOC-2', 'Add search to the docs', 'backlog', { tags: ['docs'] })
+  todo('DOC-2', 'Add search to the docs', 'backlog', { tags: ['docs'] }),
+  todo('WEB-5', 'Theme tokens', 'done', { tags: ['ui'], parentId: 'web-2', createdAt: now - 6 * day, doneAt: now - 5 * day }),
+  todo('WEB-6', 'Board and cards', 'done', { tags: ['ui'], parentId: 'web-2', createdAt: now - 5 * day, doneAt: now - 3 * day }),
+  todo('WEB-7', 'Details drawer', 'doing', {
+    tags: ['ui'],
+    parentId: 'web-2',
+    createdAt: now - 4 * day,
+    sessions: [{ workspaceId: 'ws-web', workspace: 'web', branch: 'feat/login', agent: 'claude', terminalId: 'term-claude', sessionId: 'session-claude', state: 'working', at: now - 2 * min }]
+  })
 ]
 
 const projects: Project[] = [
