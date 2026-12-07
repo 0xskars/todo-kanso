@@ -4059,7 +4059,8 @@ html.dark[data-appearance='auto'] .segmented::before {
   row-gap: 8px;
 }
 
-.segmented[data-value='parent']::before {
+.segmented[data-value='parent']::before,
+.segmented[data-value='light']::before {
   transform: translateX(100%);
 }
 

@@ -869,7 +869,7 @@ export function connectPageHtml(v: ConnectView, nav: string): string {
   if (v.result) {
     // The block counts what this connect read, like the line above it.
     const read = v.project ? { ...v.project, sync: { state: 'ok' as const, files: 0, problems: v.result.read.errors, at: 0 } } : null
-    const status = read ? `<div class="connect-status">${projectStatusHtml(read, v.convert)}</div>` : ''
+    const status = read ? `<div class="connect-status">${projectStatusHtml(read, v.convert, null, false)}</div>` : ''
     return `${head}\n<p class="connect-result" role="status">${esc(connectResultLine(v.result.read, v.result.written))}</p>${status}${note}\n<div class="connect-actions"><button class="start-btn" type="button" data-action="connect-done">Done</button></div>`
   }
   const open = (name: string): boolean => v.menu?.name === name
@@ -953,7 +953,8 @@ export function importLinesHtml(p: ProjectInfo, imp: ImportView | null): string 
 }
 
 /** A connected project's quiet status: todo.txt files to import, then files to convert (expanding to the list and its two actions), a missing folder, or a closed repo. */
-export function projectStatusHtml(p: ProjectInfo, c: ConvertView | null, imp: ImportView | null = null): string {
+/** `toggle`: false on the Connect page, whose result line already names the count, so the list shows without its toggle. */
+export function projectStatusHtml(p: ProjectInfo, c: ConvertView | null, imp: ImportView | null = null, toggle = true): string {
   const s = p.sync
   if (!isConnected(p) || !s) return ''
   const tag = esc(p.name)
@@ -981,7 +982,7 @@ export function projectStatusHtml(p: ProjectInfo, c: ConvertView | null, imp: Im
   )
   const copy = copyButton('copy-convert', 'text-btn copy-handoff', 'Copy the conversion brief for an agent', `${COPY}Copy brief`, c.copied)
   const note = c.note ? `<p class="send-note${c.note.error ? ' is-error' : ''}${c.note.leaving ? ' is-leaving' : ''}" role="status">${esc(c.note.text)}</p>` : ''
-  return `${imports}<div class="proj-status is-open">${line}<ul class="convert-files">${files}</ul><div class="agent-handoff">${send}${copy}</div>${note}</div>`
+  return `${imports}<div class="proj-status is-open">${toggle ? line : ''}<ul class="convert-files">${files}</ul><div class="agent-handoff">${send}${copy}</div>${note}</div>`
 }
 
 /** What Repository opens in the same menu: None, then the repos open in Orca (null while loading); one linked elsewhere names its project. */

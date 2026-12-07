@@ -745,12 +745,13 @@ test('connect page: after Connect, what it read, the files to convert and Done',
   assert.equal(connectResultLine({ added: 0, updated: 0, removed: 0, errors: [] }, 5), 'Connected · wrote 5 to-dos')
   assert.equal(connectResultLine({ added: 1, updated: 0, removed: 0, errors: [{ file: 'a.md', error: 'x' }] }, 0), 'Read 1 to-do · 1 file needs converting')
   const web = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: 'agent/todos', createdAt: 0, open: 12, total: 12, sync: sync('ok', read.errors) }
-  const html = connectPageHtml(connectView({ project: web, result: { read, written: 0 } }), '')
+  const html = connectPageHtml(connectView({ project: web, result: { read, written: 0 }, convert: { open: true, running: [], active: null, sending: false, copied: null, note: null } }), '')
   assert.match(html, /<p class="connect-result" role="status">Read 12 to-dos · 3 files need converting<\/p>/)
-  assert.match(html, /data-action="project-problems" data-tag="Web"[^>]*>3 files need converting<\/button>/, 'the convert block')
+  assert.ok(!html.includes('project-problems'), 'no toggle repeating the result line')
+  assert.match(html, /<p class="connect-result"[^>]*>[^<]*<\/p><div class="connect-status"><div class="proj-status is-open"><ul class="convert-files"><li class="convert-file"><span class="convert-name" title="agent\/todos\/plan\.md">/, 'the files, listed under the result line')
   assert.match(html, /<button class="start-btn" type="button" data-action="connect-done">Done<\/button>/)
-  const fewer = connectPageHtml(connectView({ project: { ...web, sync: sync('ok', []) }, result: { read, written: 0 } }), '')
-  assert.match(fewer, /<div class="connect-status">.*>3 files need converting<\/button>/s, 'counts come from the connect result, not the stored status')
+  const fewer = connectPageHtml(connectView({ project: { ...web, sync: sync('ok', []) }, result: { read, written: 0 }, convert: { open: true, running: [], active: null, sending: false, copied: null, note: null } }), '')
+  assert.equal([...fewer.matchAll(/class="convert-file"/g)].length, 3, 'counts come from the connect result, not the stored status')
   assert.ok(!html.includes('connect-go'), 'the rows give way to the result')
 })
 
