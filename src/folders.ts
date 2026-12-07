@@ -21,27 +21,34 @@ export const skipDir = (name: string): boolean => (name.startsWith('.') ? !KEPT_
 const TODO_NAME = /^(todos?|tasks?|issues?|tickets?|backlog)$/i
 const MAX_SUGGESTIONS = 8
 
-function count(dir: DirSample): FolderSuggestion & { fronted: number; read: number; named: boolean } {
+const FRONT = /^---\r?\n/
+
+/** Counts a file as a to-do only if it starts with front matter and parses, or, in a folder named like to-dos, if it parses leniently. */
+function count(dir: DirSample): FolderSuggestion & { fronted: number; strict: number; read: number; named: boolean } {
   const md = dir.md.filter((name) => !isSkippedFile(name))
   const samples = dir.samples.filter((s) => !isSkippedFile(s.name))
+  const named = TODO_NAME.test(dir.path.slice(dir.path.lastIndexOf('/') + 1))
   let todos = 0
+  let strict = 0
   let kanso = 0
   let fronted = 0
   for (const s of samples) {
-    if (s.text.startsWith('---')) fronted++
+    const front = FRONT.test(s.text)
+    if (front) fronted++
+    if (!front && !named) continue
     const parsed = parseTodoFile(s.text, s.name)
     if (typeof parsed === 'string') continue
     todos++
+    if (front) strict++
     if (parsed.id && parsed.ref) kanso++
   }
-  const name = dir.path.slice(dir.path.lastIndexOf('/') + 1)
-  return { path: dir.path, files: md.length, todos, kanso, convert: md.length - todos, fronted, read: samples.length, named: TODO_NAME.test(name) }
+  return { path: dir.path, files: md.length, todos, kanso, convert: md.length - todos, fronted, strict, read: samples.length, named }
 }
 
 const empty = (path: string): FolderSuggestion => ({ path, files: 0, todos: 0, kanso: 0, convert: 0 })
 const strip = ({ path, files, todos, kanso, convert }: FolderSuggestion): FolderSuggestion => ({ path, files, todos, kanso, convert })
 
-/** Folders worth offering, best first: Kanso files, then mostly to-dos, then `.kanso/todos`, then the rest; the current folder always stays. */
+/** Folders worth offering, best first: Kanso files, then mostly to-dos (front matter first), then `.kanso/todos`, then the rest; the current folder always stays. */
 export function rankFolders(dirs: readonly DirSample[], current: string | null): FolderSuggestion[] {
   const counted = dirs.map(count)
   const candidates = counted.filter(
@@ -56,7 +63,7 @@ function order(
   current: string | null
 ): FolderSuggestion[] {
   const kanso = candidates.filter((d) => d.kanso > 0).sort((a, b) => b.kanso - a.kanso)
-  const mostly = candidates.filter((d) => d.kanso === 0 && d.files > 0 && d.todos / d.files >= 0.5).sort((a, b) => b.todos - a.todos)
+  const mostly = candidates.filter((d) => d.kanso === 0 && d.files > 0 && d.todos / d.files >= 0.5).sort((a, b) => b.strict - a.strict || b.todos - a.todos)
   const home = counted.find((d) => d.path === TODO_DIR) ?? empty(TODO_DIR)
   const rest = candidates.filter((d) => !kanso.includes(d) && !mostly.includes(d)).sort((a, b) => b.files - a.files)
   const list: FolderSuggestion[] = []

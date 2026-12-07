@@ -32,6 +32,20 @@ test('ranks Kanso folders, then mostly to-dos, then .kanso/todos, then the rest'
   assert.deepEqual(ranked[0], { path: 'kanso', files: 2, todos: 2, kanso: 2, convert: 0 })
 })
 
+test('plain markdown counts only in folders named like to-dos, and front matter ranks first', () => {
+  const md = (n: number) => ({ name: `page-${n}.md`, text: `# Page ${n}\n\nSome prose.\n` })
+  const five = [1, 2, 3, 4, 5].map(md)
+  const ranked = rankFolders([dir('docs', five), dir('todos', five), dir('work/items', [plain(1), plain(2), plain(3)])], null)
+  assert.equal(ranked.some((s) => s.path === 'docs'), false)
+  assert.deepEqual(ranked.find((s) => s.path === 'todos'), { path: 'todos', files: 5, todos: 5, kanso: 0, convert: 0 })
+  assert.deepEqual(ranked.map((s) => s.path), ['work/items', 'todos', '.kanso/todos'])
+})
+
+test('in other folders plain files are offered for converting, not as to-dos', () => {
+  const ranked = rankFolders([dir('notes', [plain(1), plain(2), { name: 'idea.md', text: '# Idea\n' }])], null)
+  assert.deepEqual(ranked.find((s) => s.path === 'notes'), { path: 'notes', files: 3, todos: 2, kanso: 0, convert: 1 })
+})
+
 test('README and friends are not counted, and a folder with only them is no candidate', () => {
   const readme = { name: 'README.md', text: '---\ntitle: Readme\n---\n' }
   const ranked = rankFolders([dir('a', [readme, plain(1)]), dir('b', [readme])], null)
