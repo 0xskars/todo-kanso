@@ -301,6 +301,48 @@ test('sub-issues: parent round-trips, Refresh resolves it, an unknown address is
   assert.match(merged.summary.errors[0].error, /WEB-99/)
 })
 
+test('files Kanso did not write keep their bytes until their to-do changes in Kanso', () => {
+  const dir = '/repo/web/todos'
+  const plainPath = `${dir}/launch-checklist.md`
+  const frontPath = `${dir}/ship-docs.md`
+  const own = todo({ id: 'own', ref: 'WEB-1', title: 'Release notes' })
+  const files = [
+    { path: `${dir}/WEB-1.md`, project: 'web', text: serializeTodo(own) },
+    { path: plainPath, project: 'web', text: '# Launch checklist\n\nBook the venue first.\n' },
+    { path: frontPath, project: 'web', text: '---\ntitle: Ship docs\nowner: sam\n---\nWrite the guide.\n' }
+  ]
+  let n = 0
+  const read = mergeFiles([own], files, [dir], { [`${dir}/WEB-1.md`]: { id: 'own', hash: fileHash(own), project: 'web' } }, T0, () => `n${++n}`)
+  assert.deepEqual(read.summary, { added: 2, updated: 0, removed: 0, errors: [] })
+  assert.deepEqual([pathOf(read.synced, 'n1', dir), pathOf(read.synced, 'n2', dir)], [plainPath, frontPath])
+  // As `save` gives them: an address each.
+  const saved = read.todos.map((t, i) => (t.ref ? t : { ...t, ref: `WEB-${i + 1}` }))
+  const ship = saved.find((t) => t.id === 'n2')!
+  assert.deepEqual(planWrites(saved, folders, read.synced, new Set()).write, [], 'reading and giving an address write nothing')
+
+  const again = mergeFiles(saved, files, [dir], read.synced, T0 + 5, () => 'x')
+  assert.deepEqual(again.summary, { added: 0, updated: 0, removed: 0, errors: [] })
+  assert.deepEqual(again.synced, read.synced, 'Refresh keeps the records')
+  const other = saved.map((t) => (t.id === 'own' ? { ...t, title: 'Release notes v2', updatedAt: T0 + 9 } : t))
+  assert.deepEqual(planWrites(other, folders, read.synced, new Set()).write.map((w) => w.todo.id), ['own'], 'another to-do changing writes only its file')
+
+  const edited = saved.map((t) => (t.id === 'n2' ? { ...t, status: 'doing' as const, updatedAt: T0 + 9 } : t))
+  const plan = planWrites(edited, folders, read.synced, new Set())
+  assert.deepEqual(plan.write.map((w) => w.path), [frontPath])
+  assert.ok(shouldWrite(files[2].text, plan.write[0].todo, read.synced[frontPath]))
+  assert.match(plan.write[0].text, new RegExp(`^---\\nid: n2\\nref: ${ship.ref}\\ntitle: Ship docs\\nstatus: doing\\n`))
+  assert.match(plan.write[0].text, /\nowner: sam\n---\n\nWrite the guide\.\n\n## Notes\n$/)
+  assert.equal(plan.write[0].record.kept, undefined, 'once written in Kanso’s format it syncs like any other')
+
+  // An outside edit to a kept file wins while Kanso has not changed its to-do.
+  const changed = files.map((f) => (f.path === plainPath ? { ...f, text: '# Launch checklist\n\nBook the venue and the caterer.\n' } : f))
+  const pulled = mergeFiles(saved, changed, [dir], read.synced, T0 + 20, () => 'x')
+  assert.deepEqual(pulled.summary, { added: 0, updated: 1, removed: 0, errors: [] })
+  assert.equal(pulled.todos.find((t) => t.id === 'n1')!.description, 'Book the venue and the caterer.')
+  assert.deepEqual(planWrites(pulled.todos, folders, pulled.synced, new Set()).write, [])
+  assert.deepEqual(parseSynced(read.synced), read.synced)
+})
+
 test('folder statuses read back: known states only, problems kept, keys lower-case', () => {
   const read = parseFolderStatuses({
     Web: { state: 'ok', files: 3, problems: [{ file: 'a.md', error: 'title is missing' }, { file: 1 }], at: 5 },

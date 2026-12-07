@@ -19,8 +19,11 @@ export const fileView = (todos: readonly Todo[], todo: Todo): Todo & { parent: s
   parent: parentOf(todos, todo)?.ref || null
 })
 
-/** A file as last synced: its to-do, content hash, lower-case project and the unknown front-matter lines to write back. */
-export type SyncRecord = { id: string; hash: string; project: string; extra?: string }
+/**
+ * A file as last synced: its to-do, content hash, lower-case project and the unknown front-matter lines to write back.
+ * `kept`: a file Kanso did not write, left byte for byte until its to-do changes in Kanso; the hash of the to-do as read.
+ */
+export type SyncRecord = { id: string; hash: string; project: string; extra?: string; kept?: string }
 export type Synced = Record<string, SyncRecord>
 
 /** Storage key of each connected project's folder status, by lower-case project. */
@@ -309,14 +312,19 @@ export function fileHash(todo: FileTodo): string {
   return hash.toString(16).padStart(8, '0')
 }
 
+/** The to-do's fields a person edits in Kanso; address, id and dates left out. */
+const keptHash = (todo: FileTodo): string => fileHash({ ...todo, id: '', ref: '', createdAt: 0, doneAt: null })
+
 export function parseSynced(value: unknown): Synced {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
   return Object.fromEntries(
     Object.entries(value).flatMap(([path, r]): [string, SyncRecord][] => {
       const rec = r as Partial<SyncRecord> | null
       if (typeof rec?.id !== 'string' || typeof rec.hash !== 'string' || typeof rec.project !== 'string') return []
-      const base = { id: rec.id, hash: rec.hash, project: rec.project }
-      return [[path, typeof rec.extra === 'string' && rec.extra ? { ...base, extra: rec.extra } : base]]
+      const base: SyncRecord = { id: rec.id, hash: rec.hash, project: rec.project }
+      if (typeof rec.extra === 'string' && rec.extra) base.extra = rec.extra
+      if (typeof rec.kept === 'string') base.kept = rec.kept
+      return [[path, base]]
     })
   )
 }
@@ -397,8 +405,9 @@ export function migrateToFolders(projects: readonly Project[], synced: Synced, c
 /**
  * Files to write (changed since last written) and to delete. A to-do keeps its recorded file in its
  * project's folder; a new one gets `<REF>.md`, or `<REF>-2.md` and so on when `taken` (paths present in
- * the folders) or another record holds that name. Deleted: files of to-dos gone or moved to another
- * project, only in connected folders; a project not connected for now keeps its files.
+ * the folders) or another record holds that name. A kept file is written only once its to-do changed in
+ * Kanso. Deleted: files of to-dos gone or moved to another project, only in connected folders; a
+ * project not connected for now keeps its files.
  */
 export function planWrites(
   todos: readonly Todo[],
@@ -426,7 +435,7 @@ export function planWrites(
   const write = [...desired].flatMap(([path, todo]) => {
     const hash = fileHash(todo)
     const rec = synced[path]
-    if (rec?.id === todo.id && rec.hash === hash) return []
+    if (rec?.id === todo.id && (rec.hash === hash || rec.kept === keptHash(todo))) return []
     const extra = extraOf(path, todo.id)
     const record = withExtra({ id: todo.id, hash, project: todo.project!.toLowerCase() }, extra)
     return [{ path, todo, text: serializeTodo({ ...todo, extra }), record }]
@@ -460,7 +469,9 @@ export type RefreshSummary = { added: number; updated: number; removed: number; 
 
 /**
  * Merges the files read from `dirs`: new ones become to-dos, changed ones update theirs (both
- * changed: newest `updated` wins), and synced files now missing remove their to-dos.
+ * changed: newest `updated` wins, or the file when Kanso did not change a kept one), and synced files
+ * now missing remove their to-dos. A file read without a record is kept (no write until a Kanso
+ * edit), unless Kanso just created it (`created`).
  */
 export function mergeFiles(
   todos: readonly Todo[],
@@ -468,7 +479,8 @@ export function mergeFiles(
   dirs: readonly string[],
   synced: Synced,
   now: number,
-  newId: () => string
+  newId: () => string,
+  created: ReadonlySet<string> = new Set()
 ): { todos: Todo[]; synced: Synced; summary: RefreshSummary } {
   let next = [...todos]
   const nextSynced = { ...synced }
@@ -476,6 +488,8 @@ export function mergeFiles(
   const seenIds = new Set<string>()
   /** Parent addresses to resolve once every file is in. */
   const parents: { id: string; file: string; ref: string | null }[] = []
+  /** Kept files read this pass; their `kept` hash is taken once parents are resolved. */
+  const kept: string[] = []
   for (const file of files) {
     if (isSkippedFile(baseName(file.path))) continue
     const parsed = parseTodoFile(file.text, baseName(file.path))
@@ -505,16 +519,20 @@ export function mergeFiles(
         updatedAt: parsed.updatedAt || now
       })
       nextSynced[file.path] = record
+      if (!created.has(file.path)) kept.push(file.path)
       summary.added++
       continue
     }
     const localHash = fileHash(fileView(next, local))
+    const keptSame = rec?.kept !== undefined && rec.kept === keptHash(fileView(next, local))
     const fileWins =
       hash !== localHash &&
       rec?.hash !== hash &&
-      (rec?.hash === localHash || parsed.updatedAt >= local.updatedAt)
-    if (hash === localHash || fileWins) nextSynced[file.path] = record
-    else if (rec) nextSynced[file.path] = withExtra(rec, parsed.extra)
+      (rec?.hash === localHash || keptSame || parsed.updatedAt >= local.updatedAt)
+    if (hash === localHash || fileWins || !rec) {
+      nextSynced[file.path] = record
+      if (rec ? rec.kept !== undefined : !created.has(file.path)) kept.push(file.path)
+    } else nextSynced[file.path] = withExtra(rec, parsed.extra)
     if (!fileWins) continue
     parents.push({ id, file: file.path, ref: parentRef })
     const { parent: _changed, extra: _y, ...fields } = parsed
@@ -536,6 +554,10 @@ export function mergeFiles(
     if (problem) summary.errors.push({ file: p.file, error: `parent ${p.ref}: ${problem}` })
     const parentId = parent && !problem ? parent.id : null
     next = next.map((t) => (t.id === p.id && t.parentId !== parentId ? { ...t, parentId } : t))
+  }
+  for (const path of kept) {
+    const local = next.find((t) => t.id === nextSynced[path].id)
+    if (local) nextSynced[path] = { ...nextSynced[path], kept: keptHash(fileView(next, local)) }
   }
   const present = new Set(files.filter((f) => !isSkippedFile(baseName(f.path))).map((f) => f.path))
   for (const [path, rec] of Object.entries(synced)) {
