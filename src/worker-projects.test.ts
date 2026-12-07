@@ -5,16 +5,6 @@ import type { Todo } from './model'
 import { defaultProjectColor, type ProjectInfo } from './projects'
 import * as workerModule from './worker'
 
-/** The folder's files once the debounced writes match `want`, or as they are after 5 s. */
-async function settledFiles(folder: string, want: string[]): Promise<string[]> {
-  const deadline = Date.now() + 5000
-  for (;;) {
-    const have = (await readdir(folder).catch(() => [] as string[])).sort()
-    if (have.join() === want.join() || Date.now() > deadline) return have
-    await new Promise((resolve) => setTimeout(resolve, 50))
-  }
-}
-
 let worker: TestWorker | undefined
 let dir: string | undefined
 afterEach(async () => {
@@ -118,33 +108,37 @@ test('collisions and bad input are refused and change nothing', async () => {
   assert.deepEqual((await list()).map((p) => [p.name, p.repo]), [['API', 'acme/web'], ['Web', null]])
 })
 
-test('a linked repo decides where files go, over the repo named like the project; a repo focus includes its to-dos', async () => {
+test('a new repo reconnects the same folder there, leaving the old files; a repo focus includes its to-dos; repo null disconnects', async () => {
   dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
   const workspace = (id: string, project: string) => ({ id, kind: 'worktree', name: 'main', project, projectId: id, path: `${dir}/${project}`, branch: 'main', hostId: 'local' })
   worker = await mountWorker(workerModule, {
-    host: mockHost({
-      settings: { 'storage.mode': 'files' },
-      results: { 'workspace.list': { workspaces: [workspace('w1', 'web'), workspace('w2', 'site')], truncated: false } }
-    })
+    host: mockHost({ results: { 'workspace.list': { workspaces: [workspace('w1', 'web'), workspace('w2', 'site')], truncated: false } } })
   })
   const a = (await worker.request('todos.add', { text: 'Fix +web' })) as Todo
+  await worker.request('projects.connect', { name: 'web' })
   assert.equal(((await worker.request('todos.get', { id: a.id })) as { file?: string }).file, `${dir}/web/.kanso/todos/WEB-1.md`)
-  await worker.request('projects.update', { name: 'web', repo: 'site' })
+  const moved = (await worker.request('projects.update', { name: 'web', repo: 'site' })) as ProjectInfo
+  assert.deepEqual([moved.repo, moved.folder, moved.sync?.state], ['site', '.kanso/todos', 'ok'])
   assert.equal(((await worker.request('todos.get', { id: a.id })) as { file?: string }).file, `${dir}/site/.kanso/todos/WEB-1.md`)
-  // The real debounce: mountWorker has no fake clock.
-  assert.deepEqual(await settledFiles(`${dir}/site/.kanso/todos`, ['WEB-1.md']), ['WEB-1.md'])
+  assert.deepEqual(await readdir(`${dir}/site/.kanso/todos`), ['WEB-1.md'])
+  // Past the write debounce (mountWorker has no fake clock): the old repo's file stays.
+  await new Promise((resolve) => setTimeout(resolve, 600))
+  assert.deepEqual(await readdir(`${dir}/web/.kanso/todos`), ['WEB-1.md'])
   const inRepo = (await worker.request('todos.list', { repo: 'site' })) as Todo[]
   assert.deepEqual(inRepo.map((t) => t.id), [a.id])
   const scopes = (await worker.request('todos.projects')) as { repos: { name: string; open: number }[] }
   assert.deepEqual(scopes.repos, [{ name: 'site', open: 1 }])
+
+  const unlinked = (await worker.request('projects.update', { name: 'web', repo: null })) as ProjectInfo
+  assert.deepEqual([unlinked.repo, unlinked.folder, unlinked.sync], [null, null, null])
+  assert.deepEqual(await readdir(`${dir}/site/.kanso/todos`), ['WEB-1.md'])
   assert.deepEqual(worker.refusals, [])
 })
 
-test('renaming a project whose files live in the repo named like it links that repo', async () => {
+test('renaming a project links the repo named like it; a connected one keeps its file records', async () => {
   dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
   worker = await mountWorker(workerModule, {
     host: mockHost({
-      settings: { 'storage.mode': 'files' },
       results: {
         'workspace.list': {
           workspaces: [{ id: 'w1', kind: 'worktree', name: 'main', project: 'web', projectId: 'p1', path: dir, branch: 'main', hostId: 'local' }],
@@ -156,5 +150,12 @@ test('renaming a project whose files live in the repo named like it links that r
   const a = (await worker.request('todos.add', { text: 'Fix +web' })) as Todo
   const renamed = (await worker.request('projects.update', { name: 'web', rename: 'Website' })) as ProjectInfo
   assert.equal(renamed.repo, 'web')
+  assert.equal('file' in ((await worker.request('todos.get', { id: a.id })) as object), false, 'not connected yet')
+  await worker.request('projects.connect', { name: 'Website' })
+  await worker.request('projects.update', { name: 'Website', rename: 'Site' })
   assert.equal(((await worker.request('todos.get', { id: a.id })) as { file?: string }).file, `${dir}/.kanso/todos/WEB-1.md`)
+  // A file deleted outside still removes its to-do after the rename.
+  await rm(`${dir}/.kanso/todos/WEB-1.md`)
+  assert.deepEqual(await worker.request('todos.refresh', { project: 'site' }), { added: 0, updated: 0, removed: 1, errors: [] })
+  assert.deepEqual(await todos(), [])
 })

@@ -41,7 +41,10 @@ import { makeNote, NOTE_MAX, NOTES_KEY, parseNotes, updateNote, type Note } from
 import { findByRef, parseRefState, REFS_KEY, renamePrefix, retirePrefix, withRefs, type RefState } from './refs'
 import {
   checkProjectName,
+  cleanFolder,
   findProject,
+  folderOwner,
+  isConnected,
   parseProjects,
   projectInfos,
   projectRepos,
@@ -51,19 +54,33 @@ import {
   renameTodos,
   repoOwner,
   syncProjects,
-  type Project
+  type Project,
+  type ProjectInfo
 } from './projects'
-import { ensureFile, isMainCheckout, listMarkdown, readText, removeFile, writeAtomic } from './filesync'
+import { ensureFile, isMainCheckout, listMarkdown, readText, removeFile, scanTree, writeAtomic } from './filesync'
+import { rankFolders } from './folders'
+import { convertBrief } from './convert'
 import {
+  dropSynced,
   FILES_KEY,
+  FOLDER_STATUS_KEY,
+  isSkippedFile,
   mergeFiles,
-  MODE_SETTING,
+  MIGRATED_KEY,
+  migrateToFolders,
+  parseFolderStatuses,
   parseSynced,
+  parseTodoFile,
+  pathOf,
   planWrites,
-  projectFolders,
+  renameSynced,
+  resolveFolders,
   shouldWrite,
-  todoDir,
+  TODO_DIR,
   todoPath,
+  type Checkout,
+  type FolderStatus,
+  type FolderStatuses,
   type Folders,
   type RefreshSummary,
   type Synced
@@ -207,8 +224,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     return repo.trim()
   }
 
-  // By name, with open and total to-dos.
-  orca.panels.handle('projects.list', () => serial(async () => projectInfos(await loadProjects(), await load())))
+  /** Each project with its open and total to-dos and, when connected, its folder's last status. */
+  const infos = async (projects: readonly Project[], todos: readonly Todo[]): Promise<ProjectInfo[]> => {
+    const status = await loadStatus()
+    return projectInfos(projects, todos).map((p) => ({ ...p, sync: isConnected(p) ? (status[p.name.toLowerCase()] ?? null) : null }))
+  }
+
+  // By name, with open and total to-dos, folder and sync status.
+  orca.panels.handle('projects.list', () => serial(async () => infos(await loadProjects(), await load())))
 
   orca.panels.handle('projects.add', (input) =>
     serial(async () => {
@@ -233,10 +256,49 @@ export default function activate(orca: OrcaWorkerApi): void {
     return list?.workspaces.find((w) => w.project?.toLowerCase() === name.toLowerCase())?.project ?? null
   }
 
-  // A rename moves its to-dos and keeps their refs and the prefix; `repo: null` unlinks.
+  /** The repo a folder request means: `repo` in `input`, else the project's linked repo, else the repo named like it. */
+  const repoFor = async (input: unknown, project: Project): Promise<string> => {
+    const { repo } = fields(input)
+    if (repo !== undefined && repo !== null && (typeof repo !== 'string' || !repo.trim())) {
+      throw invalid('repo must be a repository (`project`) from workspaces.list')
+    }
+    const name = (typeof repo === 'string' ? repo.trim() : null) ?? project.repo ?? (await repoNamed(project.name))
+    if (!name) throw invalid(`Link ${project.name} to a repository first`)
+    return name
+  }
+
+  /** Where `project` lands as `folder` in `repo`: that repo's local checkout and the absolute folder, or a refusal. */
+  const placeIn = (project: Project, repo: string, folder: string, list: readonly Checkout[]): { root: string; dir: string } => {
+    const place = resolveFolders([{ ...project, repo, folder }], list).get(project.name.toLowerCase())
+    if (!place) throw invalid(`${repo} is not open on this computer in Orca`)
+    return place
+  }
+
+  /** The `.md` names in the folder `project` would connect, null when it does not exist yet; refuses a taken repo or folder. */
+  const checkTarget = async (projects: readonly Project[], project: Project, repo: string, folder: string, list: readonly Checkout[]): Promise<string[] | null> => {
+    const owner = repoOwner(projects, repo, project)
+    if (owner) throw invalid(`${repo} is already linked to ${owner.name}`)
+    const other = folderOwner(projects, repo, folder, project)
+    if (other) throw invalid(`${repo}/${folder} is already connected to ${other.name}`)
+    const { dir } = placeIn(project, repo, folder, list)
+    return listMarkdown(dir).catch((error: unknown) => {
+      if ((error as { code?: string } | null)?.code === 'ENOTDIR') throw invalid(`${folder} is a file, not a folder`)
+      throw error
+    })
+  }
+
+  const folderIn = (input: unknown): string => {
+    const { folder } = fields(input)
+    const cleaned = cleanFolder(folder === undefined ? TODO_DIR : folder)
+    if (typeof cleaned !== 'string') throw invalid(cleaned.error)
+    return cleaned
+  }
+
+  // A rename moves its to-dos and keeps their refs and the prefix; `repo: null` unlinks (and disconnects); a new repo reconnects the same folder there.
   orca.panels.handle('projects.update', (input) => {
     const { rename } = fields(input)
     if (rename !== undefined && typeof rename !== 'string') throw invalid('rename must be the new name')
+    if ('folder' in fields(input)) throw invalid('use projects.connect to change the folder')
     return serial(async () => {
       const projects = await loadProjects()
       const project = projectIn(projects, input)
@@ -246,28 +308,91 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (typeof checked === 'string') throw invalid(checked.replace(/^name/, 'rename'))
       const renamed = checked.name !== project.name
       const moved = checked.name.toLowerCase() !== project.name.toLowerCase()
+      const relink = isConnected(project) && repo !== undefined && repo?.toLowerCase() !== project.repo.toLowerCase()
+      const list = relink && repo ? await checkouts() : []
+      if (relink && repo && project.folder) await checkTarget(projects, project, repo, project.folder, list)
       const guessed = moved && repo === undefined && !project.repo && !repoOwner(projects, project.name, project) ? await repoNamed(project.name) : null
-      const updated: Project = { ...project, name: checked.name, color: color ?? project.color, repo: repo === undefined ? (project.repo ?? guessed) : repo }
-      const next = projects.map((p) => (p === project ? updated : p))
-      if (!renamed) {
-        await orca.storage.set(PROJECTS_KEY, next)
-        return projectInfos([updated], await load())[0]
+      const updated: Project = {
+        ...project,
+        name: checked.name,
+        color: color ?? project.color,
+        repo: repo === undefined ? (project.repo ?? guessed) : repo,
+        folder: repo === null ? null : project.folder
       }
-      if (moved) await orca.storage.set(REFS_KEY, renamePrefix(await loadRefs(), project.name, checked.name))
-      const todos = await save(renameTodos(await load(), project.name, checked.name), next)
-      return projectInfos([updated], todos)[0]
+      const next = projects.map((p) => (p === project ? updated : p))
+      if (relink) {
+        await flush()
+        await forget(project.name.toLowerCase())
+      }
+      if (moved) await renameRecords(project.name.toLowerCase(), checked.name.toLowerCase())
+      if (!renamed) await orca.storage.set(PROJECTS_KEY, next)
+      else {
+        if (moved) await orca.storage.set(REFS_KEY, renamePrefix(await loadRefs(), project.name, checked.name))
+        await save(renameTodos(await load(), project.name, checked.name), next)
+      }
+      if (relink && repo) await readFolders(resolveFolders(next, list), checked.name.toLowerCase())
+      return (await infos([updated], await load()))[0]
     })
   })
 
-  // Its to-dos move to No project and keep their refs; its prefix is not given again.
+  // Its to-dos move to No project and keep their refs; its prefix is not given again; its folder's files stay.
   orca.panels.handle('projects.remove', (input) =>
     serial(async () => {
       const projects = await loadProjects()
       const project = projectIn(projects, input)
+      await flush()
+      await forget(project.name.toLowerCase())
       const removed = removeProject(await load(), projects, project)
       await orca.storage.set(REFS_KEY, retirePrefix(await loadRefs(), project.name))
       await save(removed.todos, removed.projects)
       return { removed: 1, moved: removed.moved }
+    })
+  )
+
+  // The repo's folders that look like to-dos, best first; `repo` overrides the project's.
+  orca.panels.handle('projects.folders', async (input) => {
+    const project = projectIn(await loadProjects(), input)
+    const repo = await repoFor(input, project)
+    const { root } = placeIn(project, repo, project.folder ?? TODO_DIR, await checkouts())
+    const { dirs, truncated } = await scanTree(root)
+    const current = project.repo?.toLowerCase() === repo.toLowerCase() ? project.folder : null
+    return { repo, root, suggestions: rankFolders(dirs, current), truncated }
+  })
+
+  // Syncs the project with `folder` (default .kanso/todos) in its repo: reads it, then writes its to-dos there; the same folder again reads it.
+  orca.panels.handle('projects.connect', (input) =>
+    serial(async () => {
+      await migrate()
+      const projects = await loadProjects()
+      const project = projectIn(projects, input)
+      const folder = folderIn(input)
+      const repo = await repoFor(input, project)
+      const list = await checkouts()
+      const names = await checkTarget(projects, project, repo, folder, list)
+      await flush()
+      const key = project.name.toLowerCase()
+      const sameRepo = project.repo?.toLowerCase() === repo.toLowerCase()
+      // A new folder starts without records; so does a folder that is gone, which connecting creates again.
+      if (!sameRepo || project.folder !== folder || names === null) await forget(key)
+      const updated: Project = { ...project, repo: sameRepo ? project.repo : repo, folder }
+      const next = projects.map((p) => (p === project ? updated : p))
+      await orca.storage.set(PROJECTS_KEY, next)
+      const { summary, written } = await readFolders(resolveFolders(next, list), key)
+      return { project: (await infos([updated], await load()))[0], read: summary, written }
+    })
+  )
+
+  // Stops syncing: the project, its to-dos and the folder's files all stay.
+  orca.panels.handle('projects.disconnect', (input) =>
+    serial(async () => {
+      const projects = await loadProjects()
+      const project = projectIn(projects, input)
+      if (!isConnected(project)) throw invalid(`${project.name} is not connected to a folder`)
+      await flush()
+      await forget(project.name.toLowerCase())
+      const updated: Project = { ...project, folder: null }
+      await orca.storage.set(PROJECTS_KEY, projects.map((p) => (p === project ? updated : p)))
+      return (await infos([updated], await load()))[0]
     })
   )
 
@@ -565,29 +690,99 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  // File storage (`storage.mode` = files): each mapped project's to-dos as .kanso/todos/<REF>.md in its repo.
-  const fileMode = async (): Promise<boolean> => (await orca.settings.get(MODE_SETTING)) === 'files'
+  // Connected folders: each connected project's to-dos as .md files in a folder of its repo, synced both ways.
   const loadSynced = async (): Promise<Synced> => parseSynced(await orca.storage.get(FILES_KEY))
+  const loadStatus = async (): Promise<FolderStatuses> => parseFolderStatuses(await orca.storage.get(FOLDER_STATUS_KEY))
 
-  /** Each project's folder: its linked repo, else the repo named like it; a repo's main checkout first. */
-  const folders = async (): Promise<Folders> => {
+  /** Whether `path` is a file directly in `dir`. */
+  const inDir = (path: string, dir: string): boolean => path.startsWith(`${dir}/`) && !path.slice(dir.length + 1).includes('/')
+  const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
+
+  /** Local checkouts of the repos open in Orca; a repo's main checkout is marked. */
+  const checkouts = async (): Promise<Checkout[]> => {
     const { workspaces } = await host('list workspaces', orca.host.call('workspace.list'))
     const local = workspaces.filter((w) => w.project && (w.hostId === null || w.hostId === 'local'))
-    const checkouts = await Promise.all(
-      local.map(async (w) => ({ project: w.project!, path: w.path, branch: w.branch, primary: await isMainCheckout(w.path) }))
-    )
-    return projectFolders(await loadProjects(), checkouts)
+    return Promise.all(local.map(async (w) => ({ project: w.project!, path: w.path, branch: w.branch, primary: await isMainCheckout(w.path) })))
   }
 
-  /** Writes changed files and deletes stale ones; a file changed outside and newer waits for Refresh. */
-  const writeFiles = async (todos: readonly Todo[], synced: Synced, map: Folders): Promise<void> => {
-    const plan = planWrites(todos, map, synced)
+  let migrated = false
+  /** Once: users of the old `storage.mode` files setting, or with files written, get each mapped project connected to .kanso/todos. */
+  const migrate = async (): Promise<void> => {
+    if (migrated) return
+    if ((await orca.storage.get(MIGRATED_KEY)) !== true) {
+      const synced = await loadSynced()
+      if ((await orca.settings.get('storage.mode')) === 'files' || Object.keys(synced).length > 0) {
+        await orca.storage.set(PROJECTS_KEY, migrateToFolders(await loadProjects(), synced, await checkouts()))
+        scheduleFiles()
+      }
+      await orca.storage.set(MIGRATED_KEY, true)
+    }
+    migrated = true
+  }
+
+  /** Drops a project's file records and folder status; its files stay. */
+  const forget = async (key: string): Promise<void> => {
+    await orca.storage.set(FILES_KEY, dropSynced(await loadSynced(), key))
+    const status = await loadStatus()
+    if (!(key in status)) return
+    delete status[key]
+    await orca.storage.set(FOLDER_STATUS_KEY, status)
+  }
+
+  /** A renamed project keeps its file records and folder status. */
+  const renameRecords = async (from: string, to: string): Promise<void> => {
+    await orca.storage.set(FILES_KEY, renameSynced(await loadSynced(), from, to))
+    const status = await loadStatus()
+    if (!(from in status)) return
+    status[to] = status[from]
+    delete status[from]
+    await orca.storage.set(FOLDER_STATUS_KEY, status)
+  }
+
+  type Problems = FolderStatus['problems']
+
+  /**
+   * Writes changed files and deletes stale ones, then each connected folder's status. A file changed outside and newer
+   * waits for Refresh; a file that does not parse is never overwritten. `read`: problems a read just found, by lower-case
+   * project (else the last ones stay); `only`: one project. Returns the files written.
+   */
+  const writeFiles = async (
+    todos: readonly Todo[],
+    synced: Synced,
+    map: Folders,
+    read: ReadonlyMap<string, Problems> = new Map(),
+    only?: string
+  ): Promise<number> => {
+    const live = new Set<string>()
+    const taken = new Set<string>()
+    const gone = new Set<string>()
+    for (const [key, folder] of map) {
+      if (only !== undefined && key !== only) continue
+      try {
+        const names = await listMarkdown(folder.dir)
+        // A folder that held synced files and is gone pauses writes; a new one is created on its first write.
+        if (names === null && Object.entries(synced).some(([path, rec]) => rec.project === key && inDir(path, folder.dir))) gone.add(key)
+        else live.add(key)
+        for (const name of names ?? []) taken.add(`${folder.dir}/${name}`)
+      } catch (error) {
+        orca.log(`Could not list ${folder.dir}: ${message(error)}`)
+      }
+    }
+    const plan = planWrites(todos, new Map([...map].filter(([key]) => live.has(key))), synced, taken)
     const next = { ...synced }
+    const refused = new Map<string, Problems>()
+    let written = 0
     for (const w of plan.write) {
       try {
-        if (!shouldWrite(await readText(w.path), w.todo, synced[w.path])) continue
+        const existing = await readText(w.path)
+        if (!shouldWrite(existing, w.todo, synced[w.path])) {
+          const parsed = existing === null ? null : parseTodoFile(existing, baseName(w.path))
+          if (typeof parsed === 'string') refused.set(w.record.project, [...(refused.get(w.record.project) ?? []), { file: baseName(w.path), error: parsed }])
+          continue
+        }
         await writeAtomic(w.path, w.text)
         next[w.path] = w.record
+        written++
       } catch (error) {
         orca.log(`Could not write ${w.path}: ${message(error)}`)
       }
@@ -601,12 +796,77 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     await orca.storage.set(FILES_KEY, next)
+
+    const before = await loadStatus()
+    const status: FolderStatuses = {}
+    const at = Date.now()
+    for (const p of await loadProjects()) {
+      if (!isConnected(p)) continue
+      const key = p.name.toLowerCase()
+      const prev = before[key]
+      if (only !== undefined && key !== only) {
+        if (prev) status[key] = prev
+        continue
+      }
+      const folder = map.get(key)
+      const problems = [...(read.get(key) ?? prev?.problems ?? [])]
+      for (const r of refused.get(key) ?? []) if (!problems.some((q) => q.file === r.file)) problems.push(r)
+      status[key] = {
+        state: !folder ? 'no-repo' : gone.has(key) ? 'no-folder' : 'ok',
+        files: folder ? Object.entries(next).filter(([path, rec]) => rec.project === key && inDir(path, folder.dir)).length : (prev?.files ?? 0),
+        problems,
+        at
+      }
+    }
+    await orca.storage.set(FOLDER_STATUS_KEY, status)
+    return written
+  }
+
+  /** Reads the connected folders in `map` (or `only` one) into the list, the files winning where they changed, then writes back. */
+  const readFolders = async (map: Folders, only?: string): Promise<{ summary: RefreshSummary; written: number }> => {
+    const files: { path: string; project: string; text: string }[] = []
+    const dirs: string[] = []
+    const errors: RefreshSummary['errors'] = []
+    for (const [key, folder] of map) {
+      if (only !== undefined && key !== only) continue
+      try {
+        const names = await listMarkdown(folder.dir)
+        // A missing folder is skipped, never read as every file deleted.
+        if (names === null) continue
+        for (const name of names) {
+          if (isSkippedFile(name)) continue
+          const path = `${folder.dir}/${name}`
+          const text = await readText(path)
+          if (text !== null) files.push({ path, project: folder.name, text })
+        }
+        dirs.push(folder.dir)
+      } catch (error) {
+        errors.push({ file: folder.dir, error: message(error) })
+      }
+    }
+    const merged = mergeFiles(await load(), files, dirs, await loadSynced(), Date.now(), newId)
+    const problems = new Map<string, Problems>()
+    for (const [key, folder] of map) {
+      if (!dirs.includes(folder.dir)) continue
+      problems.set(
+        key,
+        merged.summary.errors.filter((e) => inDir(e.file, folder.dir)).map((e) => ({ file: baseName(e.file), error: e.error }))
+      )
+    }
+    const written = await writeFiles(await save(merged.todos), merged.synced, map, problems, only)
+    return { summary: { ...merged.summary, errors: [...errors, ...merged.summary.errors] }, written }
+  }
+
+  /** One write pass over every connected folder; runs inside `serial`. */
+  const writePass = async (): Promise<void> => {
+    await migrate()
+    const projects = await loadProjects()
+    if (!projects.some(isConnected)) return
+    await writeFiles(await load(), await loadSynced(), resolveFolders(projects, await checkouts()))
   }
 
   const syncFiles = (): Promise<void> =>
-    serial(async () => {
-      if (await fileMode()) await writeFiles(await load(), await loadSynced(), await folders())
-    }).catch((error: unknown) => orca.log(`Could not write the to-do files: ${message(error)}`))
+    serial(writePass).catch((error: unknown) => orca.log(`Could not write the to-do files: ${message(error)}`))
 
   let filesTimer: number | undefined
   function scheduleFiles(): void {
@@ -622,53 +882,57 @@ export default function activate(orca: OrcaWorkerApi): void {
     filesTimer = undefined
     await syncFiles()
   }
-  orca.settings.onDidChange(({ key }) => {
-    if (key === MODE_SETTING) scheduleFiles()
-  })
-
-  /** Its file in file mode, when its project has a folder. */
-  const fileOf = async (todo: Todo): Promise<string | undefined> => {
-    if (!todo.project || !todo.ref || !(await fileMode())) return undefined
-    const folder = (await folders().catch(() => null))?.get(todo.project.toLowerCase())
-    return folder ? todoPath(folder.path, todo.ref) : undefined
+  /** Writes pending changes now, inside `serial`, so they land before a folder changes. */
+  const flush = async (): Promise<void> => {
+    if (filesTimer === undefined) return
+    clearTimeout(filesTimer)
+    filesTimer = undefined
+    await writePass().catch((error: unknown) => orca.log(`Could not write the to-do files: ${message(error)}`))
   }
 
-  /** Reads every mapped .kanso/todos folder into the list; the files win where they changed. */
-  const refreshFiles = (): Promise<RefreshSummary> =>
+  /** Its file when its project is connected: the one it was synced as, else the `<REF>.md` it gets. */
+  const fileOf = async (todo: Todo): Promise<string | undefined> => {
+    const project = todo.project && todo.ref ? findProject(await loadProjects(), todo.project) : undefined
+    if (!project || !isConnected(project)) return undefined
+    const folder = resolveFolders([project], await checkouts().catch(() => [])).get(project.name.toLowerCase())
+    return folder ? (pathOf(await loadSynced(), todo.id, folder.dir) ?? todoPath(folder.dir, todo.ref)) : undefined
+  }
+
+  /** Reads every connected folder, or only `project`'s, into the list. */
+  const refreshFiles = (project?: string): Promise<{ summary: RefreshSummary; map: Folders }> =>
     serial(async () => {
-      if (!(await fileMode())) throw invalid('Refresh reads .kanso/todos files: set Storage to "files" in Todo Kanso’s settings first')
-      const map = await folders()
-      const files: { path: string; project: string; text: string }[] = []
-      const dirs: string[] = []
-      const errors: RefreshSummary['errors'] = []
-      for (const folder of map.values()) {
-        const dir = todoDir(folder.path)
-        try {
-          const names = await listMarkdown(dir)
-          // A missing folder is skipped, never read as every file deleted.
-          if (names === null) continue
-          for (const name of names) {
-            const text = await readText(`${dir}/${name}`)
-            if (text !== null) files.push({ path: `${dir}/${name}`, project: folder.name, text })
-          }
-          dirs.push(dir)
-        } catch (error) {
-          errors.push({ file: dir, error: message(error) })
-        }
-      }
-      const merged = mergeFiles(await load(), files, dirs, await loadSynced(), Date.now(), newId)
-      await writeFiles(await save(merged.todos), merged.synced, map)
-      return { ...merged.summary, errors: [...errors, ...merged.summary.errors] }
+      await migrate()
+      const projects = await loadProjects()
+      if (!projects.some(isConnected)) throw invalid('No project is connected to a folder: connect one in Manage projects')
+      const target = project === undefined ? undefined : findProject(projects, project)
+      if (project !== undefined && !target) throw invalid(`no project named ${project}; see projects.list`)
+      if (target && !isConnected(target)) throw invalid(`${target.name} is not connected to a folder`)
+      const map = resolveFolders(projects, await checkouts())
+      const { summary } = await readFolders(map, target?.name.toLowerCase())
+      return { summary, map }
     })
 
-  orca.panels.handle('todos.refresh', () => refreshFiles())
+  // `project` reads only that project's folder.
+  orca.panels.handle('todos.refresh', async (input) => {
+    const { project } = fields(input)
+    const name = typeof project === 'string' ? project.trim() : undefined
+    if (project !== undefined && !name) throw invalid('project must be a project name from projects.list')
+    return (await refreshFiles(name)).summary
+  })
   orca.commands.register('kanso.refresh', async () => {
-    const { added, updated, removed, errors } = await refreshFiles()
-    const failed = errors.length ? `; ${errors.length} file(s) not read: ${errors.map((e) => `${e.file} (${e.error})`).join(', ')}` : ''
+    const { summary, map } = await refreshFiles()
+    const { added, updated, removed, errors } = summary
+    const groups = new Map<string, string[]>()
+    for (const e of errors) {
+      const folder = [...map.values()].find((f) => e.file === f.dir || inDir(e.file, f.dir))
+      const name = folder?.name ?? 'other'
+      groups.set(name, [...(groups.get(name) ?? []), `${folder ? baseName(e.file) : e.file} (${e.error})`])
+    }
+    const failed = errors.length ? `; ${errors.length} file(s) not read: ${[...groups].map(([name, list]) => `${name}: ${list.join(', ')}`).join('; ')}` : ''
     return `Todo Kanso: ${added} added, ${updated} updated, ${removed} removed${failed}`
   })
 
-  // `ref` such as "WEB-12" (any case) or `id`; `file` is its path in file mode.
+  // `ref` such as "WEB-12" (any case) or `id`; `file` is its path when its project is connected to a folder.
   orca.panels.handle('todos.get', async (input) => {
     const { ref, id } = fields(input)
     if (typeof ref !== 'string' && typeof id !== 'string') throw invalid('pass ref (such as "WEB-12") or id')
@@ -711,24 +975,32 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('agents.running', async () => (await runningAgents()).map(({ sessionId: _, ...agent }) => agent))
 
+  /** Pastes `text` into the agent's terminal and submits it; Orca types only into the focused workspace's terminals, so another workspace's agent is shown first. */
+  const pasteInto = async (agent: Running, text: string, what: string): Promise<void> => {
+    const context = await orca.host.call('workspace.readContext').catch(() => null)
+    if (!context?.terminals.some((t) => t.id === agent.terminalId)) {
+      await orca.host.call('terminal.focus', { terminalId: agent.terminalId }).catch(() => undefined)
+    }
+    const { accepted } = await host(
+      `send ${what} to ${agent.agent ?? 'the agent'} in ${agent.workspace}`,
+      orca.host.call('terminal.sendText', { terminalId: agent.terminalId, text, enter: true })
+    )
+    if (!accepted) throw Object.assign(new Error(`The terminal in ${agent.workspace} did not take the text`), { code: 'action_failed' })
+  }
+
+  const agentIn = async (terminalId: string): Promise<Running> => {
+    const agent = (await runningAgents()).find((a) => a.terminalId === terminalId)
+    if (!agent) throw invalid(`no agent runs in terminal ${terminalId}; pick one from agents.running`)
+    return agent
+  }
+
   // Pastes the hand-off into an agent already running in a terminal, submits it, then links that session.
   orca.panels.handle('todos.send', async (input) => {
     const id = idOf(input)
     const terminalId = textOf(input, 'terminalId', 'a terminal id from agents.running')
     const todo = await todoOf(id)
-    const agent = (await runningAgents()).find((a) => a.terminalId === terminalId)
-    if (!agent) throw invalid(`no agent runs in terminal ${terminalId}; pick one from agents.running`)
-    const text = asPaste(handoffText(todo, await fileOf(todo), await load()))
-    // Orca types only into the focused workspace's terminals, so another workspace's agent is shown first.
-    const context = await orca.host.call('workspace.readContext').catch(() => null)
-    if (!context?.terminals.some((t) => t.id === terminalId)) {
-      await orca.host.call('terminal.focus', { terminalId }).catch(() => undefined)
-    }
-    const { accepted } = await host(
-      `send the to-do to ${agent.agent ?? 'the agent'} in ${agent.workspace}`,
-      orca.host.call('terminal.sendText', { terminalId, text, enter: true })
-    )
-    if (!accepted) throw Object.assign(new Error(`The terminal in ${agent.workspace} did not take the text`), { code: 'action_failed' })
+    const agent = await agentIn(terminalId)
+    await pasteInto(agent, asPaste(handoffText(todo, await fileOf(todo), await load())), 'the to-do')
     return link(id, {
       workspaceId: agent.workspaceId,
       workspace: agent.workspace,
@@ -740,13 +1012,27 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  // Gives existing to-dos their refs, oldest first, and every project they name a record (the colour it showed).
+  // Pastes a brief for converting the connected folder's files that do not parse into an agent already running in a terminal.
+  orca.panels.handle('projects.convert', async (input) => {
+    const project = projectIn(await loadProjects(), input)
+    const terminalId = textOf(input, 'terminalId', 'a terminal id from agents.running')
+    if (!isConnected(project)) throw invalid(`${project.name} is not connected to a folder`)
+    const files = (await loadStatus())[project.name.toLowerCase()]?.problems ?? []
+    if (!files.length) throw invalid(`${project.folder} has no files that need converting`)
+    const agent = await agentIn(terminalId)
+    const brief = convertBrief({ repo: project.repo, folder: project.folder, project: project.name, files })
+    await pasteInto(agent, asPaste(brief), 'the conversion brief')
+    return { sent: true, files: files.length }
+  })
+
+  // Gives existing to-dos their refs, oldest first, and every project they name a record (the colour it showed); then connects folders from the old setting.
   serial(async () => {
     const todos = await load()
     const synced = syncProjects(todos, await loadProjects())
     if (todos.some((t) => !t.ref) || synced.respelled) await save(todos)
     else if (synced.added) await orca.storage.set(PROJECTS_KEY, synced.projects)
   }).catch((error: unknown) => orca.log(`Could not give the to-dos their refs and projects: ${message(error)}`))
+  serial(migrate).catch((error: unknown) => orca.log(`Could not connect the folders of file storage yet: ${message(error)}`))
 
   const loadNotes = async (): Promise<Note[]> => parseNotes(await orca.storage.get(NOTES_KEY))
   const changeNotes = <T>(fn: (notes: Note[]) => { notes: Note[]; result: T }): Promise<T> =>

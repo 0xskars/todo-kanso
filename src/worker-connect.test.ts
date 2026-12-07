@@ -1,0 +1,290 @@
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import type { JsonValue } from 'orca'
+import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
+import type { FolderSuggestion } from './folders'
+import type { Todo } from './model'
+import type { ProjectInfo } from './projects'
+import type { FolderStatuses, RefreshSummary } from './todofile'
+import * as workerModule from './worker'
+
+type Connected = { project: ProjectInfo; read: RefreshSummary; written: number }
+
+/** The file's text once it matches `want`, or as it is after 5 s; the real debounce, as mountWorker has no fake clock. */
+async function settledText(path: string, want: RegExp): Promise<string> {
+  const deadline = Date.now() + 5000
+  for (;;) {
+    const text = await readFile(path, 'utf8').catch(() => '')
+    if (want.test(text) || Date.now() > deadline) return text
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+}
+
+/** Past the write debounce, for asserting that nothing was written. */
+const pastDebounce = (): Promise<unknown> => new Promise((resolve) => setTimeout(resolve, 600))
+
+let worker: TestWorker | undefined
+let dir: string | undefined
+afterEach(async () => {
+  await worker?.deactivate()
+  worker = undefined
+  if (dir) await rm(dir, { recursive: true, force: true })
+  dir = undefined
+})
+
+const invalid = (e: unknown): boolean => e instanceof Error && 'code' in e && e.code === 'invalid_params'
+const listing = (...repos: string[]) => ({
+  workspaces: repos.map((project, i) => ({
+    id: `w${i}`,
+    kind: 'worktree',
+    name: 'main',
+    project,
+    projectId: `p${i}`,
+    path: `${dir}/${project}`,
+    branch: 'main',
+    hostId: 'local'
+  })),
+  truncated: false
+})
+const statusOf = (w: TestWorker): FolderStatuses => (w.host.data().storage['folders.status'] ?? {}) as FolderStatuses
+const todos = async (): Promise<Todo[]> => (await worker!.request('todos.list')) as Todo[]
+
+const FIX_LOGIN = '---\ntitle: Fix login\nassignee: sam\n---\nSafari only.\n'
+const BROKEN = '---\ntitle: Broken\nstatus: whenever\ncreated: soon\n---\n'
+
+test('connecting agent/todos imports its files under their own names, keeps unknown keys, and leaves a broken file alone', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const folder = `${dir}/web/agent/todos`
+  await mkdir(folder, { recursive: true })
+  await writeFile(`${folder}/fix-login.md`, FIX_LOGIN)
+  await writeFile(`${folder}/broken.md`, BROKEN)
+  await writeFile(`${folder}/README.md`, '# Our to-dos\n')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
+  await worker.request('projects.add', { name: 'Web' })
+  const ship = (await worker.request('todos.add', { text: 'Ship +web' })) as Todo
+
+  const scan = (await worker.request('projects.folders', { name: 'Web' })) as { repo: string; root: string; suggestions: FolderSuggestion[] }
+  assert.deepEqual([scan.repo, scan.root, scan.suggestions[0]?.path], ['web', `${dir}/web`, 'agent/todos'])
+
+  const connected = (await worker.request('projects.connect', { name: 'Web', folder: './agent/todos/' })) as Connected
+  assert.deepEqual([connected.project.repo, connected.project.folder, connected.written], ['web', 'agent/todos', 2])
+  assert.deepEqual([connected.read.added, connected.read.errors.map((e) => e.file)], [1, [`${folder}/broken.md`]])
+  assert.deepEqual(connected.project.sync?.problems.map((p) => p.file), ['broken.md'])
+  assert.deepEqual(statusOf(worker).web.problems.map((p) => p.file), ['broken.md'])
+  assert.deepEqual((await readdir(folder)).sort(), ['README.md', 'WEB-1.md', 'broken.md', 'fix-login.md'])
+  assert.equal(await readFile(`${folder}/broken.md`, 'utf8'), BROKEN)
+  assert.equal(await readFile(`${folder}/README.md`, 'utf8'), '# Our to-dos\n')
+  const fix = (await todos()).find((t) => t.title === 'Fix login')!
+  assert.equal(fix.ref, 'WEB-2')
+  const text = await readFile(`${folder}/fix-login.md`, 'utf8')
+  assert.match(text, /^---\nid: .+\nref: WEB-2\ntitle: Fix login\n/)
+  assert.match(text, /\nassignee: sam\n/)
+  assert.match(text, /Safari only\./)
+  assert.equal(((await worker.request('todos.get', { id: ship.id })) as { file?: string }).file, `${folder}/WEB-1.md`)
+  assert.equal(((await worker.request('todos.get', { id: fix.id })) as { file?: string }).file, `${folder}/fix-login.md`)
+
+  // Edits keep the file's name and its unknown keys.
+  await worker.request('todos.update', { id: fix.id, status: 'doing' })
+  const edited = await settledText(`${folder}/fix-login.md`, /\nstatus: doing\n/)
+  assert.match(edited, /\nstatus: doing\n/)
+  assert.match(edited, /\nassignee: sam\n/)
+  assert.deepEqual((await readdir(folder)).sort(), ['README.md', 'WEB-1.md', 'broken.md', 'fix-login.md'])
+  assert.equal(await readFile(`${folder}/broken.md`, 'utf8'), BROKEN)
+
+  // Connecting the same folder again reads it and duplicates nothing.
+  const again = (await worker.request('projects.connect', { name: 'Web', folder: 'agent/todos' })) as Connected
+  assert.deepEqual([again.read.added, again.read.removed, (await todos()).length], [0, 0, 2])
+  assert.deepEqual(worker.refusals, [])
+})
+
+test('disconnect and delete keep the files; reconnecting matches by id', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const folder = `${dir}/web/.kanso/todos`
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
+  await worker.request('todos.add', { text: 'Fix +web' })
+  assert.equal(((await worker.request('projects.connect', { name: 'web' })) as Connected).written, 1)
+  assert.deepEqual(await readdir(folder), ['WEB-1.md'])
+
+  const off = (await worker.request('projects.disconnect', { name: 'web' })) as ProjectInfo
+  assert.deepEqual([off.repo, off.folder, off.sync], ['web', null, null])
+  assert.deepEqual([worker.host.data().storage.files, statusOf(worker)], [{}, {}])
+  assert.deepEqual(await readdir(folder), ['WEB-1.md'])
+  await assert.rejects(worker.request('projects.disconnect', { name: 'web' }), invalid)
+
+  const back = (await worker.request('projects.connect', { name: 'web' })) as Connected
+  assert.deepEqual([back.read.added, back.written, (await todos()).length], [0, 0, 1])
+
+  assert.deepEqual(await worker.request('projects.remove', { name: 'web' }), { removed: 1, moved: 1 })
+  await pastDebounce()
+  assert.deepEqual(await readdir(folder), ['WEB-1.md'])
+  assert.deepEqual([worker.host.data().storage.files, statusOf(worker)], [{}, {}])
+  assert.deepEqual(worker.refusals, [])
+})
+
+test('connect refuses a taken repo or folder, a folder outside the repo, a file, and a repo not open here', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  await mkdir(`${dir}/api`, { recursive: true })
+  await writeFile(`${dir}/api/notes.md`, '# Notes\n')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web', 'api') } }) })
+  await worker.request('projects.add', { name: 'Web' })
+  await worker.request('projects.add', { name: 'API', repo: 'api' })
+  await worker.request('projects.add', { name: 'Docs' })
+  await worker.request('projects.add', { name: 'Ops', repo: 'ops' })
+  await worker.request('projects.connect', { name: 'Web' })
+  for (const input of [
+    { name: 'API', repo: 'web' },
+    { name: 'API', repo: 'web', folder: '.kanso/todos' },
+    { name: 'API', folder: '../x' },
+    { name: 'API', folder: '/abs' },
+    { name: 'API', folder: 'a/../b' },
+    { name: 'API', folder: '.git/x' },
+    { name: 'API', folder: '' },
+    { name: 'API', folder: 'notes.md' },
+    { name: 'Docs' },
+    { name: 'Ops' },
+    { name: 'Gone' },
+    {}
+  ]) {
+    await assert.rejects(worker.request('projects.connect', input), invalid, JSON.stringify(input))
+  }
+  await assert.rejects(worker.request('projects.update', { name: 'Web', folder: 'docs' }), invalid)
+  await assert.rejects(worker.request('projects.folders', { name: 'Docs' }), invalid)
+  await assert.rejects(worker.request('projects.folders', { name: 'Ops' }), invalid)
+  const projects = (await worker.request('projects.list')) as ProjectInfo[]
+  assert.deepEqual(
+    projects.map((p) => [p.name, p.repo, p.folder]),
+    [['API', 'api', null], ['Docs', null, null], ['Ops', 'ops', null], ['Web', 'web', '.kanso/todos']]
+  )
+  assert.deepEqual(await readdir(`${dir}/api`), ['notes.md'])
+})
+
+test('Refresh is refused with no connected project, and with a project reads only its folder', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web', 'api') } }) })
+  await worker.request('projects.add', { name: 'web' })
+  await worker.request('projects.add', { name: 'api' })
+  await assert.rejects(worker.request('todos.refresh'), invalid)
+  await worker.request('projects.connect', { name: 'web' })
+  await assert.rejects(worker.request('todos.refresh', { project: 'api' }), invalid)
+  await worker.request('projects.connect', { name: 'api' })
+  await mkdir(`${dir}/web/.kanso/todos`, { recursive: true })
+  await mkdir(`${dir}/api/.kanso/todos`, { recursive: true })
+  await writeFile(`${dir}/web/.kanso/todos/new.md`, '---\ntitle: New in web\n---\n')
+  await writeFile(`${dir}/api/.kanso/todos/other.md`, '---\ntitle: New in api\n---\n')
+  assert.deepEqual(await worker.request('todos.refresh', { project: 'web' }), { added: 1, updated: 0, removed: 0, errors: [] })
+  assert.deepEqual((await todos()).map((t) => [t.title, t.project]), [['New in web', 'web']])
+  assert.deepEqual(await worker.request('todos.refresh'), { added: 1, updated: 0, removed: 0, errors: [] })
+  assert.deepEqual((await todos()).map((t) => t.title).sort(), ['New in api', 'New in web'])
+  assert.deepEqual(worker.refusals, [])
+})
+
+test('a folder deleted after a sync reads no-folder and is not created again until it is reconnected', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const folder = `${dir}/web/.kanso/todos`
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
+  const a = (await worker.request('todos.add', { text: 'Fix +web' })) as Todo
+  await worker.request('projects.connect', { name: 'web' })
+  await rm(folder, { recursive: true })
+  await worker.request('todos.update', { id: a.id, title: 'Fix it' })
+  await pastDebounce()
+  await assert.rejects(readdir(folder))
+  assert.equal(statusOf(worker).web.state, 'no-folder')
+  assert.deepEqual(await worker.request('todos.refresh'), { added: 0, updated: 0, removed: 0, errors: [] })
+  assert.deepEqual((await todos()).map((t) => t.title), ['Fix it'])
+  await assert.rejects(readdir(folder))
+
+  const back = (await worker.request('projects.connect', { name: 'web' })) as Connected
+  assert.deepEqual([back.written, back.project.sync?.state], [1, 'ok'])
+  assert.deepEqual(await readdir(folder), ['WEB-1.md'])
+})
+
+test('migration: the old files setting or file records connect .kanso/todos without rewriting a file', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const folder = `${dir}/web/.kanso/todos`
+  const results = { 'workspace.list': listing('web') }
+  worker = await mountWorker(workerModule, { host: mockHost({ results }) })
+  await worker.request('todos.add', { text: 'Fix +web' })
+  await worker.request('projects.connect', { name: 'web' })
+  const { projects, ...rest } = worker.host.data().storage
+  await worker.deactivate()
+  worker = undefined
+  // As an older version left it: no folder, no migration flag, no status.
+  const old = Object.fromEntries(Object.entries(rest).filter(([key]) => key !== 'folders.migrated' && key !== 'folders.status'))
+  const before = { ...old, projects: (projects as Record<string, JsonValue>[]).map((p) => ({ ...p, repo: null, folder: null })) } as Record<string, JsonValue>
+  // Bumping only `updated` changes no hash: a rewrite would put it back.
+  const text = (await readFile(`${folder}/WEB-1.md`, 'utf8')).replace(/\nupdated: .*\n/, '\nupdated: 2020-01-01T00:00:00.000Z\n')
+  await writeFile(`${folder}/WEB-1.md`, text)
+
+  const connected = async (w: TestWorker): Promise<unknown[][]> =>
+    ((await w.request('projects.list')) as ProjectInfo[]).map((p) => [p.name, p.repo, p.folder])
+
+  for (const settings of [{ 'storage.mode': 'files' }, {}]) {
+    worker = await mountWorker(workerModule, { host: mockHost({ results, settings, storage: before }) })
+    assert.deepEqual(await connected(worker), [['web', 'web', '.kanso/todos']], JSON.stringify(settings))
+    assert.deepEqual(await worker.request('todos.refresh'), { added: 0, updated: 0, removed: 0, errors: [] })
+    await pastDebounce()
+    assert.equal(await readFile(`${folder}/WEB-1.md`, 'utf8'), text)
+    assert.equal(worker.host.data().storage['folders.migrated'], true)
+    await worker.deactivate()
+    worker = undefined
+  }
+
+  // The setting alone, with nothing written yet, connects the folder and writes it.
+  await rm(folder, { recursive: true })
+  worker = await mountWorker(workerModule, { host: mockHost({ results, settings: { 'storage.mode': 'files' }, storage: { ...before, files: {} } }) })
+  assert.deepEqual(await connected(worker), [['web', 'web', '.kanso/todos']])
+  assert.match(await settledText(`${folder}/WEB-1.md`, /ref: WEB-1/), /\nref: WEB-1\n/)
+  await worker.deactivate()
+
+  // Neither: nothing is connected.
+  worker = await mountWorker(workerModule, { host: mockHost({ results, storage: { ...before, files: {} } }) })
+  assert.deepEqual(await connected(worker), [['web', null, null]])
+  assert.equal(worker.host.data().storage['folders.migrated'], true)
+})
+
+test('projects.convert pastes the brief for the files that need converting into a running agent', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const folder = `${dir}/web/agent/todos`
+  await mkdir(folder, { recursive: true })
+  await writeFile(`${folder}/broken.md`, BROKEN)
+  const agents = (p: { workspaceId: string }) => ({
+    agents: p.workspaceId === 'w0' ? [{ terminalId: 'term_1', title: 'Claude', agent: 'claude', state: 'waiting', stateStartedAt: 1, sessionId: 's1' }] : []
+  })
+  worker = await mountWorker(workerModule, {
+    host: mockHost({
+      results: {
+        'workspace.list': listing('web', 'api'),
+        'agents.list': agents,
+        'workspace.readContext': () => ({ workspaceId: 'w1', branch: 'main', displayName: 'api', terminals: [] }),
+        'terminal.focus': { focused: true },
+        'terminal.sendText': { accepted: true }
+      }
+    })
+  })
+  await worker.request('projects.add', { name: 'web' })
+  await worker.request('projects.add', { name: 'api' })
+  await worker.request('projects.connect', { name: 'web', folder: 'agent/todos' })
+  await worker.request('projects.connect', { name: 'api' })
+
+  assert.deepEqual(await worker.request('projects.convert', { name: 'web', terminalId: 'term_1' }), { sent: true, files: 1 })
+  const [sent] = worker.host.callsOf('terminal.sendText') as { terminalId: string; text: string; enter: boolean }[]
+  assert.deepEqual([sent.terminalId, sent.enter], ['term_1', true])
+  assert.match(sent.text, /^\x1b\[200~[\s\S]*\x1b\[201~$/)
+  assert.match(sent.text, /broken\.md/)
+  assert.match(sent.text, /agent\/todos/)
+  assert.deepEqual(worker.host.callsOf('terminal.focus'), [{ terminalId: 'term_1' }], 'another workspace is shown first')
+
+  for (const input of [
+    { name: 'api', terminalId: 'term_1' },
+    { name: 'web', terminalId: 'term_x' },
+    { name: 'web' },
+    { name: 'gone', terminalId: 'term_1' }
+  ]) {
+    await assert.rejects(worker.request('projects.convert', input), invalid, JSON.stringify(input))
+  }
+  await worker.request('projects.disconnect', { name: 'web' })
+  await assert.rejects(worker.request('projects.convert', { name: 'web', terminalId: 'term_1' }), invalid)
+  assert.equal(worker.host.callsOf('terminal.sendText').length, 1)
+  assert.equal(await readFile(`${folder}/broken.md`, 'utf8'), BROKEN)
+  assert.deepEqual(worker.refusals, [])
+})

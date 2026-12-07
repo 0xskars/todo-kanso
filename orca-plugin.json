@@ -56,7 +56,7 @@
       },
       {
         "id": "kanso.refresh",
-        "title": "Todo Kanso: Reload to-dos from files"
+        "title": "Todo Kanso: Reload to-dos from connected folders"
       }
     ],
     "statusBarItems": [
@@ -80,17 +80,6 @@
         "description": "Show temporary notes and .md files under the to-dos in the sidebar.",
         "type": "boolean",
         "default": true
-      },
-      {
-        "key": "storage.mode",
-        "title": "Storage",
-        "description": "'files' writes each project's to-dos as .md under .kanso/todos in its repo.",
-        "type": "string",
-        "enum": [
-          "orca",
-          "files"
-        ],
-        "default": "orca"
       }
     ]
   },
