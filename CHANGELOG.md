@@ -14,6 +14,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Requests: `todos.add` and `todos.update` take `parent` (an id or address; `null` clears it); `todos.get` returns `parent` and `children`. Removing a parent keeps its sub-issues.
 - File storage writes `parent: WEB-12` on sub-issues and reads it back on Refresh.
 
+### Fixed
+
+- The panel escapes every value it puts into HTML, statuses, priorities and colours included, closing two code-scanning alerts.
+
 ## [0.3.0] - 2026-12-06
 
 ### Added
