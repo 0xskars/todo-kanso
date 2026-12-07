@@ -96,6 +96,33 @@ test('connecting agent/todos imports its files under their own names, keeps unkn
   assert.deepEqual(worker.refusals, [])
 })
 
+test('folders scans a repo with no project, marks a connected project\'s folder, and refuses a repo not open here', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  await mkdir(`${dir}/web/agent/todos`, { recursive: true })
+  await mkdir(`${dir}/web/plans`, { recursive: true })
+  await writeFile(`${dir}/web/agent/todos/fix-login.md`, FIX_LOGIN)
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
+  type Scan = { repo: string; root: string; suggestions: FolderSuggestion[] }
+  const paths = (s: Scan) => s.suggestions.map((f) => f.path)
+
+  const bare = (await worker.request('projects.folders', { repo: 'web' })) as Scan
+  assert.deepEqual([bare.repo, bare.root, paths(bare)], ['web', `${dir}/web`, ['agent/todos']])
+
+  await worker.request('projects.add', { name: 'Web', repo: 'web' })
+  await worker.request('projects.add', { name: 'API', repo: 'api' })
+  await worker.request('projects.connect', { name: 'Web', folder: 'plans' })
+  // The empty folder shows only as the current one, of the project connected to this repo.
+  assert.ok(paths((await worker.request('projects.folders', { repo: 'web', name: 'Web' })) as Scan).includes('plans'))
+  assert.ok(paths((await worker.request('projects.folders', { name: 'Web' })) as Scan).includes('plans'))
+  assert.deepEqual(paths((await worker.request('projects.folders', { repo: 'web', name: 'API' })) as Scan), ['agent/todos'])
+
+  await assert.rejects(
+    worker.request('projects.folders', { repo: 'ops' }),
+    (e: unknown) => invalid(e) && (e as Error).message.includes('ops is not open on this computer in Orca')
+  )
+  await assert.rejects(worker.request('projects.folders', {}), invalid)
+})
+
 test('disconnect and delete keep the files; reconnecting matches by id', async () => {
   dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
   const folder = `${dir}/web/.kanso/todos`

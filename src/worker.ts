@@ -364,13 +364,19 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   )
 
-  // The repo's folders that look like to-dos, best first; `repo` overrides the project's.
+  // The repo's folders that look like to-dos, best first; `repo` alone is enough, `name` adds that project's folder as current.
   orca.panels.handle('projects.folders', async (input) => {
-    const project = projectIn(await loadProjects(), input)
-    const repo = await repoFor(input, project)
-    const { root } = placeIn(project, repo, project.folder ?? TODO_DIR, await checkouts())
+    const { name, repo: given } = fields(input)
+    if (name === undefined && (typeof given !== 'string' || !given.trim())) {
+      throw invalid('repo must be a repository (`project`) from workspaces.list, or name a project from projects.list')
+    }
+    const project = name === undefined ? null : projectIn(await loadProjects(), input)
+    // With no project named, a stand-in: only the repo matters for the scan.
+    const place: Project = project ?? { name: '', color: 'gray', repo: null, folder: null, createdAt: 0 }
+    const repo = project ? await repoFor(input, project) : (given as string).trim()
+    const { root } = placeIn(place, repo, place.folder ?? TODO_DIR, await checkouts())
     const { dirs, truncated } = await scanTree(root)
-    const current = project.repo?.toLowerCase() === repo.toLowerCase() ? project.folder : null
+    const current = project?.repo?.toLowerCase() === repo.toLowerCase() ? project.folder : null
     return { repo, root, suggestions: rankFolders(dirs, current), truncated }
   })
 
