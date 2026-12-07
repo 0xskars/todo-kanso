@@ -160,7 +160,7 @@ export function parseTodoFile(text: string, name?: string): FileTodo | string {
   }
 }
 
-/** `state` values other tools write, as statuses. */
+/** `status`/`state` values other tools write, as statuses. */
 const STATE_ALIASES: Record<string, Status> = {
   open: 'ready',
   todo: 'ready',
@@ -175,7 +175,7 @@ const STATE_ALIASES: Record<string, Status> = {
   done: 'done',
   fixed: 'done'
 }
-const STATE_HELP = 'state also accepts open, todo, in-progress, wip, started, blocked, waiting, later, someday, closed, done, fixed'
+const STATE_HELP = 'status and state also accept open, todo, in-progress, wip, started, blocked, waiting, later, someday, closed, done, fixed'
 const KNOWN_KEYS = ['id', 'ref', 'parent', 'title', 'status', 'priority', 'labels', 'links', 'created', 'updated', 'completed']
 
 /** `fix-login.md` → `Fix login`. */
@@ -258,16 +258,10 @@ function readTodoFile(text: string, name?: string): FileTodo | string {
     } else if (name) title = titleFromName(name)
   }
   if (!title) return fronted ? 'title is missing' : 'missing frontmatter: the file must start with a --- line'
-  let status = str('status')
-  if (!status) {
-    const state = str(pick('state')).toLowerCase()
-    if (state) {
-      const alias = isStatus(state) ? state : STATE_ALIASES[state]
-      if (!alias) return `state must be backlog, ready, doing, review or done, not ${state}; ${STATE_HELP}`
-      status = alias
-    } else status = 'ready'
-  }
-  if (!isStatus(status)) return `status must be backlog, ready, doing, review or done, not ${status}; ${STATE_HELP}`
+  const statusKey = str('status') ? 'status' : 'state'
+  const raw = str(statusKey === 'status' ? 'status' : pick('state')).toLowerCase()
+  const status = !raw ? 'ready' : isStatus(raw) ? raw : STATE_ALIASES[raw]
+  if (!status) return `${statusKey} must be backlog, ready, doing, review or done, not ${raw}; ${STATE_HELP}`
   const level = str('priority').toLowerCase()
   const priority: Priority | null = isNull(level) ? null : level === 'medium' ? 'med' : (level as Priority)
   if (priority !== null && !['high', 'med', 'low'].includes(priority)) return `priority must be high, med, low or empty, not ${level}`
