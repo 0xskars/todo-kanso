@@ -739,7 +739,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       showError(`${checked[0].toUpperCase()}${checked.slice(1)}.`)
       return
     }
-    projects = [...projects, { name: checked.name, color, repo: null, createdAt: Date.now() }]
+    projects = [...projects, { name: checked.name, color, repo: null, folder: null, createdAt: Date.now() }]
     adding = null
     render()
     detailsView.querySelector<HTMLElement>('.proj-add')?.focus()

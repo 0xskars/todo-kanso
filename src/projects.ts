@@ -1,11 +1,13 @@
-// Projects as records: each to-do names its project; a project also has a colour and may link a repo.
+// Projects as records: each to-do names its project; a project also has a colour and may link a repo and connect a folder in it.
 import { isDone, isTagColor, PROJECT_MAX, TAG_COLORS, tagColor, type TagColor, type Todo } from './model'
+import type { FolderStatus } from './todofile'
 
 export const PROJECTS_KEY = 'projects'
 
-/** `repo`: an Orca workspace's repository, as `workspaces.list` names it; null guesses it from the name. */
-export type Project = { name: string; color: TagColor; repo: string | null; createdAt: number }
-export type ProjectInfo = Project & { open: number; total: number }
+/** `repo`: an Orca workspace's repository, as `workspaces.list` names it; null guesses it from the name. `folder`: repo-relative, `/`-separated; null keeps the project in Kanso only; a folder implies a repo. */
+export type Project = { name: string; color: TagColor; repo: string | null; folder: string | null; createdAt: number }
+/** `sync`: the connected folder's last status, null when not connected. */
+export type ProjectInfo = Project & { open: number; total: number; sync: FolderStatus | null }
 
 export const cleanProjectName = (name: string): string => name.replace(/\s+/g, ' ').trim()
 
@@ -25,8 +27,10 @@ export function parseProjects(value: unknown): Project[] {
     if (!name || seen.has(name.toLowerCase())) return []
     seen.add(name.toLowerCase())
     const repo = typeof r.repo === 'string' && r.repo.trim() ? r.repo.trim() : null
+    const cleaned = repo ? cleanFolder(r.folder) : null
+    const folder = typeof cleaned === 'string' ? cleaned : null
     const createdAt = typeof r.createdAt === 'number' && Number.isFinite(r.createdAt) ? r.createdAt : 0
-    return [{ name, color: isTagColor(r.color) ? r.color : defaultProjectColor(name), repo, createdAt }]
+    return [{ name, color: isTagColor(r.color) ? r.color : defaultProjectColor(name), repo, folder, createdAt }]
   })
 }
 
@@ -61,7 +65,7 @@ export function syncProjects(
     const key = t.project.toLowerCase()
     const record = byKey.get(key)
     if (!record) {
-      const created = { name: t.project, color: defaultProjectColor(t.project), repo: null, createdAt: t.createdAt }
+      const created = { name: t.project, color: defaultProjectColor(t.project), repo: null, folder: null, createdAt: t.createdAt }
       byKey.set(key, created)
       made.add(created)
     } else if (made.has(record) && t.createdAt < record.createdAt) record.createdAt = t.createdAt
@@ -87,13 +91,40 @@ export function projectInfos(projects: readonly Project[], todos: readonly Todo[
     counts.set(t.project.toLowerCase(), c)
   }
   return projects
-    .map((p) => ({ ...p, ...(counts.get(p.name.toLowerCase()) ?? { open: 0, total: 0 }) }))
+    .map((p) => ({ ...p, ...(counts.get(p.name.toLowerCase()) ?? { open: 0, total: 0 }), sync: null }))
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
 /** Lower-case project → the repo it links. */
 export const projectRepos = (projects: readonly Project[]): Map<string, string> =>
   new Map(projects.flatMap((p) => (p.repo ? [[p.name.toLowerCase(), p.repo] as const] : [])))
+
+/** Normalised folder (`./a\\b/` → `a/b`), or why it cannot be used. */
+export function cleanFolder(input: unknown): string | { error: string } {
+  if (typeof input !== 'string') return { error: 'folder must be a folder inside the repo, such as agent/todos' }
+  if (/[\u0000-\u001f\u007f]/.test(input)) return { error: 'folder must not contain control characters' }
+  const raw = input.trim().replace(/\\/g, '/')
+  if (raw.startsWith('/') || raw.startsWith('~') || /^[a-zA-Z]:\//.test(raw)) return { error: 'folder must be relative to the repo' }
+  const folder = raw.replace(/\/{2,}/g, '/').replace(/^(\.\/)+/, '').replace(/\/+$/, '')
+  if (!folder) return { error: 'folder must be a folder inside the repo, such as agent/todos' }
+  const parts = folder.split('/')
+  if (parts.some((p) => p === '.' || p === '..')) return { error: 'folder must stay inside the repo' }
+  if (parts[0].toLowerCase() === '.git') return { error: 'folder cannot be inside .git' }
+  if (folder.length > 200 || parts.length > 8) return { error: 'folder is too long: at most 8 levels and 200 characters' }
+  return folder
+}
+
+/** The other project connected to the same repo and folder (case-insensitive), if any. */
+export const folderOwner = (projects: readonly Project[], repo: string, folder: string, except?: Project): Project | undefined =>
+  projects.find(
+    (p) =>
+      p !== except &&
+      p.name.toLowerCase() !== except?.name.toLowerCase() &&
+      p.repo?.toLowerCase() === repo.toLowerCase() &&
+      p.folder?.toLowerCase() === folder.toLowerCase()
+  )
+
+export const isConnected = (p: Project): p is Project & { repo: string; folder: string } => p.repo !== null && p.folder !== null
 
 /** Lower-case project → its colour. */
 export const projectColors = (projects: readonly Project[]): Record<string, TagColor> =>

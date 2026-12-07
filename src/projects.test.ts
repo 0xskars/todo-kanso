@@ -2,6 +2,9 @@ import { assert, test } from 'orca/testing'
 import type { Todo } from './model'
 import {
   checkProjectName,
+  cleanFolder,
+  folderOwner,
+  isConnected,
   defaultProjectColor,
   parseProjects,
   projectInfos,
@@ -32,7 +35,7 @@ const todo = (over: Partial<Todo>): Todo => ({
   parentId: null,
   ...over
 })
-const project = (name: string, over: Partial<Project> = {}): Project => ({ name, color: 'blue', repo: null, createdAt: 0, ...over })
+const project = (name: string, over: Partial<Project> = {}): Project => ({ name, color: 'blue', repo: null, folder: null, createdAt: 0, ...over })
 
 test('stored projects are cleaned: names trimmed and unique, bad colours fall back, empty repos are none', () => {
   assert.deepEqual(
@@ -44,8 +47,8 @@ test('stored projects are cleaned: names trimmed and unique, bad colours fall ba
       'junk'
     ]),
     [
-      { name: 'Web app', color: 'teal', repo: 'acme/web', createdAt: 3 },
-      { name: 'API', color: defaultProjectColor('API'), repo: null, createdAt: 0 }
+      { name: 'Web app', color: 'teal', repo: 'acme/web', folder: null, createdAt: 3 },
+      { name: 'API', color: defaultProjectColor('API'), repo: null, folder: null, createdAt: 0 }
     ]
   )
   assert.deepEqual(parseProjects(null), [])
@@ -67,7 +70,7 @@ test('sync: a record for every project the to-dos name, oldest to-do first, spel
     [project('Web', { color: 'green' })]
   )
   assert.ok(synced.added && synced.respelled)
-  assert.deepEqual(synced.projects, [project('Web', { color: 'green' }), { name: 'nova', color: defaultProjectColor('nova'), repo: null, createdAt: 3 }])
+  assert.deepEqual(synced.projects, [project('Web', { color: 'green' }), { name: 'nova', color: defaultProjectColor('nova'), repo: null, folder: null, createdAt: 3 }])
   assert.deepEqual(synced.todos.map((t) => t.project), ['nova', 'nova', 'Web'])
   const again = syncProjects(synced.todos, synced.projects)
   assert.ok(!again.added && !again.respelled)
@@ -83,4 +86,25 @@ test('counts, repos, rename and delete', () => {
   assert.equal(removed.moved, 1)
   assert.deepEqual(removed.todos.map((t) => [t.project, t.ref]), [['Web', ''], ['web', ''], [null, 'API-1']])
   assert.deepEqual(removed.projects.map((p) => p.name), ['Web', 'Docs'])
+})
+
+test('connected folders: cleaned or refused with a reason, read only with a repo, one project per folder', () => {
+  assert.equal(cleanFolder('./agent/todos/'), 'agent/todos')
+  assert.equal(cleanFolder(' docs\\todos '), 'docs/todos')
+  assert.equal(cleanFolder('a//b'), 'a/b')
+  for (const bad of ['', '   ', '../x', 'a/../b', '/abs', '~/x', 'C:/x', '.git/hooks', 'a\u0000b', 7, null]) {
+    assert.equal(typeof cleanFolder(bad), 'object', JSON.stringify(bad))
+  }
+  const [web, api] = parseProjects([
+    { name: 'Web', color: 'teal', repo: 'acme/web', folder: './agent/todos/' },
+    { name: 'API', color: 'teal', repo: null, folder: 'agent/todos' }
+  ])
+  assert.equal(web.folder, 'agent/todos')
+  assert.equal(api.folder, null, 'a folder needs a repo')
+  assert.ok(isConnected(web) && !isConnected(api))
+  assert.equal(parseProjects([{ name: 'Bad', color: 'teal', repo: 'acme/web', folder: '../up' }])[0].folder, null)
+  const docs = project('Docs', { repo: 'ACME/web', folder: 'Agent/Todos' })
+  assert.equal(folderOwner([web, docs], 'acme/web', 'agent/todos', docs), web)
+  assert.equal(folderOwner([web, docs], 'acme/web', 'agent/todos', web), docs, 'case-insensitive')
+  assert.equal(folderOwner([web], 'acme/web', 'other'), undefined)
 })

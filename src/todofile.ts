@@ -9,11 +9,11 @@ export const FILES_KEY = 'files'
 /** `orca` keeps .kanso/todos files out; `files` writes them. */
 export const MODE_SETTING = 'storage.mode'
 
-/** What a file holds; agent sessions, project and order stay in Orca. `parent` is the parent's address. */
+/** What a file holds; agent sessions, project and order stay in Orca. `parent` is the parent's address; `extra`: front-matter lines Kanso does not know, verbatim. */
 export type FileTodo = Pick<
   Todo,
   'id' | 'ref' | 'title' | 'status' | 'priority' | 'tags' | 'links' | 'description' | 'notes' | 'createdAt' | 'updatedAt' | 'doneAt'
-> & { parent?: string | null }
+> & { parent?: string | null; extra?: string }
 
 /** `todo` as its file holds it: with its parent's address. */
 export const fileView = (todos: readonly Todo[], todo: Todo): Todo & { parent: string | null } => ({
@@ -21,9 +21,37 @@ export const fileView = (todos: readonly Todo[], todo: Todo): Todo & { parent: s
   parent: parentOf(todos, todo)?.ref || null
 })
 
-/** A file as last synced: its to-do, content hash and lower-case project. */
-export type SyncRecord = { id: string; hash: string; project: string }
+/** A file as last synced: its to-do, content hash, lower-case project and the unknown front-matter lines to write back. */
+export type SyncRecord = { id: string; hash: string; project: string; extra?: string }
 export type Synced = Record<string, SyncRecord>
+
+/** Storage key of each connected project's folder status, by lower-case project. */
+export const FOLDER_STATUS_KEY = 'folders.status'
+/** Storage key set once `storage.mode` and old file records became connected folders. */
+export const MIGRATED_KEY = 'folders.migrated'
+
+/** `ok`; `no-repo`: no local checkout open in Orca; `no-folder`: a folder that held synced files is gone (writes pause). `problems[].file` is relative to the folder. */
+export type FolderStatus = { state: 'ok' | 'no-repo' | 'no-folder'; files: number; problems: { file: string; error: string }[]; at: number }
+export type FolderStatuses = Record<string, FolderStatus>
+
+export function parseFolderStatuses(value: unknown): FolderStatuses {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([key, v]): [string, FolderStatus][] => {
+      const r = typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : null
+      if (!r || (r.state !== 'ok' && r.state !== 'no-repo' && r.state !== 'no-folder')) return []
+      const problems = Array.isArray(r.problems)
+        ? r.problems.flatMap((p): FolderStatus['problems'] => {
+            const q = typeof p === 'object' && p !== null ? (p as Record<string, unknown>) : null
+            return q && typeof q.file === 'string' && typeof q.error === 'string' ? [{ file: q.file, error: q.error }] : []
+          })
+        : []
+      const files = typeof r.files === 'number' && Number.isFinite(r.files) ? r.files : 0
+      const at = typeof r.at === 'number' && Number.isFinite(r.at) ? r.at : 0
+      return [[key.toLowerCase(), { state: r.state, files, problems, at }]]
+    })
+  )
+}
 
 export const todoPath = (folder: string, ref: string): string => `${folder.replace(/[\\/]+$/, '')}/${TODO_DIR}/${ref}.md`
 export const todoDir = (folder: string): string => `${folder.replace(/[\\/]+$/, '')}/${TODO_DIR}`

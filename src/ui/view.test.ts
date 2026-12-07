@@ -341,8 +341,8 @@ test('projects show as a dot and name unless the view is focused on one; the pic
   assert.match(scopePickerHtml([], 'repo:acme/gone'), /menu-button-label">acme\/gone</, 'so does a focused repo')
   // Records: a project without to-dos is listed with its own colour; a linked repo is a repo focus.
   const records = [
-    { name: 'Docs', color: 'teal' as const, repo: 'acme/docs', createdAt: 0 },
-    { name: 'Nova', color: 'pink' as const, repo: null, createdAt: 0 }
+    { name: 'Docs', color: 'teal' as const, repo: 'acme/docs', folder: null, createdAt: 0 },
+    { name: 'Nova', color: 'pink' as const, repo: null, folder: null, createdAt: 0 }
   ]
   const withRecords = scopeItems([t], 'all', records)
   assert.deepEqual(withRecords.map((i) => [i.value, i.hint]), [
@@ -361,7 +361,7 @@ test('projects show as a dot and name unless the view is focused on one; the pic
 test('the picker drops repos only done to-dos link to, keeps linked or focused ones, and shortens local paths', () => {
   const done = todo({ status: 'done', links: ['https://github.com/acme/old/pull/1'] })
   const open = todo({ project: 'Tools', links: ['https://github.com/acme/web/pull/2'] })
-  const records = [{ name: 'Tools', color: 'teal' as const, repo: '/Users/sam/Workspaces/agent-monitor', createdAt: 0 }]
+  const records = [{ name: 'Tools', color: 'teal' as const, repo: '/Users/sam/Workspaces/agent-monitor', folder: null, createdAt: 0 }]
   const repos = (scope: 'all' | `repo:${string}`) =>
     scopeItems([done, open], scope, records).filter((i) => i.group === 'Repositories').map((i) => [i.value, i.label, i.hint, i.title])
   assert.deepEqual(repos('all'), [
@@ -373,7 +373,7 @@ test('the picker drops repos only done to-dos link to, keeps linked or focused o
   assert.deepEqual(linkedOnly.map((i) => i.hint), ['0'], 'a project still links it')
   const html = menuHtml('scope', 'x', scopeItems([done, open], 'all', records), 'all', true, -1)
   assert.match(html, /title="\/Users\/sam\/Workspaces\/agent-monitor"><span class="menu-tick">/)
-  assert.match(projectRowsHtml({ projects: [{ ...records[0], open: 1, total: 1 }], menu: null, renaming: null, palette: null, confirming: null }), /<span class="proj-repo" title="\/Users\/sam\/Workspaces\/agent-monitor">agent-monitor<\/span>/)
+  assert.match(projectRowsHtml({ projects: [{ ...records[0], open: 1, total: 1, sync: null }], menu: null, renaming: null, palette: null, confirming: null }), /<span class="proj-repo" title="\/Users\/sam\/Workspaces\/agent-monitor">agent-monitor<\/span>/)
 })
 
 test('menus escape their labels and values', () => {
@@ -552,8 +552,8 @@ test('settings: one row each with a hint and its control; a page goes back to th
 })
 
 test('manage projects: a row each with its mark, repo or a dash, open count and ⋯ menu; inline rename, palette and delete', () => {
-  const web = { name: 'Web', color: 'teal' as const, repo: 'acme/web', createdAt: 0, open: 2, total: 3 }
-  const docs = { name: 'Docs', color: 'pink' as const, repo: null, createdAt: 0, open: 0, total: 0 }
+  const web = { name: 'Web', color: 'teal' as const, repo: 'acme/web', folder: null, createdAt: 0, open: 2, total: 3, sync: null }
+  const docs = { name: 'Docs', color: 'pink' as const, repo: null, folder: null, createdAt: 0, open: 0, total: 0, sync: null }
   const view = { projects: [docs, web], menu: null, renaming: null, palette: null, confirming: null }
   const rows = projectRowsHtml(view)
   assert.match(rows, /<div class="proj-row"><span class="project" data-color="pink">.*<span class="proj-name">Docs<\/span><span class="proj-repo is-none">—<\/span><span class="proj-n"[^>]*>0<\/span><div class="menu proj-more" data-menu="proj:Docs">/)

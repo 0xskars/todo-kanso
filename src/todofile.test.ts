@@ -3,6 +3,7 @@ import type { Todo } from './model'
 import {
   fileHash,
   mergeFiles,
+  parseFolderStatuses,
   parseSynced,
   parseTodoFile,
   pickFolder,
@@ -284,4 +285,14 @@ test('sub-issues: parent round-trips, Refresh resolves it, an unknown address is
   assert.deepEqual(merged.todos.map((t) => [t.title, t.parentId]), [['Parent', null], ['Under one', 'p'], ['Lost', null]])
   assert.deepEqual(merged.summary.errors.map((e) => e.file), [`${dir}/b.md`])
   assert.match(merged.summary.errors[0].error, /WEB-99/)
+})
+
+test('folder statuses read back: known states only, problems kept, keys lower-case', () => {
+  const read = parseFolderStatuses({
+    Web: { state: 'ok', files: 3, problems: [{ file: 'a.md', error: 'title is missing' }, { file: 1 }], at: 5 },
+    api: { state: 'weird' },
+    docs: 'junk'
+  })
+  assert.deepEqual(read, { web: { state: 'ok', files: 3, problems: [{ file: 'a.md', error: 'title is missing' }], at: 5 } })
+  assert.deepEqual(parseFolderStatuses([]), {})
 })

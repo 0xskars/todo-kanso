@@ -219,10 +219,11 @@ export default function activate(orca: OrcaWorkerApi): void {
         name: checked.name,
         color: colorIn(input) ?? randomProjectColor(),
         repo: repoIn(input, projects) ?? null,
+        folder: null,
         createdAt: Date.now()
       }
       await orca.storage.set(PROJECTS_KEY, [...projects, project])
-      return { ...project, open: 0, total: 0 }
+      return { ...project, open: 0, total: 0, sync: null }
     })
   )
 

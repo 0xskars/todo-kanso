@@ -36,8 +36,8 @@ test('migration: every project the to-dos name becomes a record with the colour 
   ]
   worker = await mountWorker(workerModule, { host: mockHost({ storage: { todos: stored } }) })
   assert.deepEqual(await list(), [
-    { name: 'api', color: defaultProjectColor('api'), repo: null, createdAt: 9, open: 1, total: 1 },
-    { name: 'web', color: defaultProjectColor('web'), repo: null, createdAt: 2, open: 1, total: 2 }
+    { name: 'api', color: defaultProjectColor('api'), repo: null, folder: null, createdAt: 9, open: 1, total: 1, sync: null },
+    { name: 'web', color: defaultProjectColor('web'), repo: null, folder: null, createdAt: 2, open: 1, total: 2, sync: null }
   ])
   // Each to-do is spelled as its record.
   assert.deepEqual((await todos()).map((t) => t.project).sort(), ['api', 'web', 'web', null].sort())
@@ -47,7 +47,7 @@ test('migration: every project the to-dos name becomes a record with the colour 
 test('a project can exist with no to-dos: listed, focusable, and quick add takes its spelling', async () => {
   worker = await mountWorker(workerModule, { host: mockHost() })
   const docs = (await worker.request('projects.add', { name: '  Docs ', color: 'teal' })) as ProjectInfo
-  assert.deepEqual({ ...docs, createdAt: 0 }, { name: 'Docs', color: 'teal', repo: null, createdAt: 0, open: 0, total: 0 })
+  assert.deepEqual({ ...docs, createdAt: 0 }, { name: 'Docs', color: 'teal', repo: null, folder: null, createdAt: 0, open: 0, total: 0, sync: null })
   const scopes = (await worker.request('todos.projects')) as { projects: { name: string; open: number }[] }
   assert.deepEqual(scopes.projects, [{ name: 'Docs', open: 0 }])
   const added = (await worker.request('todos.add', { text: 'Write the guide +docs' })) as Todo
