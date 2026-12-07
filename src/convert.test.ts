@@ -95,6 +95,7 @@ test('both briefs keep titles to the first sentence and move the rest into the b
     assert.ok(brief.includes('Never reword or shorten words; split only at a sentence end'))
     assert.ok(brief.includes('the rest of a longer task is word for word at the top of the body'))
     assert.ok(!brief.includes("task's own text"))
+    assert.ok(brief.includes('Drop a trailing comma, colon, semicolon or dash from the title (the body keeps the full text).'))
   }
 })
 
