@@ -60,7 +60,7 @@ import {
 import { readdir } from 'node:fs/promises'
 import { ensureFile, isMainCheckout, listMarkdown, readText, removeFile, scanTree, writeAtomic } from './filesync'
 import { rankFolders } from './folders'
-import { convertBrief } from './convert'
+import { convertBrief, setupBrief } from './convert'
 import {
   dropSynced,
   FILES_KEY,
@@ -375,7 +375,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   // Syncs the project with `folder` (default .kanso/todos) in its repo: reads it, then writes its to-dos there; the same folder again reads it.
-  orca.panels.handle('projects.connect', (input) =>
+  const connect = (input: unknown) =>
     serial(async () => {
       await migrate()
       const projects = await loadProjects()
@@ -395,7 +395,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const { summary, written } = await readFolders(resolveFolders(next, list), key)
       return { project: (await infos([updated], await load()))[0], read: summary, written }
     })
-  )
+  orca.panels.handle('projects.connect', connect)
 
   // Stops syncing: the project, its to-dos and the folder's files all stay.
   orca.panels.handle('projects.disconnect', (input) =>
@@ -1135,6 +1135,30 @@ export default function activate(orca: OrcaWorkerApi): void {
     const brief = convertBrief({ repo: project.repo, folder: project.folder, project: project.name, files })
     await pasteInto(agent, asPaste(brief), 'the conversion brief')
     return { sent: true, files: files.length }
+  })
+
+  // Connects the folder like projects.connect, then pastes a brief for gathering the repo's existing to-do lists into an agent already running in a terminal.
+  orca.panels.handle('projects.setup', async (input) => {
+    const terminalId = textOf(input, 'terminalId', 'a terminal id from agents.running')
+    const agent = await agentIn(terminalId)
+    const { project, read, written } = await connect(input)
+    const brief = setupBrief({ repo: project.repo ?? '', folder: project.folder ?? TODO_DIR, project: project.name })
+    await pasteInto(agent, asPaste(brief), 'the setup brief')
+    return { project, read, written, sent: true }
+  })
+
+  // Opens a to-do's file in an editor tab of the checkout that holds it.
+  orca.panels.handle('todos.openFile', async (input) => {
+    const todo = await todoOf(idOf(input))
+    const file = await fileOf(todo)
+    if (!file) throw invalid('this to-do has no file: its project is not connected to a folder')
+    const { workspaces: rows } = await host('list workspaces', orca.host.call('workspace.list'))
+    const w = rows
+      .map((r) => ({ id: r.id, root: r.path.replace(/[\\/]+$/, ''), local: r.hostId === null || r.hostId === 'local' }))
+      .find((r) => r.local && file.startsWith(`${r.root}/`))
+    if (!w) throw invalid(`the repo of ${todo.project} is not open on this computer in Orca`)
+    await host('open the to-do file', orca.host.call('editor.open', { workspaceId: w.id, path: file.slice(w.root.length + 1) }))
+    return { opened: true }
   })
 
   // Gives existing to-dos their refs, oldest first, and every project they name a record (the colour it showed); then connects folders from the old setting.
