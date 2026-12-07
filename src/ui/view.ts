@@ -757,9 +757,10 @@ const UNLINK_ICON = icon16('<path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
 
-/** What a suggested folder holds: `12 to-dos`, `8 files · 3 need converting`, or `Empty — new folder`. */
+/** What a suggested folder holds: `12 to-dos`, `8 files · 3 need converting`, `19 files` when only some were read, or `Empty — new folder`. */
 export function folderHint(s: FolderSuggestion): string {
   if (s.files === 0) return 'Empty — new folder'
+  if (s.sampled !== undefined) return s.convert > 0 ? `${plural(s.files, 'file')} · some need converting` : plural(s.files, 'file')
   if (s.convert > 0) return `${plural(s.files, 'file')} · ${s.convert} need${s.convert === 1 ? 's' : ''} converting`
   return plural(s.todos, 'to-do')
 }

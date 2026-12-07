@@ -630,6 +630,8 @@ test('folder hints: what a suggested folder holds', () => {
   assert.equal(folderHint(suggestion('a', 8, 5, 3)), '8 files · 3 need converting')
   assert.equal(folderHint(suggestion('a', 2, 1, 1)), '2 files · 1 needs converting')
   assert.equal(folderHint(suggestion('a', 0, 0)), 'Empty — new folder')
+  assert.equal(folderHint({ ...suggestion('a', 19, 12), sampled: 12 }), '19 files', 'unread files are not claimed as conversions')
+  assert.equal(folderHint({ ...suggestion('a', 19, 10, 2), sampled: 12 }), '19 files · some need converting')
 })
 
 test('connect: the page opens on the given project, else the focused one; repo and folder prefill from it', () => {
