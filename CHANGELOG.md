@@ -2,6 +2,18 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- **Connect a folder** asks for the repo first, then the folder, then the project; the project defaults to the one linked to that repo, or a new one named after it. `projects.folders` takes `repo` alone.
+- A file's `status` accepts the same words as `state` (open, closed, in-progress, …).
+
+### Fixed
+
+- Choosing a folder before a project no longer leaves the list on "Scanning…"; a scan ends with folders or an error and Retry.
+- Folder suggestions count only the files they read, so a large folder shows its file count instead of conversions nobody checked; documents with only a title or date, and prose folders such as plans or brainstorms, are no longer offered.
+
 ## [0.4.1] - 2026-12-07
 
 ### Added
