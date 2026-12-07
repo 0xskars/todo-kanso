@@ -16,7 +16,6 @@ const PANEL = [420, 800]
 /** The hero's and the cover's panels, taller than the composites' cards. */
 const TALL = [420, 872]
 
-const sel = (s) => JSON.stringify(s)
 
 /** Each state as the page opens it (`ui`, `notesUi`: stored view state) and the clicks that follow. */
 const SCENES = {
@@ -28,9 +27,9 @@ const SCENES = {
     notesUi: { collapsed: true },
     steps: async (tab) => {
       await tab.click('#list [data-action="open"][data-id="web-2"] .title-text', '#d-agent')
-      await tab.waitFor(`!document.querySelector('#d-agent')?.textContent.includes('Loading')`)
+      await tab.waitFor(() => !document.querySelector('#d-agent')?.textContent.includes('Loading'))
       await tab.click('[data-action="menu"][data-value="send-session"]')
-      await tab.waitFor(`document.querySelectorAll('.send-pick .menu-list .menu-item').length === 2`)
+      await tab.waitFor(() => document.querySelectorAll('.send-pick .menu-list .menu-item').length === 2)
       await tab.fit('.send-pick .menu-list')
     }
   },
@@ -201,33 +200,42 @@ async function openChrome() {
     if (exceptionDetails) throw new Error(`${expression}: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`)
     return result.value
   }
+  // Runs `fn` in the page with `args` passed as JSON values, never spliced into code.
+  const call = async (fn, ...args) => {
+    const { result: global } = await send('Runtime.evaluate', { expression: 'globalThis' })
+    const { result, exceptionDetails } = await send('Runtime.callFunctionOn', { functionDeclaration: String(fn), objectId: global.objectId, arguments: args.map((value) => ({ value })), returnByValue: true, awaitPromise: true })
+    if (exceptionDetails) throw new Error(`${fn}: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`)
+    return result.value
+  }
+  const center = (selector) => call((s) => { const r = document.querySelector(s).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } }, selector)
   await send('Runtime.enable')
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
 
   const tab = {
     evaluate,
-    async waitFor(expression, ms = 5000) {
-      for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) if (await evaluate(`Boolean(${expression})`)) return
-      throw new Error(`Timed out waiting for ${expression}`)
+    call,
+    async waitFor(fn, ...args) {
+      for (const end = Date.now() + 5000; Date.now() < end; await sleep(50)) if (await call(fn, ...args)) return
+      throw new Error(`Timed out waiting for ${fn} ${JSON.stringify(args)}`)
     },
     async open(url, [width, height], scale = 2) {
       await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false })
       await send('Page.navigate', { url: 'about:blank' })
       await send('Page.navigate', { url })
-      await tab.waitFor(`location.href === ${sel(url)} && document.readyState === 'complete'`)
+      await tab.waitFor((u) => location.href === u && document.readyState === 'complete', url)
       pageError = null
     },
     /** A real mouse click in the middle of `selector`; then waits for `ready`, if given. */
     async click(selector, ready) {
-      await tab.waitFor(`document.querySelector(${sel(selector)})`)
-      const { x, y } = await evaluate(`(() => { const r = document.querySelector(${sel(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+      await tab.waitFor((s) => document.querySelector(s), selector)
+      const { x, y } = await center(selector)
       for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
-      if (ready) await tab.waitFor(`document.querySelector(${sel(ready)})`)
+      if (ready) await tab.waitFor((s) => document.querySelector(s), ready)
       await sleep(300)
     },
     /** Moves the mouse onto the middle of `selector`. */
     async hover(selector) {
-      const { x, y } = await evaluate(`(() => { const r = document.querySelector(${sel(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+      const { x, y } = await center(selector)
       await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
       await sleep(300)
     },
@@ -235,21 +243,21 @@ async function openChrome() {
     type: (text) => send('Input.insertText', { text }),
     /** Scrolls the nearest scrolling ancestor, else the page, so `selector` starts at its top. */
     top: (selector) =>
-      evaluate(`(() => {
-        const el = document.querySelector(${sel(selector)})
+      call((s) => {
+        const el = document.querySelector(s)
         let box = el.parentElement
         while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement
         box ??= document.scrollingElement
         box.scrollTop += el.getBoundingClientRect().top - (box === document.scrollingElement ? 0 : box.getBoundingClientRect().top) - 12
-      })()`),
+      }, selector),
     /** Scrolls the nearest scrolling ancestor just enough to show all of `selector`. */
     fit: (selector) =>
-      evaluate(`(() => {
-        const el = document.querySelector(${sel(selector)})
+      call((s) => {
+        const el = document.querySelector(s)
         let box = el.parentElement
         while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement
         if (box) box.scrollTop += Math.max(0, el.getBoundingClientRect().bottom + 16 - box.getBoundingClientRect().bottom)
-      })()`),
+      }, selector),
     async shot(file) {
       await sleep(400)
       if (pageError) throw new Error(`${file}: ${pageError}`)
@@ -291,8 +299,8 @@ async function captures(bundles, out, only = []) {
       for (const theme of THEMES) {
         const seed = encodeURIComponent(JSON.stringify({ theme, ui: scene.ui, notesUi: scene.notesUi }))
         await tab.open(`${pages[scene.page]}#${seed}`, scene.size ?? PANEL, scene.scale)
-        await tab.waitFor(`document.querySelector('[data-action="open"]')`)
-        if (scene.ready) await tab.waitFor(`document.querySelector(${sel(scene.ready)})`)
+        await tab.waitFor(() => document.querySelector('[data-action="open"]'))
+        if (scene.ready) await tab.waitFor((s) => document.querySelector(s), scene.ready)
         await scene.steps?.(tab)
         await tab.shot(join(out, `${name}-${theme}.png`))
       }
@@ -313,7 +321,7 @@ async function images(caps, out) {
       for (const theme of THEMES) {
         await tab.open(pathToFileURL(join(here, 'composite.html')).href, [1280, 800])
         const list = cards.map(([scene, caption]) => ({ src: pathToFileURL(join(caps, `${scene}-${theme}.png`)).href, caption }))
-        await tab.evaluate(`layout(${sel(theme)}, ${JSON.stringify(list)})`)
+        await tab.call((t, l) => layout(t, l), theme, list)
         await tab.shot(join(out, `${name}-${theme}.png`))
       }
     }
