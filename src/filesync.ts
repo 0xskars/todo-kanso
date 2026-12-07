@@ -1,5 +1,6 @@
 // File storage, Node side: reads, atomic writes and deletes under each repo's .kanso/todos.
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { type DirSample, SCAN_LIMITS, skipDir } from './folders'
 
 const missing = (error: unknown): boolean => (error as { code?: string } | null)?.code === 'ENOENT'
 
@@ -49,3 +50,55 @@ export const isMainCheckout = (path: string): Promise<boolean> =>
     (s) => s.isDirectory(),
     () => false
   )
+
+/**
+ * Lists `.md` folders under `root`, breadth-first, without following symlinks, sampling a few files per folder.
+ * The root itself is never a candidate: connecting a repo's top level would sweep in its docs.
+ */
+export async function scanTree(root: string, limits: typeof SCAN_LIMITS = SCAN_LIMITS): Promise<{ dirs: DirSample[]; truncated: boolean }> {
+  const base = root.replace(/[\\/]+$/, '')
+  const dirs: DirSample[] = []
+  let truncated = false
+  let listed = 0
+  let entries = 0
+  let reads = 0
+  let level = ['']
+  for (let depth = 0; level.length > 0; depth++) {
+    const next: string[] = []
+    for (const rel of level) {
+      if (listed >= limits.dirs) {
+        truncated = true
+        break
+      }
+      listed++
+      const items = await readdir(rel ? `${base}/${rel}` : base, { withFileTypes: true }).catch(() => [])
+      if (entries + items.length > limits.entries) truncated = true
+      const seen = items.slice(0, Math.max(0, limits.entries - entries)).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+      entries += seen.length
+      const md: string[] = []
+      for (const item of seen) {
+        const path = rel ? `${rel}/${item.name}` : item.name
+        if (item.isDirectory() && !skipDir(item.name)) {
+          if (depth < limits.depth) next.push(path)
+          else truncated = true
+        } else if (item.isFile() && item.name.endsWith('.md')) md.push(item.name)
+      }
+      if (!rel || md.length === 0) continue
+      const samples: DirSample['samples'] = []
+      for (const name of md) {
+        if (samples.length >= limits.perDir || reads >= limits.reads) {
+          truncated = true
+          break
+        }
+        const file = `${base}/${rel}/${name}`
+        if (((await stat(file).catch(() => null))?.size ?? Infinity) > limits.maxBytes) continue
+        reads++
+        const text = await readText(file)
+        if (text !== null) samples.push({ name, text })
+      }
+      dirs.push({ path: rel, md, samples })
+    }
+    level = next
+  }
+  return { dirs, truncated }
+}
