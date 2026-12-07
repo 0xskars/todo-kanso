@@ -3406,7 +3406,29 @@ html.dark[data-appearance='auto'] .segmented::before {
 }
 
 .proj-status.is-open {
+  position: relative;
+  overflow: visible;
   white-space: normal;
+}
+
+/* Open, the line still truncates while the Send menu floats over the rows below. */
+.proj-status.is-open .proj-problems {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proj-status .send-pick .menu-list {
+  z-index: 20;
+  left: 0;
+  right: auto;
+}
+
+.proj-more .menu-hint {
+  flex: none;
+  margin-left: 8px;
 }
 
 .link-btn {
