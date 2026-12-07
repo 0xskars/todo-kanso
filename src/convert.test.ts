@@ -76,3 +76,13 @@ test('the brief asks to list split files in .kansoignore', () => {
     )
   )
 })
+
+test('the brief keeps other files and titles as they are', () => {
+  const brief = convertBrief(input)
+  assert.ok(brief.includes('Change only the files listed under Files that fail'))
+  assert.ok(brief.includes('byte for byte'))
+  assert.ok(brief.includes('Do not convert files that are not `.md`'))
+  assert.ok(brief.includes('change only what the error names'))
+  assert.ok(brief.includes('word for word'))
+  assert.ok(brief.includes('only the lines the error named changed'))
+})

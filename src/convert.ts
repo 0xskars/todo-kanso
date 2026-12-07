@@ -46,6 +46,12 @@ Folder: \`${folder}\` (project **${project}**)
 
 Todo Kanso reads this folder as one to-do per \`.md\` file. The files below do not parse yet. Convert them so every file in the folder parses. Do not commit; the user reviews with \`git diff\`.
 
+Before you start:
+- Change only the files listed under Files that fail and the new files you create. Every other file already reads fine: leave it exactly as it is, byte for byte, even if it looks different from the format below.
+- Do not convert files that are not \`.md\` (such as \`todo.txt\` or \`done.txt\`); Todo Kanso imports those itself.
+- In a file you fix in place, change only what the error names; keep every other key, value and line exactly as written (no renaming keys, no reformatting dates or lists).
+- A new file's title is the task's own text, word for word (minus checkbox, dates, priority marks, tags and other markers); do not reword or add to it.
+
 ## Files that fail
 ${fileList(files)}
 
@@ -69,7 +75,7 @@ Rules of the format that matter here:
 - Body = description (what done looks like). Everything after the last \`## Notes\` line is notes.
 
 ## Mapping
-Todo Kanso already reads a file without front matter (title from the first \`# heading\`, else the file name) and the aliases \`state\`, \`tags\`, \`url\`, \`created_at\`, \`closed_at\`. A file that fails has something else wrong; fix that and keep the file name.
+Todo Kanso already reads a file without front matter (title from the first \`# heading\`, else the file name) and the aliases \`state\`, \`tags\`, \`url\`, \`created_at\`, \`closed_at\`. A file that fails has something else wrong; fix only that and keep the file name.
 - Invalid values: \`state: open|todo\` → ready, \`in-progress|wip|started\` → doing, \`blocked|waiting|later|someday\` → backlog, \`closed|done|fixed\` → done.
 - Priority words: urgent/high/P0/P1/(A)/⏫/🔺 → high; medium/normal/P2/(B)/🔼 → med; low/P3+/(C)/🔽/⏬ → low.
 - Any other key (assignee, due, milestone, number, recurrence, context…): leave it in the front matter. Drop nothing.
@@ -90,6 +96,9 @@ For every file you created or changed, confirm:
 3. \`status\` and \`priority\`, if present, use only the values above; dates are ISO.
 4. No \`id\`, \`ref\` or \`parent\` you added.
 5. Every source task appears in exactly one file; no source value was dropped.
+6. \`git status\` shows changes only to listed files and your new files; no file other than \`.md\` was converted.
+7. In each fixed file, only the lines the error named changed.
+8. Each new title is the task's own text, word for word.
 
 Then reply with a table: file, title, status, and any item you were unsure of. The user presses Refresh in Todo Kanso to load the files.
 `
