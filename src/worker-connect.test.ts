@@ -144,8 +144,8 @@ test('connect refuses a taken repo or folder, a folder outside the repo, a file,
     { name: 'Ops' },
     { name: 'Gone' },
     {}
-  ]) {
-    await assert.rejects(worker.request('projects.connect', input), invalid, JSON.stringify(input))
+  ] as Record<string, JsonValue>[]) {
+    await assert.rejects(worker.request('projects.connect', input), (e: unknown) => (assert.ok(invalid(e), JSON.stringify(input)), true))
   }
   await assert.rejects(worker.request('projects.update', { name: 'Web', folder: 'docs' }), invalid)
   await assert.rejects(worker.request('projects.folders', { name: 'Docs' }), invalid)
@@ -218,7 +218,7 @@ test('migration: the old files setting or file records connect .kanso/todos with
   const connected = async (w: TestWorker): Promise<unknown[][]> =>
     ((await w.request('projects.list')) as ProjectInfo[]).map((p) => [p.name, p.repo, p.folder])
 
-  for (const settings of [{ 'storage.mode': 'files' }, {}]) {
+  for (const settings of [{ 'storage.mode': 'files' }, {}] as Record<string, JsonValue>[]) {
     worker = await mountWorker(workerModule, { host: mockHost({ results, settings, storage: before }) })
     assert.deepEqual(await connected(worker), [['web', 'web', '.kanso/todos']], JSON.stringify(settings))
     assert.deepEqual(await worker.request('todos.refresh'), { added: 0, updated: 0, removed: 0, errors: [] })
@@ -279,8 +279,8 @@ test('projects.convert pastes the brief for the files that need converting into 
     { name: 'web', terminalId: 'term_x' },
     { name: 'web' },
     { name: 'gone', terminalId: 'term_1' }
-  ]) {
-    await assert.rejects(worker.request('projects.convert', input), invalid, JSON.stringify(input))
+  ] as Record<string, JsonValue>[]) {
+    await assert.rejects(worker.request('projects.convert', input), (e: unknown) => (assert.ok(invalid(e), JSON.stringify(input)), true))
   }
   await worker.request('projects.disconnect', { name: 'web' })
   await assert.rejects(worker.request('projects.convert', { name: 'web', terminalId: 'term_1' }), invalid)
