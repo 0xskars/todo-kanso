@@ -610,8 +610,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       shownFile = { id: todo.id, path }
       render()
     })
-    const project = todo.project ? projects.find((r) => r.name.toLowerCase() === todo.project?.toLowerCase()) : undefined
-    const file = detailsFileHtml(todo, project, shownFile?.id === todo.id ? shownFile.path : null)
+    const record = todo.project ? projects.find((r) => r.name.toLowerCase() === todo.project?.toLowerCase()) : undefined
+    const file = detailsFileHtml(todo, record, shownFile?.id === todo.id ? shownFile.path : null)
     paint(element('#d-file', detailsView), file)
     element('#d-file-row', detailsView).hidden = file === ''
     if (document.activeElement !== title && title.value !== todo.title) title.value = todo.title
