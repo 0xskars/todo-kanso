@@ -68,3 +68,11 @@ test('every expected conversion parses', () => {
     assert.equal(typeof todo, 'object', `${name}: ${String(todo)}`)
   }
 })
+
+test('the brief asks to list split files in .kansoignore', () => {
+  assert.ok(
+    convertBrief(input).includes(
+      "add the original's file name on its own line to `docs/tasks/.kansoignore` (create it if missing) so Todo Kanso stops reading it."
+    )
+  )
+})

@@ -181,11 +181,35 @@ const titleFromName = (name: string): string => {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
+const LIST_NAME = /^(todo|todos|tasks?|plan|roadmap|backlog|work|inbox|someday)$/i
+
+/** Top-level task lines when a file without front matter is a list of to-dos, else 0. */
+function listTasks(lines: string[], name?: string): number {
+  let tasks = 0
+  let section: string | null = null
+  const sections = new Set<string | null>()
+  for (const l of lines) {
+    if (l.startsWith('## ')) section = l.slice(3).trim()
+    else if (/^[-*] \[[ xX]\] /.test(l)) {
+      tasks++
+      if (section !== null) sections.add(section)
+    }
+  }
+  if (tasks < 2) return 0
+  const first = lines.find((l) => l.trim() !== '') ?? ''
+  const base = name === undefined ? '' : baseName(name).replace(/\.md$/i, '')
+  return !first.startsWith('# ') || LIST_NAME.test(base) || sections.size >= 2 ? tasks : 0
+}
+
 function readTodoFile(text: string, name?: string): FileTodo | string {
   const lines = text.replace(/\r\n?/g, '\n').split('\n')
   const fronted = lines[0]?.trim() === '---'
   const end = fronted ? lines.indexOf('---', 1) : 0
   if (end === -1) return 'missing the --- line that closes the frontmatter'
+  if (!fronted) {
+    const tasks = listTasks(lines, name)
+    if (tasks) return `holds ${tasks} tasks; Todo Kanso reads one to-do per file`
+  }
   const values: Record<string, string> = {}
   const lists: Record<string, string[]> = {}
   const blocks: { key: string; lines: string[] }[] = []
@@ -524,4 +548,23 @@ export function mergeFiles(
     summary.removed++
   }
   return { todos: next, synced: nextSynced, summary }
+}
+
+/** Names a folder's `.kansoignore` asks Kanso not to read. */
+export const KANSO_IGNORE = '.kansoignore'
+
+/** Whether a file name is listed: one name per line, `#` comments, case-insensitive, trailing `*` = prefix. */
+export function ignoreList(text: string | null): (name: string) => boolean {
+  const exact = new Set<string>()
+  const prefixes: string[] = []
+  for (const raw of (text ?? '').split(/\r?\n/)) {
+    const line = raw.trim().toLowerCase()
+    if (!line || line.startsWith('#')) continue
+    if (line.endsWith('*')) prefixes.push(line.slice(0, -1))
+    else exact.add(line)
+  }
+  return (name) => {
+    const n = name.toLowerCase()
+    return exact.has(n) || prefixes.some((p) => n.startsWith(p))
+  }
 }

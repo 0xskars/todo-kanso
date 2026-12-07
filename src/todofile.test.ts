@@ -4,6 +4,7 @@ import type { Project } from './projects'
 import {
   dropSynced,
   fileHash,
+  ignoreList,
   isSkippedFile,
   migrateToFolders,
   mergeFiles,
@@ -407,4 +408,36 @@ test('migration: projects the old storage mode synced connect to .kanso/todos wi
       ['Pinned', 'tools', 'notes']
     ]
   )
+})
+
+const msg = (n: number): string => `holds ${n} tasks; Todo Kanso reads one to-do per file`
+
+test('list files ask to be split', () => {
+  const todoMd = '# Tasks\n\n## Doing\n- [ ] Migrate DB #infra\n  - [x] Dump staging\n  - [ ] Test restore\n\n## Later\n- [ ] Dark mode\n\n## Done\n- [x] Ship v1\n'
+  assert.equal(parseTodoFile(todoMd, 'TODO.md'), msg(3))
+  const work = '# Work\n\nSome notes.\n\n- [ ] Write report ⏫\n- [x] Pay invoice\n- [ ] Water plants\n'
+  assert.equal(parseTodoFile(work, 'work.md'), msg(3))
+  const plan = '# Plan: search\n\n## Phase 1\n- [x] Pick tokenizer\n- [x] Build indexer\n\n## Phase 2\n- [ ] Parser\n- [ ] Ranking\n\n## Log\n2024-05-02: BM25.\n'
+  assert.equal(parseTodoFile(plan, 'PLAN.md'), msg(4))
+  assert.equal(parseTodoFile(plan, 'search.md'), msg(4), 'two sections')
+  assert.equal(parseTodoFile('- [ ] a\n* [x] b\n', 'notes.md'), msg(2), 'no heading')
+})
+
+test('a titled checklist stays one to-do', () => {
+  const steps = parseTodoFile('# Fix login\n\n- [ ] Reproduce\n- [ ] Patch\n- [ ] Test\n', 'fix-login.md')
+  assert.equal(typeof steps, 'object')
+  assert.equal((steps as FileTodo).title, 'Fix login')
+  const fronted = parseTodoFile('---\ntitle: Fix login\n---\n\n- [ ] a\n- [ ] b\n- [ ] c\n', 'todo.md')
+  assert.equal(typeof fronted, 'object')
+})
+
+test('ignoreList matches names, case, comments and prefixes', () => {
+  const ignored = ignoreList('# split already\nTODO.md\n\n  plan.md  \ndraft-*\n')
+  assert.ok(ignored('todo.md'))
+  assert.ok(ignored('PLAN.md'))
+  assert.ok(ignored('Draft-one.md'))
+  assert.ok(!ignored('# split already'))
+  assert.ok(!ignored('work.md'))
+  assert.ok(!ignored('todo.md.bak'))
+  assert.ok(!ignoreList(null)('todo.md'))
 })

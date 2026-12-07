@@ -74,11 +74,11 @@ Todo Kanso already reads a file without front matter (title from the first \`# h
 - Priority words: urgent/high/P0/P1/(A)/⏫/🔺 → high; medium/normal/P2/(B)/🔼 → med; low/P3+/(C)/🔽/⏬ → low.
 - Any other key (assignee, due, milestone, number, recurrence, context…): leave it in the front matter. Drop nothing.
 - Broken front matter (no closing \`---\`, bad indentation, unquoted \`: \` or \`#\`): repair it in place.
-- A file holding many tasks (checklist, task list, plan with phases, one-task-per-line list): create one new file per top-level task in \`${folder}\`, named from the title in kebab-case. \`[x]\` or \`x \` → done; otherwise status from the enclosing heading (Doing/In progress → doing, Review → review, Later/Backlog/Someday → backlog, Done → done), else ready. A heading that is a topic, not a stage, becomes a label. Nested items become a \`- [ ]\`/\`- [x]\` checklist in the description. Inline \`#tag\`, \`+project\`, \`@context\` → labels. Add a Notes line \`Source: <original file>\`.
+- A file holding many tasks (checklist, task list, plan with phases, one-task-per-line list): create one new file per top-level task in \`${folder}\`, named from the title in kebab-case. \`[x]\` or \`x \` → done; otherwise status from the enclosing heading (Doing/In progress → doing, Review → review, Later/Backlog/Someday → backlog, Done → done), else ready. A heading that is a topic, not a stage, becomes a label. Nested items become a \`- [ ]\`/\`- [x]\` checklist in the description. Inline \`#tag\`, \`+project\`, \`@context\` → labels. Add a Notes line \`Source: <original file>\`. Put the original's file name in \`.kansoignore\` (see Safety).
 - Logs, history and prose that are not tasks: do not turn into to-dos.
 
 ## Safety
-- Edit only inside \`${folder}\`. A file that is one task: fix it in place and keep its name. A file with many tasks: leave the original untouched and add new files.
+- Edit only inside \`${folder}\`. A file that is one task: fix it in place and keep its name. A file with many tasks: leave the original untouched, add new files, and add the original's file name on its own line to \`${folder}/.kansoignore\` (create it if missing) so Todo Kanso stops reading it.
 - Never write \`id\`, \`ref\` or \`parent\`; Todo Kanso assigns addresses on Refresh.
 - Never invent dates, priorities or tasks. If an item is unclear, convert it with status backlog and quote the source line under \`## Notes\`.
 - Do not commit, stage, delete or move files.
