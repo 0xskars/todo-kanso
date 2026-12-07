@@ -1,14 +1,20 @@
 import { assert, test } from 'orca/testing'
 import type { Todo } from './model'
+import type { Project } from './projects'
 import {
+  dropSynced,
   fileHash,
+  isSkippedFile,
+  migrateToFolders,
   mergeFiles,
   parseFolderStatuses,
   parseSynced,
   parseTodoFile,
+  pathOf,
   pickFolder,
-  projectFolders,
   planWrites,
+  renameSynced,
+  resolveFolders,
   serializeTodo,
   shouldWrite,
   todoPath,
@@ -131,12 +137,14 @@ test('hand-written files are read leniently; broken ones say why', () => {
     notes: '',
     createdAt: 0,
     updatedAt: 0,
-    doneAt: null
+    doneAt: null,
+    extra: 'extra: ignored'
   })
   assert.equal(parseTodoFile('just text'), 'missing frontmatter: the file must start with a --- line')
   assert.equal(parseTodoFile('---\ntitle: x\n'), 'missing the --- line that closes the frontmatter')
   assert.equal(parseTodoFile('---\nstatus: ready\n---\n'), 'title is missing')
-  assert.match(parseTodoFile('---\ntitle: x\nstatus: later\n---\n') as string, /status must be/)
+  assert.match(parseTodoFile('---\ntitle: x\nstatus: later\n---\n') as string, /status must be.*state also accepts/)
+  assert.match(parseTodoFile('---\ntitle: x\nstate: maybe\n---\n') as string, /state must be/)
   assert.match(parseTodoFile('---\ntitle: x\npriority: urgent\n---\n') as string, /priority must be/)
   assert.match(parseTodoFile('---\ntitle: x\ncreated: yesterday\n---\n') as string, /created is not a date/)
   assert.equal(parseTodoFile('---\ntitle: "unclosed\n---\n'), 'a quoted value is not valid')
@@ -149,50 +157,54 @@ test('the folder is the main checkout, else main or master, else the first', () 
   assert.equal(pickFolder([{ path: '/a', branch: 'feat', primary: false }]), '/a')
 })
 
-test('a project’s folder is its linked repo, else the repo named like it; unclaimed repos keep their name', () => {
-  const checkout = (project: string, path: string, primary = true) => ({ project, path, branch: 'main', primary })
-  const map = projectFolders(
+const project = (name: string, over: Partial<Project> = {}): Project => ({ name, color: 'blue', repo: null, folder: null, createdAt: 0, ...over })
+const checkout = (project: string, path: string, primary = true) => ({ project, path, branch: 'main', primary })
+
+test('only connected projects get a folder: in the repo’s main checkout', () => {
+  const map = resolveFolders(
     [
-      { name: 'Website', repo: 'Web' },
-      { name: 'web', repo: null },
-      { name: 'API', repo: null },
-      { name: 'Docs', repo: 'docs' }
+      project('Website', { repo: 'Web', folder: 'agent/todos' }),
+      project('web'),
+      project('API', { repo: 'api' }),
+      project('Docs', { repo: 'docs', folder: 'todos' })
     ],
-    [checkout('web', '/wt/web-feature', false), checkout('web', '/src/web'), checkout('api', '/src/api'), checkout('tools', '/src/tools')]
+    [checkout('web', '/wt/web-feature', false), checkout('web', '/src/web/'), checkout('api', '/src/api'), checkout('tools', '/src/tools')]
   )
-  assert.deepEqual([...map], [
-    ['website', { name: 'Website', path: '/src/web' }],
-    ['api', { name: 'API', path: '/src/api' }],
-    ['tools', { name: 'tools', path: '/src/tools' }]
-  ])
+  assert.deepEqual([...map], [['website', { name: 'Website', root: '/src/web/', dir: '/src/web/agent/todos' }]])
 })
 
-const folders: Folders = new Map([['web', { name: 'web', path: '/repo/web/' }], ['api', { name: 'api', path: '/repo/api' }]])
+const folders: Folders = new Map([
+  ['web', { name: 'web', root: '/repo/web', dir: '/repo/web/todos' }],
+  ['api', { name: 'api', root: '/repo/api', dir: '/repo/api/todos' }]
+])
 
-test('writes only changed files, deletes removed, moved and renamed ones, keeps unmapped ones', () => {
+test('writes only changed files, keeps recorded names, deletes removed and moved ones, keeps unconnected ones', () => {
   const a = todo({ id: 'a', ref: 'WEB-1' })
   const b = todo({ id: 'b', ref: 'API-1', project: 'api' })
   const c = todo({ id: 'c', ref: 'K-1', project: null })
   const d = todo({ id: 'd', ref: 'OLD-1', project: 'old' })
-  assert.equal(todoPath('/repo/web/', 'WEB-1'), '/repo/web/.kanso/todos/WEB-1.md')
+  const e = todo({ id: 'e', ref: 'WEB-3' })
+  const f = todo({ id: 'f', ref: 'WEB-4' })
+  assert.equal(todoPath('/repo/web/todos/', 'WEB-1'), '/repo/web/todos/WEB-1.md')
   const synced = {
-    '/repo/web/.kanso/todos/WEB-1.md': { id: 'a', hash: fileHash(a), project: 'web' },
-    '/repo/web/.kanso/todos/WEB-9.md': { id: 'gone', hash: 'x', project: 'web' },
-    '/repo/web/.kanso/todos/WEB-2.md': { id: 'b', hash: 'x', project: 'web' },
-    '/repo/web/.kanso/todos/idea.md': { id: 'a', hash: 'x', project: 'web' },
-    '/repo/old/.kanso/todos/OLD-1.md': { id: 'd', hash: 'x', project: 'old' }
+    '/repo/web/todos/idea.md': { id: 'a', hash: fileHash(a), project: 'web' },
+    '/repo/web/todos/WEB-9.md': { id: 'gone', hash: 'x', project: 'web' },
+    '/repo/web/todos/WEB-2.md': { id: 'b', hash: 'x', project: 'web' },
+    '/repo/old/todos/OLD-1.md': { id: 'd', hash: 'x', project: 'old' },
+    '/repo/old/todos/OLD-2.md': { id: 'gone2', hash: 'x', project: 'old' }
   }
-  const plan = planWrites([a, b, c, d], folders, synced)
-  assert.deepEqual(plan.write.map((w) => w.path), ['/repo/api/.kanso/todos/API-1.md'])
+  assert.equal(pathOf(synced, 'a', '/repo/web/todos/'), '/repo/web/todos/idea.md')
+  assert.equal(pathOf(synced, 'a', '/repo/api/todos'), undefined)
+  const taken = new Set(['/repo/web/todos/WEB-3.md', '/repo/web/todos/idea.md'])
+  const plan = planWrites([a, b, c, d, e, f], folders, synced, taken)
+  assert.deepEqual(plan.write.map((w) => w.path), ['/repo/api/todos/API-1.md', '/repo/web/todos/WEB-3-2.md', '/repo/web/todos/WEB-4.md'])
   assert.deepEqual(plan.write[0].record, { id: 'b', hash: fileHash(b), project: 'api' })
-  assert.deepEqual(plan.remove.sort(), [
-    '/repo/web/.kanso/todos/WEB-2.md',
-    '/repo/web/.kanso/todos/WEB-9.md',
-    '/repo/web/.kanso/todos/idea.md'
-  ])
-  const edited = planWrites([{ ...a, title: 'Fix logout' }], folders, synced)
-  assert.deepEqual(edited.write.map((w) => w.path), ['/repo/web/.kanso/todos/WEB-1.md'])
-  assert.deepEqual(planWrites([{ ...a, updatedAt: T0 + 9, sessions: [] }], folders, synced).write, [])
+  assert.deepEqual(plan.remove.sort(), ['/repo/web/todos/WEB-2.md', '/repo/web/todos/WEB-9.md'])
+  const edited = planWrites([{ ...a, title: 'Fix logout', ref: 'WEB-7' }], folders, synced, taken)
+  assert.deepEqual(edited.write.map((w) => w.path), ['/repo/web/todos/idea.md'])
+  assert.deepEqual(planWrites([{ ...a, updatedAt: T0 + 9, sessions: [] }], folders, synced, taken).write, [])
+  const two = planWrites([e, { ...f, ref: 'WEB-3' }], folders, {}, new Set())
+  assert.deepEqual(two.write.map((w) => w.path), ['/repo/web/todos/WEB-3.md', '/repo/web/todos/WEB-3-2.md'])
 })
 
 test('a file is not overwritten when it holds another to-do or a newer outside change', () => {
@@ -203,10 +215,12 @@ test('a file is not overwritten when it holds another to-do or a newer outside c
   assert.ok(!shouldWrite(serializeTodo(todo({ id: 'other' })), a, rec))
   assert.ok(!shouldWrite(serializeTodo(todo({ id: 'a', title: 'Pulled', updatedAt: T0 + 20 })), a, rec))
   assert.ok(shouldWrite(serializeTodo(todo({ id: 'a', title: 'Older', updatedAt: T0 + 5 })), a, rec))
+  assert.ok(!shouldWrite('---\ntitle: half\nstatus: soon\n---\n', a, rec), 'a file that does not parse is never overwritten')
+  assert.ok(!shouldWrite('---\ntitle: unclosed\n', a, undefined))
 })
 
 test('refresh: new files add, changed files update, deleted files remove; both changed, newest wins', () => {
-  const dir = '/repo/web/.kanso/todos'
+  const dir = '/repo/web/todos'
   const a = todo({ id: 'a', ref: 'WEB-1', title: 'A', updatedAt: T0 })
   const b = todo({ id: 'b', ref: 'WEB-2', title: 'B', updatedAt: T0 })
   const c = todo({ id: 'c', ref: 'WEB-3', title: 'C', updatedAt: T0 })
@@ -225,7 +239,7 @@ test('refresh: new files add, changed files update, deleted files remove; both c
     { path: `${dir}/WEB-2.md`, project: 'Web', text: serializeTodo(b) },
     { path: `${dir}/WEB-4.md`, project: 'Web', text: serializeTodo({ ...keep, title: 'File older', updatedAt: T0 + 10 }) },
     { path: `${dir}/new.md`, project: 'Web', text: '---\ntitle: From an agent\n---\nDo it' },
-    { path: `${dir}/broken.md`, project: 'Web', text: 'oops' }
+    { path: `${dir}/broken.md`, project: 'Web', text: '---\ntitle: x\nstatus: soon\n---\n' }
   ]
   const merged = mergeFiles([a, b, c, keep], files, [dir], synced, T0 + 100, () => 'n1')
   assert.deepEqual(
@@ -239,7 +253,7 @@ test('refresh: new files add, changed files update, deleted files remove; both c
   )
   assert.equal(merged.todos[3].description, 'Do it')
   assert.equal(merged.todos[3].project, 'web')
-  assert.deepEqual(merged.summary, { added: 1, updated: 1, removed: 1, errors: [{ file: `${dir}/broken.md`, error: 'missing frontmatter: the file must start with a --- line' }] })
+  assert.deepEqual(merged.summary, { added: 1, updated: 1, removed: 1, errors: [{ file: `${dir}/broken.md`, error: parseTodoFile('---\ntitle: x\nstatus: soon\n---\n') as string }] })
   assert.deepEqual(Object.keys(merged.synced).sort(), [
     '/elsewhere/.kanso/todos/X-1.md',
     `${dir}/WEB-1.md`,
@@ -248,11 +262,11 @@ test('refresh: new files add, changed files update, deleted files remove; both c
     `${dir}/new.md`
   ])
   // The local change still wins: its file is rewritten on the next write.
-  assert.equal(planWrites(merged.todos, folders, merged.synced).write.some((w) => w.todo.id === 'k'), true)
+  assert.equal(planWrites(merged.todos, folders, merged.synced, new Set()).write.some((w) => w.todo.id === 'k'), true)
 })
 
 test('a file renamed by hand moves its to-do instead of removing it', () => {
-  const dir = '/repo/web/.kanso/todos'
+  const dir = '/repo/web/todos'
   const a = todo({ id: 'a' })
   const synced = { [`${dir}/WEB-1.md`]: { id: 'a', hash: fileHash(a), project: 'web' } }
   const merged = mergeFiles([a], [{ path: `${dir}/renamed.md`, project: 'web', text: serializeTodo(a) }], [dir], synced, T0, () => 'n')
@@ -261,11 +275,10 @@ test('a file renamed by hand moves its to-do instead of removing it', () => {
 })
 
 test('sub-issues: parent round-trips, Refresh resolves it, an unknown address is reported', () => {
-  const dir = '/repo/web/.kanso/todos'
-  const folders: Folders = new Map([['web', { name: 'web', path: '/repo/web' }]])
+  const dir = '/repo/web/todos'
   const parent = todo({ id: 'p', ref: 'WEB-1', title: 'Parent' })
   const child = todo({ id: 'c', ref: 'WEB-2', title: 'Child', parentId: 'p' })
-  const plan = planWrites([parent, child], folders, {})
+  const plan = planWrites([parent, child], folders, {}, new Set())
   const text = plan.write.find((w) => w.todo.id === 'c')!.text
   assert.match(text, /^ref: WEB-2\nparent: WEB-1$/m)
   assert.ok(!plan.write.find((w) => w.todo.id === 'p')!.text.includes('parent:'), 'only when set')
@@ -295,4 +308,103 @@ test('folder statuses read back: known states only, problems kept, keys lower-ca
   })
   assert.deepEqual(read, { web: { state: 'ok', files: 3, problems: [{ file: 'a.md', error: 'title is missing' }], at: 5 } })
   assert.deepEqual(parseFolderStatuses([]), {})
+})
+
+test('lenient reading: a title from the heading or the file name, and aliases other tools write', () => {
+  const headed = parseTodoFile('Intro line\n# Fix the login\n\nSteps here\n\n## Notes\n\nn', 'whatever.md') as FileTodo
+  assert.equal(headed.title, 'Fix the login')
+  assert.equal(headed.description, 'Intro line\n\nSteps here')
+  assert.equal(headed.notes, 'n')
+  assert.equal((parseTodoFile('Just a body', 'fix-login.md') as FileTodo).title, 'Fix login')
+  assert.equal((parseTodoFile('Just a body', 'fix-login.md') as FileTodo).description, 'Just a body')
+  assert.equal((parseTodoFile('---\nstatus: ready\n---\nBody', 'add_dark mode.md') as FileTodo).title, 'Add dark mode')
+  assert.equal(parseTodoFile('no title anywhere'), 'missing frontmatter: the file must start with a --- line')
+  const states: [string, string][] = [
+    ['open', 'ready'], ['todo', 'ready'], ['in-progress', 'doing'], ['wip', 'doing'], ['started', 'doing'],
+    ['blocked', 'backlog'], ['waiting', 'backlog'], ['later', 'backlog'], ['someday', 'backlog'],
+    ['closed', 'done'], ['done', 'done'], ['fixed', 'done'], ['Review', 'review']
+  ]
+  for (const [state, status] of states) assert.equal((parseTodoFile(`---\ntitle: x\nstate: ${state}\n---\n`) as FileTodo).status, status, state)
+  const aliased = parseTodoFile(
+    '---\ntitle: x\nstate: closed\ntags: [ui]\nurl: https://example.com/a\nhtml_url: acme/web#4\ncreated_at: 2026-12-01T10:00:00Z\nclosed_at: 2026-12-02T10:00:00Z\n---\n'
+  ) as FileTodo
+  assert.deepEqual(aliased.tags, ['ui'])
+  assert.deepEqual(aliased.links, ['https://example.com/a', 'https://github.com/acme/web/issues/4'])
+  assert.equal(aliased.createdAt, T0)
+  assert.equal(aliased.doneAt, Date.parse('2026-12-02T10:00:00Z'))
+  assert.equal(aliased.extra, undefined, 'aliases read are not kept as unknown')
+  assert.equal((parseTodoFile('---\ntitle: x\ndate: 2026-12-01T10:00:00Z\ndone_at: 2026-12-03\nstatus: done\n---\n') as FileTodo).createdAt, T0)
+  assert.equal((parseTodoFile('---\ntitle: x\ndone_at: 2026-12-03\nstatus: done\n---\n') as FileTodo).doneAt, Date.parse('2026-12-03'))
+  assert.deepEqual((parseTodoFile('---\ntitle: x\nlabels: a, B, c\n---\n') as FileTodo).tags, ['a', 'b', 'c'])
+  assert.deepEqual((parseTodoFile('---\ntitle: x\ntags:\n  - one\n  - two\n---\n') as FileTodo).tags, ['one', 'two'])
+})
+
+test('unknown keys survive parse, serialize, parse and a Kanso edit; the hash ignores them', () => {
+  const text = '---\ntitle: Ship it\nassignee: sam\nmilestone:\n  name: v2\n  due: 2026-12-20\nwatchers:\n- ann\n- bo\nstatus: doing\n---\nBody\n'
+  const parsed = parseTodoFile(text, 'ship.md') as FileTodo
+  const extra = 'assignee: sam\nmilestone:\n  name: v2\n  due: 2026-12-20\nwatchers:\n- ann\n- bo'
+  assert.equal(parsed.extra, extra)
+  const again = parseTodoFile(serializeTodo(parsed)) as FileTodo
+  assert.deepEqual(again, parsed)
+  assert.equal(fileHash(parsed), fileHash({ ...parsed, extra: undefined }))
+  const dir = '/repo/web/todos'
+  const path = `${dir}/ship.md`
+  const merged = mergeFiles([], [{ path, project: 'web', text }], [dir], {}, T0, () => 'n1')
+  assert.equal(merged.synced[path].extra, extra)
+  assert.equal(merged.todos[0].ref, '')
+  const edited = { ...merged.todos[0], ref: 'WEB-5', title: 'Ship it now' }
+  const plan = planWrites([edited], folders, merged.synced, new Set([path]))
+  assert.deepEqual(plan.write.map((w) => w.path), [path])
+  assert.equal(plan.write[0].record.extra, extra)
+  const written = parseTodoFile(plan.write[0].text) as FileTodo
+  assert.equal(written.extra, extra)
+  assert.equal(written.title, 'Ship it now')
+  assert.deepEqual(parseSynced({ [path]: plan.write[0].record }), { [path]: plan.write[0].record })
+})
+
+test('README and similar files are not to-dos', () => {
+  for (const name of ['README.md', 'readme.md', 'INDEX.md', 'CHANGELOG.md', 'License.md', 'CONTRIBUTING.md', 'AGENTS.md', 'CLAUDE.md', '_draft.md', '.hidden.md']) {
+    assert.ok(isSkippedFile(name), name)
+  }
+  assert.ok(!isSkippedFile('readme-fix.md'))
+  const dir = '/repo/web/todos'
+  const merged = mergeFiles([], [{ path: `${dir}/README.md`, project: 'web', text: '# About this folder' }], [dir], {}, T0, () => 'n')
+  assert.deepEqual(merged.todos, [])
+  assert.deepEqual(merged.summary, { added: 0, updated: 0, removed: 0, errors: [] })
+})
+
+test('a renamed project keeps its records, so deleting a to-do still deletes its file; dropping keeps files', () => {
+  const a = todo({ id: 'a', project: 'Site' })
+  const synced = { '/repo/web/todos/idea.md': { id: 'a', hash: fileHash(a), project: 'web' }, '/x/K-1.md': { id: 'k', hash: 'h', project: 'other' } }
+  const renamed = renameSynced(synced, 'Web', 'Site')
+  assert.equal(renamed['/repo/web/todos/idea.md'].project, 'site')
+  const site: Folders = new Map([['site', { name: 'Site', root: '/repo/web', dir: '/repo/web/todos' }]])
+  assert.deepEqual(planWrites([a], site, renamed, new Set()).write, [], 'the file stays where it is')
+  assert.deepEqual(planWrites([], site, renamed, new Set()).remove, ['/repo/web/todos/idea.md'])
+  assert.deepEqual(planWrites([], site, synced, new Set()).remove, [], 'without the rename the file would be orphaned')
+  assert.deepEqual(Object.keys(dropSynced(renamed, 'SITE')), ['/x/K-1.md'])
+})
+
+test('migration: projects the old storage mode synced connect to .kanso/todos with their repo pinned', () => {
+  const projects = [
+    project('Website', { repo: 'Web' }),
+    project('web'),
+    project('api'),
+    project('Docs'),
+    project('Old'),
+    project('Pinned', { repo: 'tools', folder: 'notes' })
+  ]
+  const synced = { '/gone/old/.kanso/todos/OLD-1.md': { id: 'o', hash: 'h', project: 'old' } }
+  const out = migrateToFolders(projects, synced, [checkout('web', '/src/web'), checkout('API', '/src/api'), checkout('tools', '/src/tools')])
+  assert.deepEqual(
+    out.map((p) => [p.name, p.repo, p.folder]),
+    [
+      ['Website', 'Web', '.kanso/todos'],
+      ['web', null, null],
+      ['api', 'API', '.kanso/todos'],
+      ['Docs', null, null],
+      ['Old', 'Old', '.kanso/todos'],
+      ['Pinned', 'tools', 'notes']
+    ]
+  )
 })
