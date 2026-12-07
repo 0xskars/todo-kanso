@@ -142,7 +142,7 @@ test('a connected project writes <REF>.md in its folder, Refresh reads edits and
 test('connecting never rewrites files already in the folder; a Kanso edit writes only that file', async () => {
   dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
   const docs = `${dir}/docs`
-  await mkdir(docs)
+  await mkdir(docs, { recursive: true })
   const plain = '# Launch checklist\n\nBook the venue first.\n'
   const fronted = '---\ntitle: Ship docs\nowner: sam\n---\nWrite the guide.\n'
   await writeFile(`${docs}/launch-checklist.md`, plain)
