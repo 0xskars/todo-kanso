@@ -5,7 +5,7 @@ import { scanTree } from './filesync'
 import { type DirSample, rankFolders, SCAN_LIMITS, skipDir } from './folders'
 
 const kanso = (n: number) => ({ name: `WEB-${n}.md`, text: `---\nid: k${n}\nref: WEB-${n}\ntitle: Kanso ${n}\n---\n` })
-const plain = (n: number) => ({ name: `task-${n}.md`, text: `---\ntitle: Task ${n}\nstatus: open\n---\nBody\n` })
+const plain = (n: number) => ({ name: `task-${n}.md`, text: `---\ntitle: Task ${n}\nstatus: ready\n---\nBody\n` })
 const prose = (n: number) => ({ name: `note-${n}.md`, text: `---\ntitle: "broken ${n}\n---\n` })
 const dir = (path: string, samples: { name: string; text: string }[], extra: string[] = []): DirSample => ({
   path,
@@ -60,9 +60,11 @@ test('documents with title/date front matter and prose plans are not offered; st
   assert.deepEqual(ranked.find((s) => s.path === 'work/items'), { path: 'work/items', files: 3, todos: 3, kanso: 0, convert: 0 })
 })
 
-test('in other folders plain files are offered for converting, not as to-dos', () => {
-  const ranked = rankFolders([dir('notes', [plain(1), plain(2), { name: 'idea.md', text: '# Idea\n' }])], null)
+test('in other folders plain files count for converting only beside to-dos, and alone are not offered', () => {
+  const idea = { name: 'idea.md', text: '# Idea\n' }
+  const ranked = rankFolders([dir('notes', [plain(1), plain(2), idea]), dir('ideas', [idea, { name: 'more.md', text: '# More\n' }])], null)
   assert.deepEqual(ranked.find((s) => s.path === 'notes'), { path: 'notes', files: 3, todos: 2, kanso: 0, convert: 1 })
+  assert.equal(ranked.some((s) => s.path === 'ideas'), false)
 })
 
 test('README and friends are not counted, and a folder with only them is no candidate', () => {
