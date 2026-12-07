@@ -3390,10 +3390,6 @@ html.dark[data-appearance='auto'] .segmented::before {
   font-size: 12.5px;
 }
 
-.proj-row.is-connect {
-  background: var(--hover);
-}
-
 /* A connected project's quiet status line; files to convert open into a list with Send and Copy. */
 .proj-status {
   min-width: 0;
@@ -3712,11 +3708,114 @@ html.dark[data-appearance='auto'] .segmented::before {
   background: var(--active);
 }
 
-/* A narrow panel with Refresh has no room for the Guide's button; Settings links to it. */
+/* A narrow panel has no room for the folder button, nor with Refresh for the Guide's; Projects and Settings link to both. */
 @media (max-width: 340px) {
+  .folder-btn,
   .head-actions:has(.refresh) .guide-btn {
     display: none;
   }
+}
+
+/* Connect a folder */
+
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.page-action {
+  flex: none;
+  margin-top: 6px;
+  color: var(--text-2);
+}
+
+.connect-lead {
+  margin: 0 0 10px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.connect-lead code {
+  font-size: 12px;
+}
+
+.connect-step {
+  gap: 12px;
+}
+
+.connect-control {
+  display: flex;
+  flex: 0 1 auto;
+  justify-content: flex-end;
+  min-width: 0;
+  max-width: 60%;
+}
+
+.connect-control .menu,
+.connect-control .menu-button {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.connect-pick .menu-list {
+  right: 0;
+  left: auto;
+  transform-origin: top right;
+}
+
+.connect-control .proj-input {
+  width: 100%;
+}
+
+.connect-actions {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.connect-agent .menu-list {
+  left: 0;
+  right: auto;
+}
+
+.connect-result {
+  margin: 4px 0 6px;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.empty-connect .link-btn {
+  font-size: inherit;
+}
+
+/* A to-do's file, cut from the left so its name stays. */
+.file-edit {
+  gap: 6px;
+}
+
+.file-path {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.file-path bdi {
+  direction: ltr;
+}
+
+.file-open {
+  flex: none;
 }
 
 /* Sub-issues */

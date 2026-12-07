@@ -28,7 +28,7 @@ import {
 } from '../model'
 import type { FolderSuggestion } from '../folders'
 import { folderOwner, isConnected, projectColors, type Project, type ProjectInfo } from '../projects'
-import { TODO_DIR } from '../todofile'
+import { TODO_DIR, type RefreshSummary } from '../todofile'
 import { linkIcon, linkChip } from './links'
 import { esc, renderMarkdown } from './markdown'
 
@@ -262,7 +262,7 @@ export function headerHtml(
   title = '<h1>To-dos</h1>',
   layout: Layout | null = null,
   refresh: Refresh = 'off',
-  page: 'settings' | 'guide' | null = null,
+  page: 'settings' | 'guide' | 'connect' | null = null,
   expand = false
 ): string {
   const themeLabel = appearance === 'light' ? 'Match Orca theme' : 'Always light'
@@ -288,6 +288,7 @@ export function headerHtml(
 <div class="head-actions">${reload}${toggle}${large}
   <button class="icon-btn${searching ? ' is-on' : ''}" type="button" data-action="search" aria-label="Search" title="Search (/)"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg></button>
   <button class="icon-btn" type="button" data-action="theme" aria-label="${themeLabel}" title="${themeLabel}">${themeIcon}</button>
+  <button class="icon-btn folder-btn${page === 'connect' ? ' is-on' : ''}" type="button" data-action="connect" aria-label="Connect a folder" title="Connect a folder">${FOLDER_ICON}</button>
   <button class="icon-btn guide-btn${page === 'guide' ? ' is-on' : ''}" type="button" data-action="guide" aria-label="Guide" title="Guide">${GUIDE_ICON}</button>
   <button class="icon-btn${page === 'settings' ? ' is-on' : ''}" type="button" data-action="settings" aria-label="Settings" title="Settings">${GEAR_ICON}</button>
 </div>
@@ -339,8 +340,8 @@ export function priorityMenuHtml(
   return menuHtml('priority', label, priorityItems(todos, current), priority, open, active, `priority${priority === 'any' ? '' : ' is-on'}`, 'Priority filter')
 }
 
-const empty = (title: string, hint: string): string =>
-  `<div class="empty"><p class="empty-title">${esc(title)}</p><p class="empty-hint">${esc(hint)}</p></div>`
+const empty = (title: string, hint: string, more = ''): string =>
+  `<div class="empty"><p class="empty-title">${esc(title)}</p><p class="empty-hint">${esc(hint)}</p>${more}</div>`
 
 /** Grouped by status once there is more than one; each group is a drop zone. `nested`: shown sub-issues sit under their shown parent instead of in their own group; `all`: every to-do, for parents out of scope. */
 export function listHtml(
@@ -353,7 +354,8 @@ export function listHtml(
   leaving: Leaving = new Map(),
   projectColors: Colors = {},
   nested = false,
-  all: readonly Todo[] = todos
+  all: readonly Todo[] = todos,
+  connect: string | null = null
 ): string {
   const shown = visibleTodos(placed(todos, leaving), current, query, priority)
   if (shown.length === 0) {
@@ -363,9 +365,14 @@ export function listHtml(
       const what = priority === 'none' ? 'without a priority' : `with ${PRIORITY_NAME[priority]} priority`
       return empty(`No to-dos ${what}`, 'Clear the filter to see the rest.')
     }
-    if (current === 'done') return empty('Nothing done yet', 'Finished to-dos show up here.')
-    if (current === 'backlog') return empty('Backlog is empty', 'Ideas and later work wait here until they are ready.')
-    return empty('All clear', 'Add one above — try “Fix login #auth !high +project”.')
+    // A focused project with no to-dos at all, not yet connected, offers a folder.
+    const offer =
+      connect && todos.length === 0
+        ? `<p class="empty-hint empty-connect">Keep this project's to-dos in a repo? <button class="link-btn" type="button" data-action="connect" data-tag="${esc(connect)}">Connect a folder</button></p>`
+        : ''
+    if (current === 'done') return empty('Nothing done yet', 'Finished to-dos show up here.', offer)
+    if (current === 'backlog') return empty('Backlog is empty', 'Ideas and later work wait here until they are ready.', offer)
+    return empty('All clear', 'Add one above — try “Fix login #auth !high +project”.', offer)
   }
   const byId = new Map(todos.map((t) => [t.id, t]))
   const shownIds = new Set(shown.map((t) => t.id))
@@ -565,6 +572,7 @@ export function detailsHtml(todo: Todo, mode: 'panel' | 'board'): string {
   <div id="d-palette"></div>
   <div class="prop prop-top"><span class="prop-name">Links</span><span class="prop-value links-edit"><span id="d-links" class="links"></span><input id="d-link-add" class="tag-add link-add" aria-label="Add a link" placeholder="Paste a link or owner/repo#123" /></span></div>
   <div class="prop prop-top"><span class="prop-name">Agent</span><div class="prop-value agent-edit" id="d-agent"></div></div>
+  <div class="prop" id="d-file-row" hidden><span class="prop-name">File</span><span class="prop-value file-edit" id="d-file"></span></div>
   <div id="d-dates"></div>
 </div>
 <section class="d-notes"><h2 class="d-section">Notes</h2><div id="d-notes" class="md-field" data-field="notes"></div></section>
@@ -670,10 +678,10 @@ const PLUS_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M
 const PENCIL_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.6 3.4a1.4 1.4 0 0 1 2 2L6 12l-2.5.5L4 10z"/></svg>'
 const TRASH_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/></svg>'
 
-/** A page's way out: back to the list, or to Settings when it came from there; the board's drawer also closes. */
-export function pageNavHtml(mode: 'panel' | 'board', fromSettings: boolean): string {
-  const back = fromSettings
-    ? `<button class="back" type="button" data-action="page-back" title="Back to Settings (Esc)">${BACK_ICON}Settings</button>`
+/** A page's way out: back to the list, or to the page it came from (Settings, Projects); the board's drawer also closes. */
+export function pageNavHtml(mode: 'panel' | 'board', from: 'Settings' | 'Projects' | null): string {
+  const back = from
+    ? `<button class="back" type="button" data-action="page-back" title="Back to ${from} (Esc)">${BACK_ICON}${from}</button>`
     : mode === 'panel'
       ? `<button class="back" type="button" data-action="close" title="Back to the list (Esc)">${BACK_ICON}To-dos</button>`
       : ''
@@ -717,7 +725,7 @@ export function settingsHtml(s: SettingsView, nav: string): string {
 }
 
 export const projectsPageHtml = (nav: string): string =>
-  `${nav}\n<h1 class="page-title">Projects</h1>\n<div id="p-rows" class="proj-list"></div>\n<div id="p-add" class="proj-new"></div>`
+  `${nav}\n<div class="page-head"><h1 class="page-title">Projects</h1><button class="text-btn page-action" type="button" data-action="connect">${FOLDER_ICON}Connect folder</button></div>\n<div id="p-rows" class="proj-list"></div>\n<div id="p-add" class="proj-new"></div>`
 
 /** The menu name of a project's row. */
 export const projectMenu = (name: string): string => `proj:${name}`
@@ -728,44 +736,176 @@ export const projectActions = (p: Project): MenuItem[] => [
   { value: 'color', label: 'Colour', mark: `<span class="menu-dot" data-color="${esc(p.color)}"></span>` },
   { value: 'repo', label: 'Repository', mark: linkIcon('repo'), hint: p.repo ? repoLabel(p.repo) : 'None' },
   { value: 'folder', label: 'Folder', mark: FOLDER_ICON, hint: p.folder ?? 'In Kanso' },
+  ...(isConnected(p) ? [{ value: 'disconnect', label: 'Disconnect folder', mark: UNLINK_ICON }] : []),
   { value: 'delete', label: 'Delete', mark: TRASH_ICON, danger: true, divider: true }
 ]
 
 const FOLDER_ICON = icon16('<path d="M2 4.5a1 1 0 0 1 1-1h3.2l1.5 1.5H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/>')
+const UNLINK_ICON = icon16('<path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-1.4-4.4M9.2 6.8a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 1.4 4.4M3 3l10 10"/>')
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
 
-/** What a suggested folder holds: `12 to-dos`, `8 files · 3 to convert`, or `New folder`. */
+/** What a suggested folder holds: `12 to-dos`, `8 files · 3 need converting`, or `Empty — new folder`. */
 export function folderHint(s: FolderSuggestion): string {
-  if (s.files === 0) return 'New folder'
-  if (s.convert > 0) return `${plural(s.files, 'file')} · ${s.convert} to convert`
+  if (s.files === 0) return 'Empty — new folder'
+  if (s.convert > 0) return `${plural(s.files, 'file')} · ${s.convert} need${s.convert === 1 ? 's' : ''} converting`
   return plural(s.todos, 'to-do')
 }
 
-/** What Folder opens in the same menu: In Kanso, the suggestions (null while scanning), Other folder…; empty without a repo or while scanning. */
-export function folderItems(p: Project, suggestions: readonly FolderSuggestion[] | null, all: readonly Project[]): MenuItem[] {
-  if (!p.repo || suggestions === null) return []
-  const repo = p.repo
-  const list = p.folder && !suggestions.some((s) => s.path === p.folder) ? [{ path: p.folder, files: 0, todos: 0, kanso: 0, convert: 0 }, ...suggestions] : suggestions
+/** The Connect page's menus, and the picks that are not a project, repo or folder. */
+export const CONNECT_PROJECT = 'connect-project'
+export const CONNECT_REPO = 'connect-repo'
+export const CONNECT_FOLDER = 'connect-folder'
+export const CONNECT_AGENT = 'connect-agent'
+export const NEW_PROJECT = '+new'
+export const OTHER_FOLDER = '+other'
+export const COPY_PROMPT = '+copy'
+
+/** The project the page opens on: the one it was opened for, else the focused one. */
+export function connectProjectFor(projects: readonly Project[], opened: string | null, scope: string): Project | null {
+  const name = (opened ?? (scope.startsWith('project:') ? scope.slice('project:'.length) : '')).toLowerCase()
+  return (name && projects.find((p) => p.name.toLowerCase() === name)) || null
+}
+
+/** The project's linked repo, else the open repo named like it. */
+export function connectRepoFor(p: Project | null, repos: readonly string[] | null): string | null {
+  if (!p) return null
+  const name = p.name.toLowerCase()
+  return p.repo ?? repos?.find((r) => repoLabel(r).toLowerCase() === name || r.toLowerCase() === name) ?? null
+}
+
+/** The project's own folder in that repo, else the best suggestion with to-dos, else the default; null while scanning. */
+export function connectFolderFor(p: Project | null, repo: string | null, suggestions: readonly FolderSuggestion[] | null): string | null {
+  if (p?.folder && repo && p.repo?.toLowerCase() === repo.toLowerCase()) return p.folder
+  if (suggestions === null) return null
+  return suggestions.find((s) => s.todos > 0)?.path ?? TODO_DIR
+}
+
+export const connectProjectItems = (projects: readonly Project[]): MenuItem[] => [
+  ...projects.map((p) => ({ value: p.name, label: p.name, mark: `<span class="menu-dot" data-color="${esc(p.color)}"></span>` })),
+  { value: NEW_PROJECT, label: 'New project…', mark: PLUS_ICON, divider: true }
+]
+
+/** Let an agent set it up: the running agents, then Copy prompt. */
+export const connectAgentItems = (running: readonly RunningAgent[]): MenuItem[] => [
+  ...runningItems(running),
+  { value: COPY_PROMPT, label: 'Copy prompt', mark: COPY, divider: true }
+]
+
+/** The repos open in Orca; one linked to another project names it. */
+export function connectRepoItems(repos: readonly string[], p: Project | null, all: readonly Project[]): MenuItem[] {
+  const names = [...new Map(repos.map((r) => [r.toLowerCase(), r])).values()]
+  return names.map((name) => {
+    const owner = all.find((o) => o.name !== p?.name && o.repo?.toLowerCase() === name.toLowerCase())
+    return { value: name, label: repoLabel(name), ...(repoLabel(name) !== name ? { title: name } : {}), ...(owner ? { hint: owner.name } : {}) }
+  })
+}
+
+/** The suggestions with what they hold (one held by another project names it), the picked folder when not suggested, then Other folder…; empty while scanning. */
+export function connectFolderItems(suggestions: readonly FolderSuggestion[] | null, picked: string | null, p: Project | null, repo: string | null, all: readonly Project[]): MenuItem[] {
+  if (suggestions === null) return []
+  const list = picked && !suggestions.some((s) => s.path === picked) ? [{ path: picked, files: 0, todos: 0, kanso: 0, convert: 0 }, ...suggestions] : suggestions
+  const sameRepo = Boolean(repo && p?.repo?.toLowerCase() === repo.toLowerCase())
   return [
-    { value: 'folder:', label: 'In Kanso', group: 'Folder' },
     ...list.map((s) => {
-      const owner = folderOwner(all, repo, s.path, p)
-      return { value: `folder:${s.path}`, label: s.path, group: 'Folder', title: s.path, hint: owner ? owner.name : s.path === p.folder ? 'Connected' : folderHint(s) }
+      const owner = repo ? folderOwner(all, repo, s.path, p ?? undefined) : undefined
+      return { value: s.path, label: s.path, title: s.path, hint: owner ? owner.name : sameRepo && p?.folder === s.path ? 'Connected' : folderHint(s) }
     }),
-    { value: 'folder-other', label: 'Other folder…', group: 'Folder', divider: true }
+    { value: OTHER_FOLDER, label: 'Other folder…', divider: true }
   ]
 }
 
-/** The Folder menu's empty text: no repo, or still scanning it. */
-export const folderEmpty = (p: Project): string => (p.repo ? `Scanning ${repoLabel(p.repo)}…` : 'Choose a Repository first')
+/** What Connect read: `Read 12 to-dos · wrote 3 to-dos · 2 files need converting`. */
+export function connectResultLine(read: RefreshSummary, written: number): string {
+  const n = read.added + read.updated
+  const bad = read.errors.length
+  return [
+    n ? `Read ${plural(n, 'to-do')}` : 'Connected',
+    written ? `wrote ${plural(written, 'to-do')}` : '',
+    bad ? `${plural(bad, 'file')} need${bad === 1 ? 's' : ''} converting` : ''
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
 
-/** `Connect Web to agent/todos? Reads 12 files, writes 5 to-dos.` with Cancel and Connect. */
-export function connectConfirmHtml(p: ProjectInfo, s: FolderSuggestion): string {
-  const reads = s.files ? `Reads ${plural(s.files, 'file')}` : 'Creates the folder'
-  const writes = p.total ? `, writes ${plural(p.total, 'to-do')}` : ''
-  const mark = projectMark(p.name, { [p.name.toLowerCase()]: p.color })
-  return `<div class="proj-row is-confirm is-connect">${mark}<span class="confirm-text">Connect ${esc(p.name)} to ${esc(s.path)}? ${reads}${writes}.</span><span class="confirm-actions"><button class="text-btn" type="button" data-action="project-connect-cancel">Cancel</button><button class="text-btn" type="button" data-action="project-connect" data-tag="${esc(p.name)}" data-value="${esc(s.path)}">Connect</button></span></div>`
+/** The Connect page's state; null lists are still loading, `project` carries its folder status once connected. */
+export type ConnectView = {
+  projects: readonly Project[]
+  project: ProjectInfo | null
+  naming: boolean
+  repo: string | null
+  repos: readonly string[] | null
+  folder: string | null
+  suggestions: readonly FolderSuggestion[] | null
+  otherField: boolean
+  menu: { name: string; active: number } | null
+  running: readonly RunningAgent[] | null
+  busy: 'connect' | 'setup' | null
+  result: { read: RefreshSummary; written: number } | null
+  convert: ConvertView | null
+  note: SendNote | null
+}
+
+const stepHtml = (name: string, hint: string, control: string): string =>
+  `<div class="setting connect-step"><span class="setting-text"><span class="setting-name">${name}</span><span class="setting-hint">${esc(hint)}</span></span><span class="connect-control">${control}</span></div>`
+
+/** One line on what a connected folder is, then Project, Repo and Folder, then Connect and Let an agent set it up; after Connect, what it read, files to convert and Done. */
+export function connectPageHtml(v: ConnectView, nav: string): string {
+  const lead = `<p class="connect-lead">Each <code>.md</code> file in the folder is one to-do; Todo Kanso keeps them in sync. <button class="link-btn" type="button" data-action="guide-files">How it works</button></p>`
+  const note = v.note ? `<p class="send-note${v.note.error ? ' is-error' : ''}${v.note.leaving ? ' is-leaving' : ''}" role="status">${esc(v.note.text)}</p>` : ''
+  const head = `${nav}\n<h1 class="page-title">Connect a folder</h1>\n${lead}`
+  if (v.result) {
+    const status = v.project ? projectStatusHtml(v.project, v.convert) : ''
+    return `${head}\n<p class="connect-result" role="status">${esc(connectResultLine(v.result.read, v.result.written))}</p>${status}${note}\n<div class="connect-actions"><button class="start-btn" type="button" data-action="connect-done">Done</button></div>`
+  }
+  const open = (name: string): boolean => v.menu?.name === name
+  const active = (name: string): number => (v.menu?.name === name ? v.menu.active : -1)
+  const p = v.project
+  const project = v.naming
+    ? '<input id="c-new" class="proj-input" placeholder="Project name" maxlength="60" autocomplete="off" spellcheck="false" aria-label="New project name" />'
+    : menuHtml(CONNECT_PROJECT, p ? esc(p.name) : 'Choose', connectProjectItems(v.projects), p?.name ?? '', open(CONNECT_PROJECT), active(CONNECT_PROJECT), 'connect-pick', 'Project')
+  const repo = menuHtml(
+    CONNECT_REPO,
+    v.repo ? esc(repoLabel(v.repo)) : 'Choose',
+    connectRepoItems(v.repos ?? [], p, v.projects),
+    v.repo ?? '',
+    open(CONNECT_REPO),
+    active(CONNECT_REPO),
+    'connect-pick',
+    'Repo',
+    v.repos === null ? 'Loading…' : 'No repos open in Orca'
+  )
+  const scanning = Boolean(v.repo) && v.suggestions === null
+  const folder = v.otherField
+    ? `<input id="c-folder" class="proj-input" value="${esc(v.folder ?? TODO_DIR)}" maxlength="200" autocomplete="off" spellcheck="false" aria-label="Folder" />`
+    : menuHtml(
+        CONNECT_FOLDER,
+        v.folder ? esc(v.folder) : scanning ? 'Scanning…' : 'Choose',
+        connectFolderItems(v.suggestions, v.folder, p, v.repo, v.projects),
+        v.folder ?? '',
+        open(CONNECT_FOLDER),
+        active(CONNECT_FOLDER),
+        'connect-pick',
+        'Folder',
+        v.repo ? 'Scanning…' : 'Choose a repo first'
+      )
+  const found = v.suggestions?.find((s) => s.path === v.folder)
+  const folderText = !v.repo ? 'Inside the repo.' : scanning ? 'Scanning…' : found ? folderHint(found) : v.folder ? 'Empty — new folder' : ''
+  const repoText = p && v.repo && p.repo?.toLowerCase() !== v.repo.toLowerCase() ? `Links it to ${p.name}.` : 'Open in Orca.'
+  const ready = Boolean(p && v.repo && v.folder) && !v.busy
+  const go = `<button class="start-btn connect-go" type="button" data-action="connect-go"${ready ? '' : ' disabled'}>${v.busy === 'connect' ? 'Connecting…' : 'Connect'}</button>`
+  const agents = connectAgentItems(v.running ?? [])
+  const agent = menuHtml(CONNECT_AGENT, `${SEND_ICON}${v.busy === 'setup' ? 'Sending…' : 'Let an agent set it up'}`, agents, '', open(CONNECT_AGENT), active(CONNECT_AGENT), 'send-pick connect-agent', 'Let an agent set it up')
+  return `${head}
+<div class="settings connect-steps">${stepHtml('Project', 'Its to-dos become the files.', project)}${stepHtml('Repo', repoText, repo)}${stepHtml('Folder', folderText, folder)}</div>
+<div class="connect-actions">${go}${agent}</div>${note}`
+}
+
+/** A connected to-do's file, repo-relative, with Open; nothing for a to-do kept only in Kanso. */
+export function detailsFileHtml(todo: Todo, project: Project | undefined, file: string | null): string {
+  if (!project?.folder || !isConnected(project) || !file) return ''
+  const path = `${project.folder}/${file.slice(file.lastIndexOf('/') + 1)}`
+  return `<span class="file-path" title="${esc(path)}"><bdi>${esc(path)}</bdi></span><button class="text-btn file-open" type="button" data-action="file-open" data-id="${esc(todo.id)}">Open</button>`
 }
 
 /** The convert block's state: whether it is open, the Send menu (running null while loading) and Copy brief. */
@@ -841,29 +981,26 @@ export function repoItems(p: Project, repos: readonly string[] | null, all: read
   ]
 }
 
-/** `menu`: the open row menu with its items; `renaming`, `palette`, `confirming`, `folderField`, `problems`: lower-case project names. */
+/** `menu`: the open row menu with its items; `renaming`, `palette`, `confirming`, `problems`: lower-case project names. */
 export type ProjectsView = {
   projects: readonly ProjectInfo[]
   menu: { name: string; active: number; items: readonly MenuItem[]; current: string; empty?: string } | null
   renaming: string | null
   palette: string | null
   confirming: string | null
-  connecting?: { name: string; suggestion: FolderSuggestion } | null
-  folderField?: string | null
   problems?: string | null
   convert?: ConvertView | null
   /** The project (lower-case) with an import running or just done, and its state. */
   importing?: { name: string; view: ImportView } | null
 }
 
-/** A row per project: mark, name, repo or folder, open count and its ⋯ menu, then its status line; or the inline rename, palette, folder field or confirm. */
+/** A row per project: mark, name, repo or folder, open count and its ⋯ menu, then its status line; or the inline rename, palette or confirm. */
 export function projectRowsHtml(v: ProjectsView): string {
   if (v.projects.length === 0) return empty('No projects yet', 'Create one below, or add +name to a to-do.')
   return v.projects
     .map((p) => {
       const key = p.name.toLowerCase()
       const mark = projectMark(p.name, { [key]: p.color })
-      if (v.connecting?.name === key) return connectConfirmHtml(p, v.connecting.suggestion)
       if (v.confirming === key) {
         const moves = p.total ? ` Its ${p.total} to-do${p.total === 1 ? '' : 's'} move${p.total === 1 ? 's' : ''} to No project.` : ''
         return `<div class="proj-row is-confirm">${mark}<span class="confirm-text">Delete ${esc(p.name)}?${moves}</span><span class="confirm-actions"><button class="text-btn" type="button" data-action="project-delete-cancel">Cancel</button><button class="text-btn danger" type="button" data-action="project-delete" data-tag="${esc(p.name)}">Delete</button></span></div>`
@@ -872,14 +1009,11 @@ export function projectRowsHtml(v: ProjectsView): string {
         v.renaming === key
           ? `<input id="p-rename" class="proj-input" value="${esc(p.name)}" data-tag="${esc(p.name)}" maxlength="60" autocomplete="off" spellcheck="false" aria-label="Rename ${esc(p.name)}" />`
           : `<span class="proj-name">${esc(p.name)}</span>`
-      const repo =
-        v.folderField === key
-          ? `<input id="p-folder" class="proj-input proj-folder" value="${esc(p.folder ?? TODO_DIR)}" data-tag="${esc(p.name)}" maxlength="200" autocomplete="off" spellcheck="false" aria-label="Folder for ${esc(p.name)}" />`
-          : isConnected(p)
-            ? `<span class="proj-repo" title="${esc(`${repoLabel(p.repo)}/${p.folder}`)}">${esc(p.folder)}</span>`
-            : p.repo
-              ? `<span class="proj-repo" title="${esc(p.repo)}">${esc(repoLabel(p.repo))}</span>`
-              : '<span class="proj-repo is-none">—</span>'
+      const repo = isConnected(p)
+        ? `<span class="proj-repo" title="${esc(`${repoLabel(p.repo)}/${p.folder}`)}">${esc(p.folder)}</span>`
+        : p.repo
+          ? `<span class="proj-repo" title="${esc(p.repo)}">${esc(repoLabel(p.repo))}</span>`
+          : '<span class="proj-repo is-none">—</span>'
       const menuName = projectMenu(p.name)
       const m = v.menu?.name === menuName ? v.menu : null
       const more = menuHtml(menuName, DOTS_ICON, m?.items ?? [], m?.current ?? '', m !== null, m?.active ?? -1, 'proj-more', `${p.name}: rename, colour, repository, folder, delete`, m?.empty ?? '')
