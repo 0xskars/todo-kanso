@@ -32,11 +32,11 @@ orca plugin dev request $K todos.claim --data "{\"id\":\"<id>\",\"workspace\":\"
 
 | Area | Requests |
 | --- | --- |
-| To-dos | `todos.list` (`filter?`, `priority?`, `query?`, `project?`, `repo?`), `todos.get` (`ref` or `id`), `todos.add` (`text`, `project?`, `status?`, `parent?`), `todos.update` (`id` plus any of `title`, `status`, `priority`, `tags`, `description`, `notes`, `project`, `links`, `parent`), `todos.move` (`id`, `status?`, `beforeId?`), `todos.remove` (`id`), `todos.clearDone` (`ids?`), `todos.projects`, `todos.refresh` |
+| To-dos | `todos.list` (`filter?`, `priority?`, `query?`, `project?`, `repo?`), `todos.get` (`ref` or `id`), `todos.add` (`text`, `project?`, `status?`, `parent?`), `todos.update` (`id` plus any of `title`, `status`, `priority`, `tags`, `description`, `notes`, `project`, `links`, `parent`), `todos.move` (`id`, `status?`, `beforeId?`), `todos.remove` (`id`), `todos.clearDone` (`ids?`), `todos.projects`, `todos.refresh` (`project?`) |
 | Agents | `todos.start` (`id`, `workspaceId`, `agent`), `todos.claim` (`id`, `workspace`, `terminal`, `agent?`), `todos.send` (`id`, `terminalId`), `todos.linkSession` (`id`, `sessionId`), `todos.unlinkSession` (`id`, `key`), `sessions.open` (`id`, `key`), `sessions.recent` (`workspaceId?`), `agents.running`, `workspaces.list` |
 | Notes | `notes.list`, `notes.add` (`body`, `title?`, `source?`), `notes.update` (`id`, `title?`, `body?`), `notes.remove` (`id`) |
 | Labels | `tags.colors`, `tags.setColor` (`tag`, `color`) |
-| Projects | `projects.list`, `projects.add` (`name`, `color?`, `repo?`), `projects.update` (`name` plus any of `rename`, `color`, `repo`; `repo: null` unlinks), `projects.remove` (`name`) |
+| Projects | `projects.list`, `projects.add` (`name`, `color?`, `repo?`), `projects.update` (`name` plus any of `rename`, `color`, `repo`; `repo: null` unlinks), `projects.remove` (`name`), `projects.folders` (`name`, `repo?`), `projects.connect` (`name`, `repo?`, `folder?`), `projects.disconnect` (`name`), `projects.convert` (`name`, `terminalId`) |
 | Views | `board.open` (the large view, in the focused workspace) |
 
 `parent` is a to-do's id or address, or `null` to clear it. Sub-issues go one level deep: a sub-issue cannot have its own, and a to-do with sub-issues cannot become one. `todos.get` adds `parent` and `children`; removing a parent keeps its sub-issues as plain to-dos.
@@ -48,14 +48,24 @@ Statuses are `backlog`, `ready`, `doing`, `review`, `done`.
 **Manage projects…** at the bottom of the focus menu (or **Projects** in Settings) lists every project, even one without to-dos. From a project's `⋯` menu:
 
 - **Rename**: its to-dos follow, keep their addresses, and new ones keep its prefix (`WEB-12` stays `WEB-12`). A project filed in the repo named like it stays linked to that repo.
-- **Colour** and **Repository**: the repository is an Orca workspace's repo (`project` in `workspaces.list`). It decides where file storage writes, and focusing on that repo shows the project's to-dos.
+- **Colour** and **Repository**: the repository is an Orca workspace's repo (`project` in `workspaces.list`). Focusing on that repo shows the project's to-dos.
+- **Folder**: **In Kanso** (the to-dos live only in Orca), a folder in the repo, or **Other folder…**. See [Connect folder](#connect-folder).
 - **Delete**: its to-dos move to No project and keep their addresses; no to-do is deleted.
 
 `+name` in quick add and the details' Project field create a project when it is new.
 
-## File storage
+## Connect folder
 
-With **Storage** set to `files`, each to-do with a project is written to `<repo>/.kanso/todos/<ADDRESS>.md`, where the repo is the project's linked repository, else the Orca workspace whose repository has the project's name (its main checkout first). Other to-dos, notes and agent sessions stay in Orca.
+A project lives in Todo Kanso only, or is connected to a folder in its repo and syncs both ways with it. Pick the folder from the project's `⋯` › **Folder** in Manage projects: Todo Kanso scans the repo and suggests folders that hold markdown to-dos (`12 to-dos`, `8 files · 3 to convert`), plus `.kanso/todos` as a new folder. **Other folder…** takes any path inside the repo. Connecting reads the folder's files and writes the project's to-dos there; **In Kanso** disconnects. Neither deletes a file, and Todo Kanso never commits.
+
+- Files keep their names. Only to-dos created in Todo Kanso get `<ADDRESS>.md` (`<ADDRESS>-2.md` on a clash).
+- Front-matter keys Todo Kanso does not know are kept when it writes the file.
+- A file without front matter still reads: the title comes from its first `# heading`, else from the file name, and common keys such as `state`, `tags` or `url` are understood.
+- `README`, `INDEX`, `CHANGELOG`, `LICENSE`, `CONTRIBUTING`, `AGENTS` and `CLAUDE` files, and names starting with `_` or `.`, are not to-dos.
+- A file Todo Kanso cannot read is never overwritten. Manage projects shows `3 files need converting` under the project; click it for the files and their reasons, then **Send to agent** (a running agent) or **Copy brief**. The brief asks the agent to convert those files in place. Press Refresh afterwards; the list shrinks until it is gone.
+- Under a connected project Manage projects also says when the folder is missing (**Reconnect**) or its repo is not open in Orca.
+
+Each file looks like this:
 
 ```md
 ---
@@ -80,7 +90,7 @@ Description in markdown.
 Notes in markdown.
 ```
 
-Files are read back only on the header's Refresh button, **Todo Kanso: Reload to-dos from files** or `todos.refresh`: new files become to-dos (a `title` is enough), changed files update theirs, deleted files remove theirs. When both sides changed, the newer `updated` wins. `parent` (only on sub-issues) is the parent's address; an address Refresh cannot find is reported and the to-do is kept as a plain one.
+Files are read back only on the header's Refresh button (shown when a project is connected), **Todo Kanso: Reload to-dos from files** or `todos.refresh`: new files become to-dos (a `title` is enough), changed files update theirs, deleted files remove theirs. When both sides changed, the newer `updated` wins. `parent` (only on sub-issues) is the parent's address; an address Refresh cannot find is reported and the to-do is kept as a plain one.
 
 ## Large view
 
@@ -95,4 +105,7 @@ Change them in Orca's Settings or on Todo Kanso's own Settings page, behind the 
 | Setting | Default | |
 | --- | --- | --- |
 | **Notes pane** (`notes.enabled`) | on | Show the Notes pane under the to-dos. |
-| **Storage** (`storage.mode`) | `orca` | `files` also writes to-dos to `<repo>/.kanso/todos`. |
+
+## Moving from the Storage setting
+
+The **Storage** setting is gone; each project now has its own folder. If Storage was `files`, every project that wrote to `<repo>/.kanso/todos` is connected to `.kanso/todos` on update, with no file rewritten. If it was `orca`, nothing changes.

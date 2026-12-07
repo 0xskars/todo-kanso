@@ -33,6 +33,13 @@ import {
   scopeItems,
   scopePickerHtml,
   projectActions,
+  connectConfirmHtml,
+  folderEmpty,
+  folderHint,
+  folderItems,
+  projectStatusHtml,
+  refreshOf,
+  CONVERT_MENU,
   projectMark,
   projectRowsHtml,
   refChipHtml,
@@ -504,10 +511,14 @@ test('refs: muted on rows and cards, a copy chip in the details', () => {
   assert.equal(refChipHtml('', null), '')
 })
 
-test('the header shows Refresh only in file mode, turning while it reads', () => {
+test('the header shows Refresh only when a project is connected, turning while it reads', () => {
   assert.ok(!headerHtml([], 'light', false).includes('data-action="refresh"'))
   assert.match(headerHtml([], 'light', false, '<h1>x</h1>', 'list', 'idle'), /<div class="head-actions">\n  <button class="icon-btn refresh" type="button" data-action="refresh" aria-label="Reload from files"/)
   assert.match(headerHtml([], 'light', false, '<h1>x</h1>', null, 'busy'), /class="icon-btn refresh is-busy"[^>]*aria-busy="true"/)
+  const linked = { name: 'Web', color: 'teal' as const, repo: 'acme/web', folder: null, createdAt: 0 }
+  assert.equal(refreshOf([linked], false), 'off', 'a repo alone is not connected')
+  assert.equal(refreshOf([linked, { ...linked, name: 'Docs', folder: 'agent/todos' }], false), 'idle')
+  assert.equal(refreshOf([{ ...linked, folder: 'agent/todos' }], true), 'busy')
 })
 
 test('the focus menu lists workspaces with linked to-dos and names the focused one', () => {
@@ -540,11 +551,11 @@ test('the header’s ? opens the Guide and its gear Settings, each lit while its
 })
 
 test('settings: one row each with a hint and its control; a page goes back to the list or to Settings', () => {
-  const html = settingsHtml({ notes: false, storage: 'files', projects: 3 }, pageNavHtml('panel', false))
-  assert.deepEqual(actions(html), ['close', 'set-notes', 'set-storage', 'set-storage', 'set-subs', 'set-subs', 'open-projects', 'guide'])
+  const html = settingsHtml({ notes: false, projects: 3 }, pageNavHtml('panel', false))
+  assert.deepEqual(actions(html), ['close', 'set-notes', 'set-subs', 'set-subs', 'open-projects', 'guide'])
   assert.match(html, /Notes pane<\/span><span class="setting-hint">[^<]+<\/span><\/span>\n    <button class="switch"[^>]*role="switch" aria-checked="false"/)
-  assert.match(html, /class="segmented" role="radiogroup"[^>]*data-value="files"><button class="segment"[^>]*aria-checked="false"[^>]*>Orca<\/button><button class="segment"[^>]*aria-checked="true"[^>]*>Files</)
-  assert.match(html, /\.kanso\/todos/)
+  assert.ok(!html.includes('Storage'), 'no Storage setting')
+  assert.match(html, /Names, colours, repos and folders\./)
   assert.match(html, /<span class="setting-value">3<svg/)
   assert.match(pageNavHtml('panel', true), /data-action="page-back"[^>]*><svg[^>]*>.*<\/svg>Settings<\/button><\/div>$/)
   assert.deepEqual(actions(pageNavHtml('board', true)), ['page-back', 'close'])
@@ -562,7 +573,9 @@ test('manage projects: a row each with its mark, repo or a dash, open count and 
   assert.match(projectRowsHtml({ ...view, projects: [] }), /No projects yet/)
 
   const menu = projectRowsHtml({ ...view, menu: { name: 'proj:Web', active: 0, items: projectActions(web), current: '' } })
-  assert.deepEqual(picks(menu), ['proj:Web:rename', 'proj:Web:color', 'proj:Web:repo', 'proj:Web:delete'])
+  assert.deepEqual(picks(menu), ['proj:Web:rename', 'proj:Web:color', 'proj:Web:repo', 'proj:Web:folder', 'proj:Web:delete'])
+  assert.match(menu, /<span class="menu-label">Folder<\/span><span class="menu-hint">In Kanso<\/span>/)
+  assert.match(projectActions({ ...web, folder: 'agent/todos' }).find((i) => i.value === 'folder')?.hint ?? '', /^agent\/todos$/)
   assert.match(menu, /<div class="menu-sep" role="separator"><\/div><button class="menu-item is-danger"/)
   assert.match(menu, /<span class="menu-label">Repository<\/span><span class="menu-hint">acme\/web<\/span>/)
 
@@ -579,6 +592,94 @@ test('manage projects: a row each with its mark, repo or a dash, open count and 
 
   assert.match(newProjectHtml(null), /data-action="project-new">.*New project<\/button>/)
   assert.match(newProjectHtml('green'), /<span class="project" data-color="green">.*<input id="p-new"[^>]*placeholder="Project name"/)
+})
+
+const suggestion = (path: string, files: number, todos: number, convert = 0) => ({ path, files, todos, kanso: 0, convert })
+const sync = (state: 'ok' | 'no-repo' | 'no-folder', problems: { file: string; error: string }[] = []) => ({ state, files: 9, problems, at: 0 })
+
+test('folder menu: In Kanso, the suggestions with hints, Other folder…; empty while scanning or without a repo', () => {
+  const web = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: null, createdAt: 0 }
+  const docs = { ...web, name: 'Docs', folder: 'docs/todos' }
+  const items = folderItems(web, [suggestion('agent/todos', 12, 12), suggestion('notes', 8, 5, 3), suggestion('.kanso/todos', 0, 0), suggestion('docs/todos', 2, 2)], [web, docs])
+  assert.deepEqual(
+    items.map((i) => [i.value, i.label, i.hint]),
+    [
+      ['folder:', 'In Kanso', undefined],
+      ['folder:agent/todos', 'agent/todos', '12 to-dos'],
+      ['folder:notes', 'notes', '8 files · 3 to convert'],
+      ['folder:.kanso/todos', '.kanso/todos', 'New folder'],
+      ['folder:docs/todos', 'docs/todos', 'Docs'],
+      ['folder-other', 'Other folder…', undefined]
+    ]
+  )
+  assert.ok(items.every((i) => i.group === 'Folder'))
+  assert.equal(folderHint(suggestion('a', 1, 1)), '1 to-do')
+  assert.deepEqual(folderItems(web, null, [web]), [], 'nothing while scanning')
+  assert.deepEqual(folderItems({ ...web, repo: null }, [suggestion('a', 1, 1)], [web]), [], 'nothing without a repo')
+  assert.equal(folderEmpty(web), 'Scanning web…')
+  assert.equal(folderEmpty({ ...web, repo: null }), 'Choose a Repository first')
+  assert.deepEqual(folderItems(docs, [], [docs]).map((i) => [i.value, i.hint]).slice(1, 2), [['folder:docs/todos', 'Connected']], 'its own folder even when not suggested')
+  const open = projectRowsHtml({
+    projects: [{ ...web, open: 0, total: 0, sync: null }],
+    menu: { name: 'proj:Web', active: -1, items: [], current: '', empty: folderEmpty(web) },
+    renaming: null,
+    palette: null,
+    confirming: null
+  })
+  assert.match(open, /<div class="menu-empty">Scanning web…<\/div>/)
+  assert.match(open, /aria-label="Web: rename, colour, repository, folder, delete"/)
+})
+
+test('manage projects: a connected row shows its folder, a status line, the Other folder field and the connect confirm', () => {
+  const web = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: 'agent/todos', createdAt: 0, open: 2, total: 5, sync: sync('ok') }
+  const view = { projects: [web], menu: null, renaming: null, palette: null, confirming: null }
+  const rows = projectRowsHtml(view)
+  assert.match(rows, /<span class="proj-repo" title="web\/agent\/todos">agent\/todos<\/span>/)
+  assert.ok(!rows.includes('proj-status'), 'nothing to say, no line')
+  assert.match(projectRowsHtml({ ...view, projects: [{ ...web, sync: sync('no-folder') }] }), /<div class="proj-status">Folder not found · <button[^>]*data-action="project-reconnect" data-tag="Web">Reconnect<\/button><\/div>/)
+  assert.match(projectRowsHtml({ ...view, projects: [{ ...web, sync: sync('no-repo') }] }), /<div class="proj-status">web is not open in Orca<\/div>/)
+  assert.equal(projectStatusHtml({ ...web, folder: null, sync: sync('no-folder') }, null), '', 'only connected projects')
+  assert.match(projectRowsHtml({ ...view, folderField: 'web' }), /<input id="p-folder" class="proj-input proj-folder" value="agent\/todos" data-tag="Web"/)
+  assert.match(projectRowsHtml({ ...view, projects: [{ ...web, folder: null }], folderField: 'web' }), /id="p-folder"[^>]*value="\.kanso\/todos"/)
+
+  const confirm = projectRowsHtml({ ...view, connecting: { name: 'web', suggestion: suggestion('notes', 12, 9) } })
+  assert.match(confirm, /Connect Web to notes\? Reads 12 files, writes 5 to-dos\./)
+  assert.deepEqual(actions(confirm), ['project-connect-cancel', 'project-connect'])
+  assert.match(confirm, /data-action="project-connect" data-tag="Web" data-value="notes">Connect</)
+  assert.match(connectConfirmHtml({ ...web, total: 1 }, suggestion('.kanso/todos', 0, 0)), /Connect Web to \.kanso\/todos\? Creates the folder, writes 1 to-do\./)
+  assert.match(connectConfirmHtml({ ...web, total: 0 }, suggestion('a', 1, 1)), /Reads 1 file\.</)
+})
+
+test('convert with agent: files to convert open into the list with Send to agent and Copy brief; gone with no problems', () => {
+  const problems = [
+    { file: 'agent/todos/plan.md', error: 'no title' },
+    { file: 'agent/todos/list.md', error: 'status: maybe is not a status' }
+  ]
+  const web = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: 'agent/todos', createdAt: 0, open: 0, total: 0, sync: sync('ok', problems) }
+  const convert = { open: true, running: [], active: null, sending: false, copied: null, note: null }
+  const closed = projectStatusHtml(web, null)
+  assert.match(closed, /<button class="link-btn proj-problems" type="button" data-action="project-problems" data-tag="Web" aria-expanded="false">2 files need converting<\/button>/)
+  assert.ok(!closed.includes('convert-files'))
+  assert.match(projectStatusHtml({ ...web, sync: sync('ok', problems.slice(0, 1)) }, null), />1 file needs converting</)
+
+  const open = projectStatusHtml(web, convert)
+  assert.match(open, /aria-expanded="true"/)
+  const files = [...open.matchAll(/<span class="convert-name"[^>]*>([^<]+)<\/span><span class="convert-error"[^>]*>([^<]+)</g)].map((m) => [m[1], m[2]])
+  assert.deepEqual(files, problems.map((p) => [p.file, p.error]))
+  assert.match(open, new RegExp(`data-menu="${CONVERT_MENU}"[^]*Send to agent`))
+  assert.match(open, /data-action="copy-convert"[^]*Copy brief/)
+  assert.ok(!open.includes('menu-list'), 'Send menu closed')
+
+  const agents: RunningAgent[] = [{ terminalId: 't1', agent: 'claude', title: null, state: 'waiting', workspace: 'web', branch: null }]
+  const menu = projectStatusHtml(web, { ...convert, running: agents, active: 0 })
+  assert.match(menu, new RegExp(`data-menu="${CONVERT_MENU}" data-value="t1"`))
+  assert.match(projectStatusHtml(web, { ...convert, running: null, active: -1 }), /<div class="menu-empty">Loading…<\/div>/)
+  assert.match(projectStatusHtml(web, { ...convert, sending: true }), /Sending…/)
+  assert.match(projectStatusHtml(web, { ...convert, copied: 'ok' }), /copy-handoff copy-btn is-copied/)
+
+  assert.equal(projectStatusHtml({ ...web, sync: sync('ok') }, convert), '', 'no problems, no line')
+  const rows = projectRowsHtml({ projects: [web], menu: null, renaming: null, palette: null, confirming: null, problems: 'web', convert })
+  assert.match(rows, /<\/div><div class="proj-status is-open">/)
 })
 
 test('sub-issue chip, parent label, details section and parent property', () => {
@@ -663,6 +764,6 @@ test('rows: the parent label and sub-issue chip stay outside the title, whose ch
 })
 
 test('settings: sub-issues placement', () => {
-  const html = settingsHtml({ notes: true, storage: 'orca', projects: 0, subs: 'parent' }, '')
+  const html = settingsHtml({ notes: true, projects: 0, subs: 'parent' }, '')
   assert.match(html, /data-value="parent"><button class="segment"[^>]*aria-checked="false" data-action="set-subs" data-value="status">In their status<\/button><button class="segment"[^>]*aria-checked="true" data-action="set-subs" data-value="parent">Under their parent/)
 })

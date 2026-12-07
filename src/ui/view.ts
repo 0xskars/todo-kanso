@@ -26,7 +26,9 @@ import {
   type Scope,
   type Todo
 } from '../model'
-import { projectColors, type Project, type ProjectInfo } from '../projects'
+import type { FolderSuggestion } from '../folders'
+import { folderOwner, isConnected, projectColors, type Project, type ProjectInfo } from '../projects'
+import { TODO_DIR } from '../todofile'
 import { linkIcon, linkChip } from './links'
 import { esc, renderMarkdown } from './markdown'
 
@@ -220,8 +222,12 @@ const REFRESH_ICON = icon16('<path d="M13.5 8a5.5 5.5 0 1 1-5.5-5.5c1.54 0 3.02.
 export const EXPAND_ICON = icon16('<path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/>')
 const GUIDE_ICON = icon16('<circle cx="8" cy="8" r="6"/><path d="M6.3 6.3a1.75 1.75 0 0 1 3.4.6c0 1.15-1.7 1.5-1.7 2.6"/><path d="M8 11.5h.01"/>')
 
-/** The Refresh button: hidden unless to-dos live in files; `busy` spins while it reads them. */
+/** The Refresh button: hidden unless a project is connected to a folder; `busy` spins while it reads them. */
 export type Refresh = 'off' | 'idle' | 'busy'
+
+/** Refresh shows only when some project is connected to a folder. */
+export const refreshOf = (projects: readonly Project[], busy: boolean): Refresh =>
+  projects.some(isConnected) ? (busy ? 'busy' : 'idle') : 'off'
 
 /** Bar and legend order. */
 const SUMMARY_ORDER = ['done', 'review', 'doing', 'ready', 'backlog'] as const
@@ -277,7 +283,7 @@ export function headerHtml(
   const reload =
     refresh === 'off'
       ? ''
-      : `\n  <button class="icon-btn refresh${busy ? ' is-busy' : ''}" type="button" data-action="refresh" aria-label="Reload from files" title="Reload the to-dos from their .md files"${busy ? ' aria-busy="true"' : ''}>${REFRESH_ICON}</button>`
+      : `\n  <button class="icon-btn refresh${busy ? ' is-busy' : ''}" type="button" data-action="refresh" aria-label="Reload from files" title="Reload the to-dos from connected folders"${busy ? ' aria-busy="true"' : ''}>${REFRESH_ICON}</button>`
   return `<div class="head-text">${title}</div>
 <div class="head-actions">${reload}${toggle}${large}
   <button class="icon-btn${searching ? ' is-on' : ''}" type="button" data-action="search" aria-label="Search" title="Search (/)"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg></button>
@@ -675,19 +681,12 @@ export function pageNavHtml(mode: 'panel' | 'board', fromSettings: boolean): str
   return `<div class="d-nav">${back}${close}</div>`
 }
 
-export type StorageMode = 'orca' | 'files'
 /** Where sub-issues show in the list: their own status group, or under their parent. */
 export type SubsMode = 'status' | 'parent'
-export type SettingsView = { notes: boolean; storage: StorageMode; projects: number; subs?: SubsMode }
+export type SettingsView = { notes: boolean; projects: number; subs?: SubsMode }
 
 /** One row per setting: its name, a one-line hint and its control. */
 export function settingsHtml(s: SettingsView, nav: string): string {
-  const modes = (['orca', 'files'] as const)
-    .map(
-      (m) =>
-        `<button class="segment" type="button" role="radio" aria-checked="${s.storage === m}" data-action="set-storage" data-value="${m}">${m === 'orca' ? 'Orca' : 'Files'}</button>`
-    )
-    .join('')
   const subs = s.subs ?? 'status'
   const subModes = (['status', 'parent'] as const)
     .map(
@@ -703,15 +702,11 @@ export function settingsHtml(s: SettingsView, nav: string): string {
     <button class="switch" type="button" role="switch" aria-checked="${s.notes}" aria-labelledby="s-notes" data-action="set-notes"><span class="switch-knob"></span></button>
   </div>
   <div class="setting">
-    <span class="setting-text"><span class="setting-name" id="s-storage">Storage</span><span class="setting-hint">Files also keeps each to-do as a .md in its repo’s .kanso/todos.</span></span>
-    <span class="segmented" role="radiogroup" aria-labelledby="s-storage" data-value="${s.storage}">${modes}</span>
-  </div>
-  <div class="setting">
     <span class="setting-text"><span class="setting-name" id="s-subs">Sub-issues</span><span class="setting-hint">Where sub-issues show in the list.</span></span>
     <span class="segmented is-wide" role="radiogroup" aria-labelledby="s-subs" data-value="${subs}">${subModes}</span>
   </div>
   <button class="setting setting-link" type="button" data-action="open-projects">
-    <span class="setting-text"><span class="setting-name">Projects</span><span class="setting-hint">Names, colours and linked repos.</span></span>
+    <span class="setting-text"><span class="setting-name">Projects</span><span class="setting-hint">Names, colours, repos and folders.</span></span>
     <span class="setting-value">${s.projects}${NEXT_ICON}</span>
   </button>
   <button class="setting setting-link" type="button" data-action="guide">
@@ -732,8 +727,89 @@ export const projectActions = (p: Project): MenuItem[] => [
   { value: 'rename', label: 'Rename', mark: PENCIL_ICON },
   { value: 'color', label: 'Colour', mark: `<span class="menu-dot" data-color="${esc(p.color)}"></span>` },
   { value: 'repo', label: 'Repository', mark: linkIcon('repo'), hint: p.repo ? repoLabel(p.repo) : 'None' },
+  { value: 'folder', label: 'Folder', mark: FOLDER_ICON, hint: p.folder ?? 'In Kanso' },
   { value: 'delete', label: 'Delete', mark: TRASH_ICON, danger: true, divider: true }
 ]
+
+const FOLDER_ICON = icon16('<path d="M2 4.5a1 1 0 0 1 1-1h3.2l1.5 1.5H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/>')
+
+const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
+
+/** What a suggested folder holds: `12 to-dos`, `8 files · 3 to convert`, or `New folder`. */
+export function folderHint(s: FolderSuggestion): string {
+  if (s.files === 0) return 'New folder'
+  if (s.convert > 0) return `${plural(s.files, 'file')} · ${s.convert} to convert`
+  return plural(s.todos, 'to-do')
+}
+
+/** What Folder opens in the same menu: In Kanso, the suggestions (null while scanning), Other folder…; empty without a repo or while scanning. */
+export function folderItems(p: Project, suggestions: readonly FolderSuggestion[] | null, all: readonly Project[]): MenuItem[] {
+  if (!p.repo || suggestions === null) return []
+  const repo = p.repo
+  const list = p.folder && !suggestions.some((s) => s.path === p.folder) ? [{ path: p.folder, files: 0, todos: 0, kanso: 0, convert: 0 }, ...suggestions] : suggestions
+  return [
+    { value: 'folder:', label: 'In Kanso', group: 'Folder' },
+    ...list.map((s) => {
+      const owner = folderOwner(all, repo, s.path, p)
+      return { value: `folder:${s.path}`, label: s.path, group: 'Folder', title: s.path, hint: owner ? owner.name : s.path === p.folder ? 'Connected' : folderHint(s) }
+    }),
+    { value: 'folder-other', label: 'Other folder…', group: 'Folder', divider: true }
+  ]
+}
+
+/** The Folder menu's empty text: no repo, or still scanning it. */
+export const folderEmpty = (p: Project): string => (p.repo ? `Scanning ${repoLabel(p.repo)}…` : 'Choose a Repository first')
+
+/** `Connect Web to agent/todos? Reads 12 files, writes 5 to-dos.` with Cancel and Connect. */
+export function connectConfirmHtml(p: ProjectInfo, s: FolderSuggestion): string {
+  const reads = s.files ? `Reads ${plural(s.files, 'file')}` : 'Creates the folder'
+  const writes = p.total ? `, writes ${plural(p.total, 'to-do')}` : ''
+  const mark = projectMark(p.name, { [p.name.toLowerCase()]: p.color })
+  return `<div class="proj-row is-confirm is-connect">${mark}<span class="confirm-text">Connect ${esc(p.name)} to ${esc(s.path)}? ${reads}${writes}.</span><span class="confirm-actions"><button class="text-btn" type="button" data-action="project-connect-cancel">Cancel</button><button class="text-btn" type="button" data-action="project-connect" data-tag="${esc(p.name)}" data-value="${esc(s.path)}">Connect</button></span></div>`
+}
+
+/** The convert block's state: whether it is open, the Send menu (running null while loading) and Copy brief. */
+export type ConvertView = {
+  open: boolean
+  running: readonly RunningAgent[] | null
+  active: number | null
+  sending: boolean
+  copied: Copied
+  note: SendNote | null
+}
+
+export const CONVERT_MENU = 'convert-send'
+
+/** A connected project's quiet status line: files to convert (expanding to the list and its two actions), a missing folder, or a closed repo. */
+export function projectStatusHtml(p: ProjectInfo, c: ConvertView | null): string {
+  const s = p.sync
+  if (!isConnected(p) || !s) return ''
+  const tag = esc(p.name)
+  if (s.state === 'no-repo') return `<div class="proj-status">${esc(repoLabel(p.repo))} is not open in Orca</div>`
+  if (s.state === 'no-folder')
+    return `<div class="proj-status">Folder not found · <button class="link-btn" type="button" data-action="project-reconnect" data-tag="${tag}">Reconnect</button></div>`
+  if (s.problems.length === 0) return ''
+  const open = c?.open ?? false
+  const line = `<button class="link-btn proj-problems" type="button" data-action="project-problems" data-tag="${tag}" aria-expanded="${open}">${plural(s.problems.length, 'file')} need${s.problems.length === 1 ? 's' : ''} converting</button>`
+  if (!open || !c) return `<div class="proj-status">${line}</div>`
+  const files = s.problems
+    .map((f) => `<li class="convert-file"><span class="convert-name" title="${esc(f.file)}">${esc(f.file)}</span><span class="convert-error" title="${esc(f.error)}">${esc(f.error)}</span></li>`)
+    .join('')
+  const send = menuHtml(
+    CONVERT_MENU,
+    `${SEND_ICON}${c.sending ? 'Sending…' : 'Send to agent'}`,
+    runningItems(c.running ?? []),
+    '',
+    c.active !== null,
+    c.active ?? -1,
+    'send-pick',
+    'Send the conversion brief to a running agent',
+    c.running === null ? 'Loading…' : 'No agents running'
+  )
+  const copy = copyButton('copy-convert', 'text-btn copy-handoff', 'Copy the conversion brief for an agent', `${COPY}Copy brief`, c.copied)
+  const note = c.note ? `<p class="send-note${c.note.error ? ' is-error' : ''}${c.note.leaving ? ' is-leaving' : ''}" role="status">${esc(c.note.text)}</p>` : ''
+  return `<div class="proj-status is-open">${line}<ul class="convert-files">${files}</ul><div class="agent-handoff">${send}${copy}</div>${note}</div>`
+}
 
 /** What Repository opens in the same menu: None, then the repos open in Orca (null while loading); one linked elsewhere names its project. */
 export function repoItems(p: Project, repos: readonly string[] | null, all: readonly Project[]): MenuItem[] {
@@ -747,22 +823,27 @@ export function repoItems(p: Project, repos: readonly string[] | null, all: read
   ]
 }
 
-/** `menu`: the open row menu with its items; `renaming`, `palette`, `confirming`: lower-case project names. */
+/** `menu`: the open row menu with its items; `renaming`, `palette`, `confirming`, `folderField`, `problems`: lower-case project names. */
 export type ProjectsView = {
   projects: readonly ProjectInfo[]
-  menu: { name: string; active: number; items: readonly MenuItem[]; current: string } | null
+  menu: { name: string; active: number; items: readonly MenuItem[]; current: string; empty?: string } | null
   renaming: string | null
   palette: string | null
   confirming: string | null
+  connecting?: { name: string; suggestion: FolderSuggestion } | null
+  folderField?: string | null
+  problems?: string | null
+  convert?: ConvertView | null
 }
 
-/** A row per project: mark, name, linked repo, open count and its ⋯ menu; or the inline rename, palette or delete confirm. */
+/** A row per project: mark, name, repo or folder, open count and its ⋯ menu, then its status line; or the inline rename, palette, folder field or confirm. */
 export function projectRowsHtml(v: ProjectsView): string {
   if (v.projects.length === 0) return empty('No projects yet', 'Create one below, or add +name to a to-do.')
   return v.projects
     .map((p) => {
       const key = p.name.toLowerCase()
       const mark = projectMark(p.name, { [key]: p.color })
+      if (v.connecting?.name === key) return connectConfirmHtml(p, v.connecting.suggestion)
       if (v.confirming === key) {
         const moves = p.total ? ` Its ${p.total} to-do${p.total === 1 ? '' : 's'} move${p.total === 1 ? 's' : ''} to No project.` : ''
         return `<div class="proj-row is-confirm">${mark}<span class="confirm-text">Delete ${esc(p.name)}?${moves}</span><span class="confirm-actions"><button class="text-btn" type="button" data-action="project-delete-cancel">Cancel</button><button class="text-btn danger" type="button" data-action="project-delete" data-tag="${esc(p.name)}">Delete</button></span></div>`
@@ -771,12 +852,20 @@ export function projectRowsHtml(v: ProjectsView): string {
         v.renaming === key
           ? `<input id="p-rename" class="proj-input" value="${esc(p.name)}" data-tag="${esc(p.name)}" maxlength="60" autocomplete="off" spellcheck="false" aria-label="Rename ${esc(p.name)}" />`
           : `<span class="proj-name">${esc(p.name)}</span>`
-      const repo = p.repo ? `<span class="proj-repo" title="${esc(p.repo)}">${esc(repoLabel(p.repo))}</span>` : '<span class="proj-repo is-none">—</span>'
+      const repo =
+        v.folderField === key
+          ? `<input id="p-folder" class="proj-input proj-folder" value="${esc(p.folder ?? TODO_DIR)}" data-tag="${esc(p.name)}" maxlength="200" autocomplete="off" spellcheck="false" aria-label="Folder for ${esc(p.name)}" />`
+          : isConnected(p)
+            ? `<span class="proj-repo" title="${esc(`${repoLabel(p.repo)}/${p.folder}`)}">${esc(p.folder)}</span>`
+            : p.repo
+              ? `<span class="proj-repo" title="${esc(p.repo)}">${esc(repoLabel(p.repo))}</span>`
+              : '<span class="proj-repo is-none">—</span>'
       const menuName = projectMenu(p.name)
       const m = v.menu?.name === menuName ? v.menu : null
-      const more = menuHtml(menuName, DOTS_ICON, m?.items ?? [], m?.current ?? '', m !== null, m?.active ?? -1, 'proj-more', `${p.name}: rename, colour, repository, delete`)
+      const more = menuHtml(menuName, DOTS_ICON, m?.items ?? [], m?.current ?? '', m !== null, m?.active ?? -1, 'proj-more', `${p.name}: rename, colour, repository, folder, delete`, m?.empty ?? '')
       const palette = v.palette === key ? paletteHtml(p.name, p.color, 'project-color') : ''
-      return `<div class="proj-row${v.palette === key ? ' is-picking' : ''}">${mark}${name}${repo}<span class="proj-n" title="${p.open} open">${p.open}</span>${more}</div>${palette}`
+      const status = projectStatusHtml(p, v.problems === key ? (v.convert ?? null) : null)
+      return `<div class="proj-row${v.palette === key ? ' is-picking' : ''}">${mark}${name}${repo}<span class="proj-n" title="${p.open} open">${p.open}</span>${more}</div>${status}${palette}`
     })
     .join('')
 }
