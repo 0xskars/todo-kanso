@@ -19,6 +19,39 @@ const TALL = [420, 872]
 
 /** Each state as the page opens it (`ui`, `notesUi`: stored view state) and the clicks that follow. */
 const SCENES = {
+  'cn-projects': { page: 'panel', notesUi: { collapsed: true }, steps: openProjects },
+  'cn-projects-300': { page: 'panel', size: [300, 800], notesUi: { collapsed: true }, steps: openProjects },
+  'cn-folder-scanning': { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => openFolder(tab, false) },
+  'cn-folder-menu': { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => openFolder(tab, true) },
+  'cn-other-folder': {
+    page: 'panel',
+    notesUi: { collapsed: true },
+    steps: async (tab) => {
+      await openFolder(tab, true)
+      await tab.click('.proj-more [data-action="menu-pick"][data-value="folder-other"]', '#p-folder')
+    }
+  },
+  'cn-confirm': {
+    page: 'panel',
+    notesUi: { collapsed: true },
+    steps: async (tab) => {
+      await openFolder(tab, true)
+      await tab.click('.proj-more [data-action="menu-pick"][data-value="folder:docs/tasks"]', '.proj-row.is-confirm')
+    }
+  },
+  'cn-convert': { page: 'panel', notesUi: { collapsed: true }, steps: openConvert },
+  'cn-convert-send': {
+    page: 'panel',
+    notesUi: { collapsed: true },
+    steps: async (tab) => {
+      await openConvert(tab)
+      await tab.click('[data-action="menu"][data-value="convert-send"]', '.send-pick .menu-list .menu-item')
+      await tab.fit('.send-pick .menu-list')
+    }
+  },
+  'cn-settings': { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => tab.click('[data-action="settings"]', '.settings') },
+  'cn-header': { page: 'panel', size: [420, 360], notesUi: { collapsed: true } },
+  'cn-header-300': { page: 'panel', size: [300, 360], notesUi: { collapsed: true } },
   board: { page: 'board', size: [1280, 800] },
   list: { page: 'panel', size: TALL, notesUi: { split: 0.35 } },
   details: {
@@ -132,6 +165,25 @@ const SCENES = {
       await tab.click('[data-action="close"]', '#list [data-action="open"]')
     }
   }
+}
+
+async function openProjects(tab) {
+  await tab.click('[data-action="settings"]', '.settings')
+  await tab.click('[data-action="open-projects"]', '#p-rows .proj-row')
+}
+
+/** Web's ⋯ → Folder; `loaded` waits for the scan's suggestions. */
+async function openFolder(tab, loaded) {
+  await openProjects(tab)
+  await tab.click('[data-action="menu"][data-value="proj:Web"]', '.proj-more .menu-list')
+  await tab.click('.proj-more [data-action="menu-pick"][data-value="folder"]', '.proj-more .menu-list')
+  if (loaded) await tab.waitFor(() => document.querySelector('.proj-more [data-value="folder-other"]') && document.querySelectorAll('.proj-more .menu-item').length > 3)
+  await tab.fit('.proj-more .menu-list')
+}
+
+async function openConvert(tab) {
+  await openProjects(tab)
+  await tab.click('[data-action="project-problems"][data-tag="Web"]', '.convert-files')
 }
 
 /** A to-do's details, opened from the list. */

@@ -62,9 +62,9 @@ const todos: Todo[] = [
 ]
 
 const projects: Project[] = [
-  { name: 'Web', color: 'teal', repo: 'acme/web', createdAt: now - 30 * day },
-  { name: 'API', color: 'yellow', repo: 'acme/api', createdAt: now - 30 * day },
-  { name: 'Docs', color: 'green', repo: null, createdAt: now - 30 * day }
+  { name: 'Web', color: 'teal', repo: 'acme/web', folder: 'agent/todos', createdAt: now - 30 * day },
+  { name: 'API', color: 'yellow', repo: 'acme/api', folder: '.kanso/todos', createdAt: now - 30 * day },
+  { name: 'Docs', color: 'green', repo: null, folder: null, createdAt: now - 30 * day }
 ]
 
 const note = (id: string, title: string, body: string, ago: number): Note => ({ id, title, body, source: null, createdAt: now - ago, updatedAt: now - ago })
@@ -79,6 +79,18 @@ const storage: Record<string, unknown> = {
   projects,
   notes,
   tagColors: {},
+  'folders.status': {
+    web: {
+      state: 'ok',
+      files: 9,
+      problems: [
+        { file: 'old-plan.md', error: 'missing frontmatter: add a --- block with a title' },
+        { file: 'notes/ideas.md', error: 'unknown status "someday": use backlog, ready, doing, review or done' }
+      ],
+      at: now - 5 * min
+    },
+    api: { state: 'ok', files: 4, problems: [], at: now - 5 * min }
+  },
   ui: { filter: 'active', appearance: 'auto', scope: 'all', layout: 'list', tabLayout: 'board', agent: 'claude', ...seed.ui },
   notesUi: { split: 0.35, collapsed: false, selected: null, ...seed.notesUi }
 }
@@ -99,6 +111,29 @@ const requests: Record<string, unknown> = {
   ]
 }
 
+const info = (name: string) => {
+  const p = projects.find((r) => r.name.toLowerCase() === name.toLowerCase())
+  return p && { ...p, open: 0, total: 0, sync: null }
+}
+const replies: Record<string, (input: Record<string, unknown>) => unknown> = {
+  'projects.folders': async () => {
+    await new Promise((r) => setTimeout(r, 1500))
+    return {
+      repo: 'acme/web',
+      root: '/Users/demo/code/web',
+      suggestions: [
+        { path: 'agent/todos', files: 12, todos: 12, kanso: 9, convert: 0 },
+        { path: 'docs/tasks', files: 8, todos: 5, kanso: 0, convert: 3 },
+        { path: '.kanso/todos', files: 0, todos: 0, kanso: 0, convert: 0 }
+      ],
+      truncated: false
+    }
+  },
+  'projects.connect': ({ name }) => ({ project: info(String(name)), read: { read: 0, problems: [] }, written: 0 }),
+  'projects.disconnect': ({ name }) => info(String(name)),
+  'projects.convert': () => ({ sent: true, files: 2 })
+}
+
 const quiet = { dispose: () => undefined }
 Object.assign(globalThis, {
   orca: {
@@ -112,7 +147,7 @@ Object.assign(globalThis, {
       set: async (key: string, value: unknown) => void (settings[key] = value),
       onDidChange: () => quiet
     },
-    plugin: { request: async (name: string) => structuredClone(requests[name] ?? null) },
+    plugin: { request: async (name: string, input: Record<string, unknown> = {}) => structuredClone(replies[name] ? await replies[name](input) : (requests[name] ?? null)) },
     shell: { openExternal: async () => undefined },
     document: { get: async () => '' }
   }
