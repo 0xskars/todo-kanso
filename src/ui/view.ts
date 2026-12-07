@@ -779,12 +779,17 @@ export function connectProjectFor(projects: readonly Project[], opened: string |
   return (name && projects.find((p) => p.name.toLowerCase() === name)) || null
 }
 
-/** The project's linked repo, else the open repo named like it. */
-export function connectRepoFor(p: Project | null, repos: readonly string[] | null): string | null {
-  if (!p) return null
-  const name = p.name.toLowerCase()
-  return p.repo ?? repos?.find((r) => repoLabel(r).toLowerCase() === name || r.toLowerCase() === name) ?? null
+/** The repo the page opens on: the opened-for or focused project's linked repo, else none. */
+export const connectRepoFor = (p: Project | null): string | null => p?.repo ?? null
+
+/** The project for the chosen repo: the one linked to it, else the opened-for one when it has no repo yet; null means a new project named after the repo. */
+export function connectProjectPick(projects: readonly Project[], repo: string | null, opened: Project | null): Project | null {
+  const linked = repo ? projects.find((p) => p.repo?.toLowerCase() === repo.toLowerCase()) : undefined
+  return linked ?? (opened && !opened.repo ? opened : null)
 }
+
+/** The name a new project for the repo gets. */
+export const connectNewName = (repo: string): string => repoLabel(repo)
 
 /** The project's own folder in that repo, else the best suggestion with to-dos, else the default; null while scanning. */
 export function connectFolderFor(p: Project | null, repo: string | null, suggestions: readonly FolderSuggestion[] | null): string | null {
@@ -849,6 +854,10 @@ export type ConnectView = {
   repos: readonly string[] | null
   folder: string | null
   suggestions: readonly FolderSuggestion[] | null
+  /** Why the folder scan failed; the row offers Retry. */
+  scanError: string | null
+  /** The project Connect creates when none is picked: the repo's label. */
+  newProject: string | null
   otherField: boolean
   menu: { name: string; active: number } | null
   running: readonly RunningAgent[] | null
@@ -858,10 +867,10 @@ export type ConnectView = {
   note: SendNote | null
 }
 
-const stepHtml = (name: string, hint: string, control: string): string =>
-  `<div class="setting connect-step"><span class="setting-text"><span class="setting-name">${name}</span><span class="setting-hint">${esc(hint)}</span></span><span class="connect-control">${control}</span></div>`
+const stepHtml = (name: string, hint: string, control: string, error = false): string =>
+  `<div class="setting connect-step"><span class="setting-text"><span class="setting-name">${name}</span><span class="setting-hint${error ? ' is-error' : ''}"${error ? ' role="alert"' : ''}>${esc(hint)}</span></span><span class="connect-control">${control}</span></div>`
 
-/** One line on what a connected folder is, then Project, Repo and Folder, then Connect and Let an agent set it up; after Connect, what it read, files to convert and Done. */
+/** One line on what a connected folder is, then Repo, Folder and Project, then Connect and Let an agent set it up; after Connect, what it read, files to convert and Done. */
 export function connectPageHtml(v: ConnectView, nav: string): string {
   const lead = `<p class="connect-lead">Each <code>.md</code> file in the folder is one to-do; Todo Kanso keeps them in sync. <button class="link-btn" type="button" data-action="guide-files">How it works</button></p>`
   const note = v.note ? `<p class="send-note${v.note.error ? ' is-error' : ''}${v.note.leaving ? ' is-leaving' : ''}" role="status">${esc(v.note.text)}</p>` : ''
@@ -875,12 +884,9 @@ export function connectPageHtml(v: ConnectView, nav: string): string {
   const open = (name: string): boolean => v.menu?.name === name
   const active = (name: string): number => (v.menu?.name === name ? v.menu.active : -1)
   const p = v.project
-  const project = v.naming
-    ? '<input id="c-new" class="proj-input" placeholder="Project name" maxlength="60" autocomplete="off" spellcheck="false" aria-label="New project name" />'
-    : menuHtml(CONNECT_PROJECT, p ? esc(p.name) : 'Choose a project', connectProjectItems(v.projects), p?.name ?? '', open(CONNECT_PROJECT), active(CONNECT_PROJECT), 'connect-pick', 'Project')
   const repo = menuHtml(
     CONNECT_REPO,
-    v.repo ? esc(repoLabel(v.repo)) : 'Choose',
+    v.repo ? esc(repoLabel(v.repo)) : 'Choose a repo',
     connectRepoItems(v.repos ?? [], p, v.projects),
     v.repo ?? '',
     open(CONNECT_REPO),
@@ -889,30 +895,46 @@ export function connectPageHtml(v: ConnectView, nav: string): string {
     'Repo',
     v.repos === null ? 'Loading…' : 'No repos open in Orca'
   )
-  const scanning = Boolean(v.repo) && v.suggestions === null
-  const folder = v.otherField
-    ? `<input id="c-folder" class="proj-input" value="${esc(v.folder ?? TODO_DIR)}" maxlength="200" autocomplete="off" spellcheck="false" aria-label="Folder" />`
+  const scanning = Boolean(v.repo) && v.suggestions === null && !v.scanError
+  // No repo: a disabled Folder; a failed scan: its message and Retry.
+  const folder = !v.repo
+    ? `<div class="menu connect-pick" data-menu="${CONNECT_FOLDER}"><button class="menu-button" type="button" disabled aria-label="Folder"><span class="menu-button-label">Choose a repo first</span>${CHEVRON_ICON}</button></div>`
+    : v.scanError && !v.folder
+      ? `<button class="text-btn connect-retry" type="button" data-action="connect-retry">Retry</button>`
+      : v.otherField
+        ? `<input id="c-folder" class="proj-input" value="${esc(v.folder ?? TODO_DIR)}" maxlength="200" autocomplete="off" spellcheck="false" aria-label="Folder" />`
+        : menuHtml(
+            CONNECT_FOLDER,
+            v.folder ? esc(v.folder) : scanning ? 'Scanning…' : 'Choose',
+            connectFolderItems(v.suggestions ?? (v.scanError ? [] : null), v.folder, p, v.repo, v.projects),
+            v.folder ?? '',
+            open(CONNECT_FOLDER),
+            active(CONNECT_FOLDER),
+            'connect-pick',
+            'Folder',
+            'Scanning…'
+          )
+  const project = v.naming
+    ? '<input id="c-new" class="proj-input" placeholder="Project name" maxlength="60" autocomplete="off" spellcheck="false" aria-label="New project name" />'
     : menuHtml(
-        CONNECT_FOLDER,
-        v.folder ? esc(v.folder) : scanning ? 'Scanning…' : 'Choose',
-        connectFolderItems(v.suggestions, v.folder, p, v.repo, v.projects),
-        v.folder ?? '',
-        open(CONNECT_FOLDER),
-        active(CONNECT_FOLDER),
+        CONNECT_PROJECT,
+        p ? esc(p.name) : v.newProject ? `New project: ${esc(v.newProject)}` : 'Choose a project',
+        connectProjectItems(v.projects),
+        p?.name ?? '',
+        open(CONNECT_PROJECT),
+        active(CONNECT_PROJECT),
         'connect-pick',
-        'Folder',
-        v.repo ? 'Scanning…' : 'Choose a repo first'
+        'Project'
       )
-  const found = v.suggestions?.find((s) => s.path === v.folder)
-  const own = Boolean(p?.folder && p.folder === v.folder && v.repo && p.repo?.toLowerCase() === v.repo.toLowerCase())
-  const folderText = !v.repo ? 'Inside the repo.' : own ? 'Connected' : scanning ? 'Scanning…' : found ? folderHint(found) : v.folder ? 'Empty — new folder' : ''
-  const repoText = p && v.repo && p.repo?.toLowerCase() !== v.repo.toLowerCase() ? `Links it to ${p.name}.` : 'Open in Orca.'
-  const ready = Boolean(p && v.repo && v.folder) && !v.busy
+  const folderText = v.repo && v.scanError ? v.scanError : 'Each .md file here is one to-do.'
+  const ready = Boolean((p || v.newProject) && v.repo && v.folder) && !v.busy
   const go = `<button class="start-btn connect-go" type="button" data-action="connect-go"${ready ? '' : ' disabled'}>${v.busy === 'connect' ? 'Connecting…' : 'Connect'}</button>`
   const agents = connectAgentItems(v.running ?? [])
-  const agent = menuHtml(CONNECT_AGENT, `${SEND_ICON}${v.busy === 'setup' ? 'Sending…' : 'Let an agent set it up'}`, agents, '', open(CONNECT_AGENT), active(CONNECT_AGENT), 'send-pick connect-agent', 'Let an agent set it up')
+  const agent = ready || v.busy === 'setup'
+    ? menuHtml(CONNECT_AGENT, `${SEND_ICON}${v.busy === 'setup' ? 'Sending…' : 'Let an agent set it up'}`, agents, '', open(CONNECT_AGENT), active(CONNECT_AGENT), 'send-pick connect-agent', 'Let an agent set it up')
+    : `<div class="menu send-pick connect-agent" data-menu="${CONNECT_AGENT}"><button class="menu-button" type="button" disabled aria-label="Let an agent set it up"><span class="menu-button-label">${SEND_ICON}Let an agent set it up</span>${CHEVRON_ICON}</button></div>`
   return `${head}
-<div class="settings connect-steps">${stepHtml('Project', 'Its to-dos become the files.', project)}${stepHtml('Repo', repoText, repo)}${stepHtml('Folder', folderText, folder)}</div>
+<div class="settings connect-steps">${stepHtml('Repo', 'Open in Orca.', repo)}${stepHtml('Folder', folderText, folder, Boolean(v.repo && v.scanError))}${stepHtml('Project', 'Where its to-dos show in Kanso.', project)}</div>
 <div class="connect-actions">${go}${agent}</div>${note}`
 }
 

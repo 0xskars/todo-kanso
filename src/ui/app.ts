@@ -86,7 +86,9 @@ import {
   connectFolderItems,
   connectPageHtml,
   connectProjectFor,
+  connectNewName,
   connectProjectItems,
+  connectProjectPick,
   connectRepoFor,
   connectRepoItems,
   detailsFileHtml,
@@ -346,6 +348,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let repoMenu = false
   /** The Connect page: the picks (null for the prefill), its inline fields, the request running and what Connect read. */
   let connectPage: {
+    /** The project the page was opened for (or the focused one). */
+    opened: string | null
     project: string | null
     naming: boolean
     repo: string | null
@@ -354,8 +358,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     busy: 'connect' | 'setup' | null
     result: { read: RefreshSummary; written: number } | null
   } | null = null
-  /** The folder scan of one project in one repo; null while scanning. */
-  let folderScan: { key: string; list: FolderSuggestion[] | null } | null = null
+  /** The folder scan of one repo (for one project); `list` null while scanning, `error` once it failed. */
+  let folderScan: { key: string; list: FolderSuggestion[] | null; error: string | null } | null = null
   /** The Guide section to scroll to once it shows. */
   let guideSection: string | null = null
   /** The open to-do's file, once known; null for one kept only in Kanso. */
@@ -546,19 +550,24 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     paint(element('#p-add', detailsView), newProjectHtml(adding))
   }
 
-  /** The Connect page's project, repo and folder: the picks, else the prefill; `list` is the folder scan, null while scanning. */
-  function connectPicks(): { p: Project | null; repo: string | null; folder: string | null; list: FolderSuggestion[] | null } {
+  /** The Connect page's repo, folder and project: the picks, else the prefill; `list` is the folder scan, null while scanning; `name` is the new project Connect creates when `p` is null. */
+  function connectPicks(): { p: Project | null; name: string | null; repo: string | null; folder: string | null; list: FolderSuggestion[] | null; error: string | null } {
     const c = connectPage
-    const p = projects.find((r) => r.name.toLowerCase() === c?.project?.toLowerCase()) ?? null
-    const repo = c?.repo ?? connectRepoFor(p, repos)
-    const list = p && repo && folderScan?.key === `${p.name.toLowerCase()}\n${repo}` ? folderScan.list : null
-    return { p, repo, folder: c?.folder ?? connectFolderFor(p, repo, list), list }
+    const byName = (name: string | null | undefined): Project | null => (name ? (projects.find((r) => r.name.toLowerCase() === name.toLowerCase()) ?? null) : null)
+    const opened = byName(c?.opened)
+    const repo = c?.repo ?? connectRepoFor(opened)
+    const p = byName(c?.project) ?? connectProjectPick(projects, repo, opened)
+    const scan = repo && folderScan?.key === scanKey(repo, p) ? folderScan : null
+    const list = scan?.list ?? null
+    return { p, name: !p && repo ? connectNewName(repo) : null, repo, folder: c?.folder ?? connectFolderFor(p, repo, list), list, error: scan?.error ?? null }
   }
+
+  const scanKey = (repo: string, p: Project | null): string => `${p?.name.toLowerCase() ?? ''}\n${repo}`
 
   function connectHtml(nav: string): string {
     const c = connectPage
-    const { p, repo, folder, list } = connectPicks()
-    if (p && repo && list === null) scanFolders(p, repo)
+    const { p, name, repo, folder, list, error } = connectPicks()
+    if (repo && list === null && !error) scanFolders(p, repo)
     const key = p?.name.toLowerCase() ?? null
     const convert =
       key && problemsOpen === key
@@ -573,6 +582,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         repos,
         folder,
         suggestions: list,
+        scanError: error,
+        newProject: name,
         otherField: c?.otherField ?? false,
         menu: menu?.name.startsWith('connect-') ? menu : null,
         running,
@@ -587,7 +598,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   /** The page as opened for `project`, else for the focused one. */
   const freshConnect = (project: string | null): NonNullable<typeof connectPage> => ({
-    project: connectProjectFor(projects, project, ui.scope)?.name ?? null,
+    opened: connectProjectFor(projects, project, ui.scope)?.name ?? null,
+    project: null,
     naming: false,
     repo: null,
     folder: null,
@@ -851,25 +863,32 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** Project records with their folder status. */
   const infos = (): ProjectInfo[] => projectInfos(projects, todos).map((p) => ({ ...p, sync: statuses[p.name.toLowerCase()] ?? null }))
 
-  /** Scans the repo for folders that hold to-dos, once per project and repo. */
-  function scanFolders(p: Project, repo: string): void {
-    const key = `${p.name.toLowerCase()}\n${repo}`
+  /** Scans the repo for folders that hold to-dos, once per repo and project; it always ends in suggestions or an error (15 s at most). */
+  function scanFolders(p: Project | null, repo: string): void {
+    const key = scanKey(repo, p)
     if (folderScan?.key === key) return
-    folderScan = { key, list: null }
-    orca.plugin.request('projects.folders', { name: p.name, repo }).then(
-      (result) => {
-        if (folderScan?.key !== key) return
-        folderScan = { key, list: parseSuggestions(fieldsOf(result).suggestions) }
+    folderScan = { key, list: null, error: null }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Scanning the repo took too long.')), 15_000)
+    })
+    Promise.race([orca.plugin.request('projects.folders', { repo, ...(p ? { name: p.name } : {}) }), timeout])
+      .then(
+        (result) => {
+          if (folderScan?.key !== key) return
+          folderScan = { key, list: parseSuggestions(fieldsOf(result).suggestions), error: null }
+        },
+        (error: unknown) => {
+          if (folderScan?.key !== key) return
+          folderScan = { key, list: null, error: error instanceof Error && error.message ? error.message : 'Could not scan the repo.' }
+        }
+      )
+      .finally(() => {
+        clearTimeout(timer)
         render()
-      },
-      (error: unknown) => {
-        if (folderScan?.key !== key) return
-        folderScan = { key, list: [] }
-        showError(error instanceof Error ? error.message : 'Could not scan the repository.')
-        render()
-      }
-    )
+      })
   }
+
 
   /** A pick on the Connect page; New project… and Other folder… open their field. */
   function pickConnect(name: string, value: string): void {
@@ -884,7 +903,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       field?.select()
       return
     }
-    if (name === CONNECT_PROJECT) connectPage = { ...c, project: value, repo: null, folder: null }
+    if (name === CONNECT_PROJECT) connectPage = { ...c, project: value }
     else if (name === CONNECT_REPO) connectPage = { ...c, repo: value, folder: null }
     else connectPage = { ...c, folder: value }
     render()
@@ -895,9 +914,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   function commitConnectProject(field: HTMLInputElement): void {
     const name = createProject(field.value, randomProjectColor())
     if (!name || !connectPage) return
-    connectPage = { ...connectPage, naming: false, project: name, repo: null, folder: null }
+    connectPage = { ...connectPage, naming: false, project: name }
     render()
-    focusTrigger(CONNECT_REPO)
+    focusTrigger(CONNECT_PROJECT)
   }
 
   /** Enter in Other folder…: a folder inside the repo. */
@@ -913,36 +932,49 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   /** Connect: links the repo, then reads and writes the folder; the page then shows what it read. */
   function connectGo(): void {
-    const { p, repo, folder } = connectPicks()
-    if (!connectPage || connectPage.busy || !p || !repo || !folder) return
-    const owner = folderOwner(projects, repo, folder, p)
+    const { p, name, repo, folder } = connectPicks()
+    if (!connectPage || connectPage.busy || !repo || !folder || !(p || name)) return
+    const owner = folderOwner(projects, repo, folder, p ?? undefined)
     if (owner) return showError(`${folder} is already connected to ${owner.name}.`)
     connectPage = { ...connectPage, busy: 'connect' }
     render()
-    orca.plugin.request('projects.connect', { name: p.name, repo, folder }).then(
-      (result) => connected(p, result),
-      (error: unknown) => connectFailed(error instanceof Error ? error.message : 'Could not connect the folder.')
-    )
+    connectProject(p, name, repo)
+      .then((target) => orca.plugin.request('projects.connect', { name: target.name, repo, folder }).then((result) => connected(target, result)))
+      .catch((error: unknown) => connectFailed(error instanceof Error ? error.message : 'Could not connect the folder.'))
+  }
+
+  /** The picked project, else the new one named after the repo, created with it first. */
+  async function connectProject(p: Project | null, name: string | null, repo: string): Promise<Project> {
+    if (p) return p
+    const checked = checkProjectName(projects, name ?? '')
+    if (typeof checked === 'string') throw new Error(`${checked[0].toUpperCase()}${checked.slice(1)}.`)
+    const color = randomProjectColor()
+    await orca.plugin.request('projects.add', { name: checked.name, repo, color })
+    const made: Project = { name: checked.name, color, repo, folder: null, createdAt: Date.now() }
+    projects = [...projects, made]
+    if (connectPage) connectPage = { ...connectPage, project: made.name }
+    return made
   }
 
   /** Let an agent set it up: connects like Connect, then pastes the setup prompt into the agent. */
   function setup(terminalId: string): void {
-    const { p, repo, folder } = connectPicks()
+    const { p, name, repo, folder } = connectPicks()
     if (!connectPage || connectPage.busy) return render()
-    if (!p) {
-      showError('Choose a project first.')
+    if (!repo || !folder || !(p || name)) {
+      showError('Choose a repo and a folder first.')
       return render()
     }
     const agent = agentName(running?.find((a) => a.terminalId === terminalId)?.agent ?? null)
     connectPage = { ...connectPage, busy: 'setup' }
     render()
-    orca.plugin.request('projects.setup', { name: p.name, ...(repo ? { repo } : {}), ...(folder ? { folder } : {}), terminalId }).then(
-      (result) => {
-        connected(p, result)
-        say(`Sent to ${agent}`, false)
-      },
-      (error: unknown) => connectFailed(error instanceof Error ? error.message : `Could not send to ${agent}.`)
-    )
+    connectProject(p, name, repo)
+      .then((target) =>
+        orca.plugin.request('projects.setup', { name: target.name, repo, folder, terminalId }).then((result) => {
+          connected(target, result)
+          say(`Sent to ${agent}`, false)
+        })
+      )
+      .catch((error: unknown) => connectFailed(error instanceof Error ? error.message : `Could not send to ${agent}.`))
   }
 
   function connected(p: Project, result: unknown): void {
@@ -962,13 +994,14 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   /** Copy prompt: the setup prompt the agent would get. */
   function copySetup(): void {
-    const { p, repo, folder } = connectPicks()
-    if (!p || !repo) {
-      showError('Choose a project and a repo first.')
+    const { p, name, repo, folder } = connectPicks()
+    const project = p?.name ?? name
+    if (!project || !repo) {
+      showError('Choose a repo first.')
       return render()
     }
     render()
-    void copyText(setupBrief({ repo, folder: folder ?? TODO_DIR, project: p.name })).then((ok) => say(ok ? 'Prompt copied' : 'Could not copy the prompt.', !ok))
+    void copyText(setupBrief({ repo, folder: folder ?? TODO_DIR, project })).then((ok) => say(ok ? 'Prompt copied' : 'Could not copy the prompt.', !ok))
   }
 
   /** Back to In Kanso; no files are deleted. */
@@ -1790,6 +1823,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         break
       case 'connect-go':
         connectGo()
+        break
+      case 'connect-retry':
+        folderScan = null
+        render()
         break
       case 'connect-done':
         closeDetails()

@@ -39,6 +39,7 @@ import {
   connectPageHtml,
   connectProjectFor,
   connectProjectItems,
+  connectProjectPick,
   connectRepoFor,
   connectRepoItems,
   connectResultLine,
@@ -639,10 +640,12 @@ test('connect: the page opens on the given project, else the focused one; repo a
   assert.equal(connectProjectFor([web, api], null, 'all'), null)
   assert.equal(connectProjectFor([web], 'gone', 'all'), null)
 
-  assert.equal(connectRepoFor(api, ['/r/web']), '/r/api', 'its linked repo')
-  assert.equal(connectRepoFor(web, ['/r/api', '/r/Web']), '/r/Web', 'else the one named like it')
-  assert.equal(connectRepoFor(web, ['/r/api']), null)
-  assert.equal(connectRepoFor(null, ['/r/web']), null)
+  assert.equal(connectRepoFor(api), '/r/api', 'its linked repo')
+  assert.equal(connectRepoFor(web), null, 'none yet: Choose a repo')
+  assert.equal(connectRepoFor(null), null)
+  assert.equal(connectProjectPick([web, api], '/r/API', web)?.name, 'Api', 'the project linked to the repo')
+  assert.equal(connectProjectPick([web, api], '/r/new', web)?.name, 'Web', 'else the opened one without a repo')
+  assert.equal(connectProjectPick([web, api], '/r/new', api), null, 'else a new project')
 
   const found = [suggestion('notes', 3, 0, 3), suggestion('todos', 12, 12)]
   assert.equal(connectFolderFor(api, '/r/api', null), 'agent/todos', 'its own folder, even while scanning')
@@ -684,6 +687,8 @@ const connectView = (over: Partial<ConnectView> = {}): ConnectView => {
     repos: ['/r/web'],
     folder: 'agent/todos',
     suggestions: [suggestion('agent/todos', 12, 12)],
+    scanError: null,
+    newProject: null,
     otherField: false,
     menu: null,
     running: null,
@@ -699,28 +704,46 @@ test('connect page: a line on how it works, three prefilled rows with hints, Con
   const html = connectPageHtml(connectView(), '<nav></nav>')
   assert.match(html, /<h1 class="page-title">Connect a folder<\/h1>/)
   assert.match(html, /Each <code>\.md<\/code> file in the folder is one to-do; Todo Kanso keeps them in sync\. <button class="link-btn" type="button" data-action="guide-files">How it works<\/button>/)
-  assert.deepEqual([...html.matchAll(/<span class="setting-name">([^<]+)<\/span>/g)].map((m) => m[1]), ['Project', 'Repo', 'Folder'])
+  assert.deepEqual([...html.matchAll(/<span class="setting-name">([^<]+)<\/span>/g)].map((m) => m[1]), ['Repo', 'Folder', 'Project'])
   assert.deepEqual([...html.matchAll(/data-menu="(connect-[a-z]+)"><button class="menu-button"[^>]*><span class="menu-button-label">([^<]*)</g)].map((m) => `${m[1]}=${m[2]}`), [
-    'connect-project=Web',
     'connect-repo=web',
     'connect-folder=agent/todos',
+    'connect-project=Web',
     'connect-agent='
   ])
-  assert.match(html, /<span class="setting-name">Folder<\/span><span class="setting-hint">12 to-dos<\/span>/)
+  assert.match(html, /<span class="setting-name">Repo<\/span><span class="setting-hint">Open in Orca\.<\/span>/)
+  assert.match(html, /<span class="setting-name">Folder<\/span><span class="setting-hint">Each \.md file here is one to-do\.<\/span>/)
+  assert.match(html, /<span class="setting-name">Project<\/span><span class="setting-hint">Where its to-dos show in Kanso\.<\/span>/)
   assert.match(html, /<button class="start-btn connect-go" type="button" data-action="connect-go">Connect<\/button>/)
   assert.match(html, /Let an agent set it up<\/span>/)
   assert.ok(!html.includes('<select'), 'custom menus only')
 
   const scanning = connectPageHtml(connectView({ folder: null, suggestions: null }), '')
-  assert.match(scanning, /<span class="setting-hint">Scanning…<\/span>/)
   assert.match(scanning, /menu-button-label">Scanning…</)
   assert.match(scanning, /data-action="connect-go" disabled>/, 'nothing to connect yet')
-  assert.match(connectPageHtml(connectView({ folder: '.kanso/todos', suggestions: [] }), ''), /setting-hint">Empty — new folder</)
-  assert.match(connectPageHtml(connectView({ repo: '/r/api' }), ''), /setting-hint">Links it to Web\.</)
   assert.match(connectPageHtml(connectView({ busy: 'connect' }), ''), /data-action="connect-go" disabled>Connecting…</)
   assert.match(connectPageHtml(connectView({ naming: true }), ''), /<input id="c-new"[^>]*placeholder="Project name"/)
   assert.match(connectPageHtml(connectView({ otherField: true }), ''), /<input id="c-folder"[^>]*value="agent\/todos"/)
-  assert.match(connectPageHtml(connectView({ project: null, folder: null, repo: null, suggestions: null }), ''), /menu-button-label">Choose<.*setting-hint">Inside the repo\.</s)
+})
+
+test('connect page: no repo disables Folder and Connect; a repo with no project offers New project: <repo>', () => {
+  const none = connectPageHtml(connectView({ project: null, folder: null, repo: null, suggestions: null }), '')
+  assert.match(none, /data-menu="connect-repo"><button[^>]*><span class="menu-button-label">Choose a repo</)
+  assert.match(none, /data-menu="connect-folder"><button class="menu-button" type="button" disabled[^>]*><span class="menu-button-label">Choose a repo first</)
+  assert.match(none, /data-action="connect-go" disabled>/)
+  assert.match(none, /data-menu="connect-agent"><button class="menu-button" type="button" disabled/)
+  const fresh = connectPageHtml(connectView({ project: null, newProject: 'api', repo: '/r/api' }), '')
+  assert.match(fresh, /data-menu="connect-project"><button[^>]*><span class="menu-button-label">New project: api</)
+  assert.match(fresh, /data-action="connect-go">Connect</, 'a new project still connects')
+  assert.match(connectPageHtml(connectView({ folder: null }), ''), /data-action="connect-go" disabled>/, 'no folder, no Connect')
+})
+
+test('connect page: a failed scan shows its message and Retry, not Scanning…', () => {
+  const html = connectPageHtml(connectView({ folder: null, suggestions: null, scanError: 'Repo is not open on this computer.' }), '')
+  assert.match(html, /<span class="setting-name">Folder<\/span><span class="setting-hint is-error" role="alert">Repo is not open on this computer\.<\/span>/)
+  assert.match(html, /<button class="text-btn connect-retry" type="button" data-action="connect-retry">Retry<\/button>/)
+  assert.ok(!html.includes('Scanning…'))
+  assert.match(html, /data-action="connect-go" disabled>/)
 })
 
 test('header: the folder and Guide buttons always render; Open large and the theme toggle are the ones marked to give way', () => {
@@ -731,9 +754,7 @@ test('header: the folder and Guide buttons always render; Open large and the the
   assert.match(html, /class="icon-btn theme-btn" type="button" data-action="theme"/)
 })
 
-test('connect page: the project’s own folder reads Connected; no project means Choose a project and no Connect', () => {
-  const web = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: 'agent/todos', createdAt: 0, open: 0, total: 0, sync: null }
-  assert.match(connectPageHtml(connectView({ project: web }), ''), /<span class="setting-name">Folder<\/span><span class="setting-hint">Connected<\/span>/)
+test('connect page: no project and no repo name means Choose a project and no Connect', () => {
   const none = connectPageHtml(connectView({ project: null }), '')
   assert.match(none, /data-menu="connect-project"><button[^>]*><span class="menu-button-label">Choose a project</)
   assert.match(none, /data-action="connect-go" disabled>/)
