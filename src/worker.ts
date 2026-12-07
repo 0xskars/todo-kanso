@@ -57,6 +57,7 @@ import {
   type Project,
   type ProjectInfo
 } from './projects'
+import { readdir } from 'node:fs/promises'
 import { ensureFile, isMainCheckout, listMarkdown, readText, removeFile, scanTree, writeAtomic } from './filesync'
 import { rankFolders } from './folders'
 import { convertBrief } from './convert'
@@ -64,7 +65,9 @@ import {
   dropSynced,
   FILES_KEY,
   FOLDER_STATUS_KEY,
+  ignoreList,
   isSkippedFile,
+  KANSO_IGNORE,
   mergeFiles,
   MIGRATED_KEY,
   migrateToFolders,
@@ -75,6 +78,7 @@ import {
   planWrites,
   renameSynced,
   resolveFolders,
+  serializeTodo,
   shouldWrite,
   TODO_DIR,
   todoPath,
@@ -85,8 +89,18 @@ import {
   type RefreshSummary,
   type Synced
 } from './todofile'
+import { kebabName, parseTodoTxt } from './todotxt'
 
 export const STATUS_ITEM = 'open-count'
+/** Storage key of each imported todo.txt's content hash, by absolute path. */
+const IMPORTED_KEY = 'folders.imported'
+
+/** FNV-1a of `text`. */
+function textHash(text: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0
+  return hash.toString(16).padStart(8, '0')
+}
 
 const FILTERS: readonly string[] = ['active', 'backlog', 'done', 'all'] satisfies Filter[]
 const PRIORITY_FILTERS: readonly string[] = ['any', 'high', 'med', 'low', 'none'] satisfies PriorityFilter[]
@@ -281,7 +295,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const other = folderOwner(projects, repo, folder, project)
     if (other) throw invalid(`${repo}/${folder} is already connected to ${other.name}`)
     const { dir } = placeIn(project, repo, folder, list)
-    return listMarkdown(dir).catch((error: unknown) => {
+    return listFolder(dir).catch((error: unknown) => {
       if ((error as { code?: string } | null)?.code === 'ENOTDIR') throw invalid(`${folder} is a file, not a folder`)
       throw error
     })
@@ -694,6 +708,48 @@ export default function activate(orca: OrcaWorkerApi): void {
   const loadSynced = async (): Promise<Synced> => parseSynced(await orca.storage.get(FILES_KEY))
   const loadStatus = async (): Promise<FolderStatuses> => parseFolderStatuses(await orca.storage.get(FOLDER_STATUS_KEY))
 
+  const loadImported = async (): Promise<Record<string, string>> => {
+    const value = await orca.storage.get(IMPORTED_KEY)
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).filter((e): e is [string, string] => typeof e[1] === 'string'))
+      : {}
+  }
+
+  /** The `.md` names in `dir` its `.kansoignore` does not list, or null when it does not exist. */
+  const listFolder = async (dir: string): Promise<string[] | null> => {
+    const names = await listMarkdown(dir)
+    if (names === null) return null
+    const ignored = ignoreList(await readText(`${dir}/${KANSO_IGNORE}`))
+    return names.filter((name) => !ignored(name))
+  }
+
+  /** todo.txt (any case) in the folder and at the repo root, with a done.txt beside it, as absolute paths. */
+  const todoTxtFiles = async (folder: { root: string; dir: string }): Promise<string[]> => {
+    const found: string[] = []
+    for (const dir of new Set([folder.dir, folder.root.replace(/[\\/]+$/, '')])) {
+      const names = await readdir(dir).catch(() => [])
+      const todo = names.find((n) => n.toLowerCase() === 'todo.txt')
+      if (!todo) continue
+      found.push(`${dir}/${todo}`)
+      const done = names.find((n) => n.toLowerCase() === 'done.txt')
+      if (done) found.push(`${dir}/${done}`)
+    }
+    return found
+  }
+
+  /** The folder's todo.txt files whose content changed since they were imported, repo-relative, with their task count. */
+  const importsOf = async (folder: { root: string; dir: string }, imported: Record<string, string>): Promise<{ file: string; tasks: number }[]> => {
+    const root = folder.root.replace(/[\\/]+$/, '')
+    const list: { file: string; tasks: number }[] = []
+    for (const path of await todoTxtFiles(folder)) {
+      const text = await readText(path)
+      if (text === null || imported[path] === textHash(text)) continue
+      const tasks = parseTodoTxt(text).length
+      if (tasks) list.push({ file: path.slice(root.length + 1), tasks })
+    }
+    return list
+  }
+
   /** Whether `path` is a file directly in `dir`. */
   const inDir = (path: string, dir: string): boolean => path.startsWith(`${dir}/`) && !path.slice(dir.length + 1).includes('/')
   const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
@@ -759,7 +815,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     for (const [key, folder] of map) {
       if (only !== undefined && key !== only) continue
       try {
-        const names = await listMarkdown(folder.dir)
+        const names = await listFolder(folder.dir)
         // A folder that held synced files and is gone pauses writes; a new one is created on its first write.
         if (names === null && Object.entries(synced).some(([path, rec]) => rec.project === key && inDir(path, folder.dir))) gone.add(key)
         else live.add(key)
@@ -798,6 +854,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     await orca.storage.set(FILES_KEY, next)
 
     const before = await loadStatus()
+    const imported = await loadImported()
     const status: FolderStatuses = {}
     const at = Date.now()
     for (const p of await loadProjects()) {
@@ -811,10 +868,12 @@ export default function activate(orca: OrcaWorkerApi): void {
       const folder = map.get(key)
       const problems = [...(read.get(key) ?? prev?.problems ?? [])]
       for (const r of refused.get(key) ?? []) if (!problems.some((q) => q.file === r.file)) problems.push(r)
+      const imports = folder ? await importsOf(folder, imported).catch(() => []) : []
       status[key] = {
         state: !folder ? 'no-repo' : gone.has(key) ? 'no-folder' : 'ok',
         files: folder ? Object.entries(next).filter(([path, rec]) => rec.project === key && inDir(path, folder.dir)).length : (prev?.files ?? 0),
         problems,
+        ...(imports.length ? { imports } : {}),
         at
       }
     }
@@ -830,7 +889,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     for (const [key, folder] of map) {
       if (only !== undefined && key !== only) continue
       try {
-        const names = await listMarkdown(folder.dir)
+        const names = await listFolder(folder.dir)
         // A missing folder is skipped, never read as every file deleted.
         if (names === null) continue
         for (const name of names) {
@@ -931,6 +990,52 @@ export default function activate(orca: OrcaWorkerApi): void {
     const failed = errors.length ? `; ${errors.length} file(s) not read: ${[...groups].map(([name, list]) => `${name}: ${list.join(', ')}`).join('; ')}` : ''
     return `Todo Kanso: ${added} added, ${updated} updated, ${removed} removed${failed}`
   })
+
+  // Writes one new .md per task of a listed todo.txt into the project's folder, never touching the .txt, then reads the folder.
+  orca.panels.handle('projects.importTodoTxt', (input) =>
+    serial(async () => {
+      await migrate()
+      const projects = await loadProjects()
+      const project = projectIn(projects, input)
+      if (!isConnected(project)) throw invalid(`${project.name} is not connected to a folder`)
+      const { file } = fields(input)
+      if (typeof file !== 'string' || !file.trim()) throw invalid('file must be a todo.txt from the project status imports')
+      const key = project.name.toLowerCase()
+      const map = resolveFolders(projects, await checkouts())
+      const folder = map.get(key)
+      if (!folder) throw invalid(`${project.repo} is not open on this computer in Orca`)
+      const imported = await loadImported()
+      if (!(await importsOf(folder, imported)).some((i) => i.file === file.trim())) throw invalid(`${file.trim()} is not a todo.txt to import; see projects.list`)
+      await flush()
+      const path = `${folder.root.replace(/[\\/]+$/, '')}/${file.trim()}`
+      const text = (await readText(path)) ?? ''
+      const allDone = /(^|\/)done\.txt$/i.test(path)
+      const taken = new Set((await readdir(folder.dir).catch(() => [])).map((n) => n.toLowerCase()))
+      const now = Date.now()
+      for (const task of parseTodoTxt(text)) {
+        const base = kebabName(task.title)
+        let name = `${base}.md`
+        for (let n = 2; taken.has(name); n++) name = `${base}-${n}.md`
+        taken.add(name)
+        const done = allDone || task.status === 'done'
+        const todo = {
+          ...task,
+          id: '',
+          ref: '',
+          status: done ? ('done' as const) : task.status,
+          description: '',
+          notes: `Source: ${file.trim()}`,
+          createdAt: task.createdAt || now,
+          updatedAt: now,
+          doneAt: done ? (task.doneAt ?? now) : null
+        }
+        await ensureFile(`${folder.dir}/${name}`, serializeTodo(todo))
+      }
+      await orca.storage.set(IMPORTED_KEY, { ...imported, [path]: textHash(text) })
+      const { summary, written } = await readFolders(map, key)
+      return { project: (await infos([project], await load()))[0], read: summary, written }
+    })
+  )
 
   // `ref` such as "WEB-12" (any case) or `id`; `file` is its path when its project is connected to a folder.
   orca.panels.handle('todos.get', async (input) => {
