@@ -34,7 +34,7 @@ import {
   type Todo
 } from '../model'
 import { NOTES_SETTING } from '../notes'
-import { convertBrief } from '../convert'
+import { convertBrief, setupBrief } from '../convert'
 import type { FolderSuggestion } from '../folders'
 import {
   checkProjectName,
@@ -54,7 +54,7 @@ import {
   type Project,
   type ProjectInfo
 } from '../projects'
-import { FOLDER_STATUS_KEY, parseFolderStatuses, type FolderStatuses } from '../todofile'
+import { FOLDER_STATUS_KEY, parseFolderStatuses, TODO_DIR, type FolderStatuses, type RefreshSummary } from '../todofile'
 import { copyText } from './clipboard'
 import { AGENT_BRIEF, guideHtml } from './guide'
 import { continueList, lineEndOffset } from './markdown'
@@ -74,8 +74,22 @@ import {
   footHtml,
   headerHtml,
   CONVERT_MENU,
-  folderEmpty,
-  folderItems,
+  CONNECT_AGENT,
+  CONNECT_FOLDER,
+  CONNECT_PROJECT,
+  CONNECT_REPO,
+  COPY_PROMPT,
+  NEW_PROJECT,
+  OTHER_FOLDER,
+  connectAgentItems,
+  connectFolderFor,
+  connectFolderItems,
+  connectPageHtml,
+  connectProjectFor,
+  connectProjectItems,
+  connectRepoFor,
+  connectRepoItems,
+  detailsFileHtml,
   refreshOf,
   listHtml,
   parentItems,
@@ -199,6 +213,17 @@ function parseSuggestions(value: unknown): FolderSuggestion[] {
   })
 }
 
+/** What a connect read, from its reply; missing counts are 0. */
+function parseSummary(value: unknown): RefreshSummary {
+  const s = fieldsOf(value)
+  const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+  const errors = (Array.isArray(s.errors) ? s.errors : []).flatMap((e: unknown) => {
+    const f = fieldsOf(e)
+    return typeof f.file === 'string' && typeof f.error === 'string' ? [{ file: f.file, error: f.error }] : []
+  })
+  return { added: num(s.added), updated: num(s.updated), removed: num(s.removed), errors }
+}
+
 function parseRunning(value: unknown): RunningAgent[] {
   return (Array.isArray(value) ? value : []).flatMap((item: unknown): RunningAgent[] => {
     const r = fieldsOf(item)
@@ -319,12 +344,23 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let repos: string[] | null = null
   /** Manage projects: the open row menu shows its Repository list. */
   let repoMenu = false
-  /** Manage projects: the open row menu shows its Folder list; `folderList` is the scan of one project's repo, null while scanning. */
-  let folderMenu = false
-  let folderList: { name: string; list: FolderSuggestion[] | null } | null = null
-  /** Lower-case names: the project asked to connect, typing an other folder, or showing its files to convert. */
-  let connecting: { name: string; suggestion: FolderSuggestion } | null = null
-  let folderField: string | null = null
+  /** The Connect page: the picks (null for the prefill), its inline fields, the request running and what Connect read. */
+  let connectPage: {
+    project: string | null
+    naming: boolean
+    repo: string | null
+    folder: string | null
+    otherField: boolean
+    busy: 'connect' | 'setup' | null
+    result: { read: RefreshSummary; written: number } | null
+  } | null = null
+  /** The folder scan of one project in one repo; null while scanning. */
+  let folderScan: { key: string; list: FolderSuggestion[] | null } | null = null
+  /** The Guide section to scroll to once it shows. */
+  let guideSection: string | null = null
+  /** The open to-do's file, once known; null for one kept only in Kanso. */
+  let shownFile: { id: string; path: string | null } | null = null
+  /** The lower-case project showing its files to convert. */
   let problemsOpen: string | null = null
   let convertSending = false
   /** Lower-case names of the project being renamed, showing its palette, or asking to be deleted. */
@@ -354,7 +390,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   }
   const page = (): Page | null => {
     const { kind } = current(history)
-    return kind === 'settings' || kind === 'projects' || kind === 'guide' ? kind : null
+    return kind === 'settings' || kind === 'projects' || kind === 'guide' || kind === 'connect' ? kind : null
   }
 
   const layoutNow = (): Layout => (mode === 'panel' ? ui.layout : ui.tabLayout)
@@ -373,13 +409,19 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       const typed = detailsView.querySelector<HTMLInputElement>('#d-parent-find')?.value ?? ''
       return { items: todo ? parentItems(todos, todo, typed) : [], current: '' }
     }
+    if (name === CONNECT_PROJECT) return { items: connectProjectItems(projects), current: connectPicks().p?.name ?? '' }
+    if (name === CONNECT_REPO) {
+      const { p, repo } = connectPicks()
+      return { items: connectRepoItems(repos ?? [], p, projects), current: repo ?? '' }
+    }
+    if (name === CONNECT_FOLDER) {
+      const { p, repo, folder, list } = connectPicks()
+      return { items: connectFolderItems(list, folder, p, repo, projects), current: folder ?? '' }
+    }
+    if (name === CONNECT_AGENT) return { items: connectAgentItems(running ?? []), current: '' }
     if (name.startsWith('proj:')) {
       const p = projects.find((r) => projectMenu(r.name) === name)
       if (!p) return { items: [], current: '' }
-      if (folderMenu) {
-        const list = folderList?.name === p.name.toLowerCase() ? folderList.list : null
-        return { items: folderItems(p, list, projects), current: `folder:${p.folder ?? ''}`, empty: folderEmpty(p) }
-      }
       return repoMenu ? { items: repoItems(p, repos, projects), current: `repo:${p.repo ?? ''}` } : { items: projectActions(p), current: '' }
     }
     // Project suggestions, narrowed by what is typed.
@@ -407,7 +449,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const refresh = refreshOf(projects, refreshing)
     const shownPage = page()
     const scopeHtml = scopePickerHtml(todos, ui.scope, scopeActive !== null, scopeActive ?? -1, projects)
-    const lit = shownPage === 'guide' ? 'guide' : shownPage ? 'settings' : null
+    const lit = shownPage === 'guide' || shownPage === 'connect' ? shownPage : shownPage ? 'settings' : null
     paint(head, headerHtml(inScope, ui.appearance, searching, scopeHtml, layoutNow(), refresh, lit, mode === 'panel'))
     searchRow.hidden = !searching
     const todo = selected()
@@ -435,37 +477,49 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       list.hidden = asBoard
       if (mode === 'panel' && !detailsView.hidden) return
       paint(tabs, tabsHtml(inScope, ui.filter))
-      paint(list, listHtml(inScope, ui.filter, query, priority, colors, showProject, leaving, marks, ui.subs === 'parent', todos))
+      // A focused project not yet connected offers a folder when it has no to-dos.
+      const focused = ui.scope.startsWith('project:') ? projects.find((p) => `project:${p.name}`.toLowerCase() === ui.scope.toLowerCase()) : undefined
+      const offer = focused && !isConnected(focused) ? focused.name : null
+      paint(list, listHtml(inScope, ui.filter, query, priority, colors, showProject, leaving, marks, ui.subs === 'parent', todos, offer))
       const footer = asBoard ? '' : footHtml(inScope.filter((t) => t.status === 'done').length, confirmingClear)
       paint(foot, footer)
       foot.hidden = footer === ''
     }
   }
 
-  /** Settings and the Guide change in place, so a switch slides and Copy crossfades; Manage projects keeps a rename being typed. */
+  /** Settings, the Guide and Connect change in place, so a switch slides and Copy crossfades; Manage projects and Connect keep a name being typed. */
   function renderPage(kind: Page): void {
-    const fromSettings = kind !== 'settings' && previous(history)?.kind === 'settings'
-    const nav = pageNavHtml(mode, fromSettings)
-    const key = `page:${kind}:${fromSettings}`
+    const before = previous(history)?.kind
+    const from = kind !== 'settings' && before === 'settings' ? 'Settings' : kind === 'connect' && before === 'projects' ? 'Projects' : null
+    const nav = pageNavHtml(mode, from)
+    const key = `page:${kind}:${from}`
     const fresh = detailsView.dataset.id !== key
     if (fresh) detailsView.dataset.id = key
-    if (kind === 'settings' || kind === 'guide') {
+    if (kind === 'settings' || kind === 'guide' || kind === 'connect') {
+      const typing = detailsView.querySelector('#c-new, #c-folder')
+      if (!fresh && typing && document.activeElement === typing) return
       const html =
         kind === 'guide'
           ? guideHtml(nav, copied?.what === 'brief' ? copied.result : null)
-          : settingsHtml({ notes: notesEnabled, projects: projects.length, subs: ui.subs }, nav)
+          : kind === 'connect'
+            ? connectHtml(nav)
+            : settingsHtml({ notes: notesEnabled, projects: projects.length, subs: ui.subs }, nav)
       if (fresh) {
         detailsView.innerHTML = html
         // A long page starts at its top, wherever the view before was scrolled.
-        if (kind === 'guide') for (const el of mode === 'board' ? [detailsView] : [document.scrollingElement, document.getElementById('top')]) el?.scrollTo(0, 0)
+        if (kind === 'guide' && !guideSection) for (const el of mode === 'board' ? [detailsView] : [document.scrollingElement, document.getElementById('top')]) el?.scrollTo(0, 0)
       } else if (drawn.get(detailsView) !== html) morphTo(detailsView, html)
       drawn.set(detailsView, html)
+      if (kind === 'guide' && guideSection) {
+        detailsView.querySelector(`#g-${CSS.escape(guideSection)}`)?.scrollIntoView({ block: 'start', behavior: fresh || reducedMotion.matches ? 'auto' : 'smooth' })
+        guideSection = null
+      }
       return
     }
     if (fresh) detailsView.innerHTML = projectsPageHtml(nav)
     const rows = element('#p-rows', detailsView)
-    const field = rows.querySelector('#p-rename, #p-folder')
-    if (!((renaming || folderField) && field && document.activeElement === field)) {
+    const field = rows.querySelector('#p-rename')
+    if (!(renaming && field && document.activeElement === field)) {
       const open = menu?.name.startsWith('proj:') ? { ...menu, ...menuOf(menu.name) } : null
       const convert = {
         open: true,
@@ -483,8 +537,6 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
           renaming,
           palette: projectPalette,
           confirming: confirmingProject,
-          connecting,
-          folderField,
           problems: problemsOpen,
           convert,
           importing: importFor ? { name: importFor, view: { busy: importFile, note: sendNote } } : null
@@ -494,6 +546,56 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     paint(element('#p-add', detailsView), newProjectHtml(adding))
   }
 
+  /** The Connect page's project, repo and folder: the picks, else the prefill; `list` is the folder scan, null while scanning. */
+  function connectPicks(): { p: Project | null; repo: string | null; folder: string | null; list: FolderSuggestion[] | null } {
+    const c = connectPage
+    const p = projects.find((r) => r.name.toLowerCase() === c?.project?.toLowerCase()) ?? null
+    const repo = c?.repo ?? connectRepoFor(p, repos)
+    const list = p && repo && folderScan?.key === `${p.name.toLowerCase()}\n${repo}` ? folderScan.list : null
+    return { p, repo, folder: c?.folder ?? connectFolderFor(p, repo, list), list }
+  }
+
+  function connectHtml(nav: string): string {
+    const c = connectPage
+    const { p, repo, folder, list } = connectPicks()
+    if (p && repo && list === null) scanFolders(p, repo)
+    const key = p?.name.toLowerCase() ?? null
+    const convert =
+      key && problemsOpen === key
+        ? { open: true, running, active: menu?.name === CONVERT_MENU ? menu.active : null, sending: convertSending, copied: copied?.what === 'convert' ? copied.result : null, note: null }
+        : null
+    return connectPageHtml(
+      {
+        projects,
+        project: p ? (infos().find((i) => i.name === p.name) ?? null) : null,
+        naming: c?.naming ?? false,
+        repo,
+        repos,
+        folder,
+        suggestions: list,
+        otherField: c?.otherField ?? false,
+        menu: menu?.name.startsWith('connect-') ? menu : null,
+        running,
+        busy: c?.busy ?? null,
+        result: c?.result ?? null,
+        convert,
+        note: sendNote
+      },
+      nav
+    )
+  }
+
+  /** The page as opened for `project`, else for the focused one. */
+  const freshConnect = (project: string | null): NonNullable<typeof connectPage> => ({
+    project: connectProjectFor(projects, project, ui.scope)?.name ?? null,
+    naming: false,
+    repo: null,
+    folder: null,
+    otherField: false,
+    busy: null,
+    result: null
+  })
+
   function renderDetails(todo: Todo): void {
     if (detailsView.dataset.id !== todo.id) {
       detailsView.dataset.id = todo.id
@@ -502,8 +604,16 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     }
     const title = element<HTMLTextAreaElement>('#d-title', detailsView)
     paint(element('#d-ref', detailsView), refChipHtml(todo.ref, copied?.what === 'ref' ? copied.result : null))
-    // Ready before a click on Copy for agent.
-    void fileFor(todo)
+    // Ready before a click on Copy for agent; the File row shows once it is known.
+    void fileFor(todo).then((path) => {
+      if (selectedId !== todo.id || (shownFile?.id === todo.id && shownFile.path === path)) return
+      shownFile = { id: todo.id, path }
+      render()
+    })
+    const project = todo.project ? projects.find((r) => r.name.toLowerCase() === todo.project?.toLowerCase()) : undefined
+    const file = detailsFileHtml(todo, project, shownFile?.id === todo.id ? shownFile.path : null)
+    paint(element('#d-file', detailsView), file)
+    element('#d-file-row', detailsView).hidden = file === ''
     if (document.activeElement !== title && title.value !== todo.title) title.value = todo.title
     autosize(title)
     paint(element('#d-status', detailsView), detailsStatusHtml(todo))
@@ -741,44 +851,124 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** Project records with their folder status. */
   const infos = (): ProjectInfo[] => projectInfos(projects, todos).map((p) => ({ ...p, sync: statuses[p.name.toLowerCase()] ?? null }))
 
-  /** Scans the project's repo for folders that hold to-dos; each time its Folder list opens. */
-  function loadFolders(p: Project): void {
-    const name = p.name.toLowerCase()
-    folderList = { name, list: null }
-    if (!p.repo) return
-    orca.plugin.request('projects.folders', { name: p.name }).then(
+  /** Scans the repo for folders that hold to-dos, once per project and repo. */
+  function scanFolders(p: Project, repo: string): void {
+    const key = `${p.name.toLowerCase()}\n${repo}`
+    if (folderScan?.key === key) return
+    folderScan = { key, list: null }
+    orca.plugin.request('projects.folders', { name: p.name, repo }).then(
       (result) => {
-        if (folderList?.name !== name) return
-        folderList = { name, list: parseSuggestions(fieldsOf(result).suggestions) }
+        if (folderScan?.key !== key) return
+        folderScan = { key, list: parseSuggestions(fieldsOf(result).suggestions) }
         render()
       },
       (error: unknown) => {
-        if (folderList?.name !== name) return
-        folderList = { name, list: [] }
+        if (folderScan?.key !== key) return
+        folderScan = { key, list: [] }
         showError(error instanceof Error ? error.message : 'Could not scan the repository.')
         render()
       }
     )
   }
 
-  function openFolderMenu(p: Project): void {
-    const name = projectMenu(p.name)
-    repoMenu = false
-    folderMenu = true
-    loadFolders(p)
-    const { items, current } = menuOf(name)
-    menu = { name, active: items.findIndex((i) => i.value === current) }
+  /** A pick on the Connect page; New project… and Other folder… open their field. */
+  function pickConnect(name: string, value: string): void {
+    const c = connectPage
+    if (!c) return render()
+    if (name === CONNECT_AGENT) return value === COPY_PROMPT ? copySetup() : setup(value)
+    if (value === NEW_PROJECT || value === OTHER_FOLDER) {
+      connectPage = value === NEW_PROJECT ? { ...c, naming: true } : { ...c, otherField: true }
+      render()
+      const field = detailsView.querySelector<HTMLInputElement>(value === NEW_PROJECT ? '#c-new' : '#c-folder')
+      field?.focus()
+      field?.select()
+      return
+    }
+    if (name === CONNECT_PROJECT) connectPage = { ...c, project: value, repo: null, folder: null }
+    else if (name === CONNECT_REPO) connectPage = { ...c, repo: value, folder: null }
+    else connectPage = { ...c, folder: value }
     render()
     focusTrigger(name)
   }
 
-  /** Connects after the confirm or the Other folder field; the worker reads and writes the folder. */
-  function connect(name: string, folder: string): void {
-    connecting = null
-    folderField = null
+  /** Enter in New project…: creates it and picks it. */
+  function commitConnectProject(field: HTMLInputElement): void {
+    const name = createProject(field.value, randomProjectColor())
+    if (!name || !connectPage) return
+    connectPage = { ...connectPage, naming: false, project: name, repo: null, folder: null }
     render()
-    run(orca.plugin.request('projects.connect', { name, folder }))
-    focusTrigger(projectMenu(name))
+    focusTrigger(CONNECT_REPO)
+  }
+
+  /** Enter in Other folder…: a folder inside the repo. */
+  function commitConnectFolder(field: HTMLInputElement): void {
+    const folder = cleanFolder(field.value)
+    if (typeof folder === 'object') return showError(`${folder.error[0].toUpperCase()}${folder.error.slice(1)}.`)
+    if (!connectPage) return
+    connectPage = { ...connectPage, otherField: false, folder }
+    showError(null)
+    render()
+    focusTrigger(CONNECT_FOLDER)
+  }
+
+  /** Connect: links the repo, then reads and writes the folder; the page then shows what it read. */
+  function connectGo(): void {
+    const { p, repo, folder } = connectPicks()
+    if (!connectPage || connectPage.busy || !p || !repo || !folder) return
+    const owner = folderOwner(projects, repo, folder, p)
+    if (owner) return showError(`${folder} is already connected to ${owner.name}.`)
+    connectPage = { ...connectPage, busy: 'connect' }
+    render()
+    orca.plugin.request('projects.connect', { name: p.name, repo, folder }).then(
+      (result) => connected(p, result),
+      (error: unknown) => connectFailed(error instanceof Error ? error.message : 'Could not connect the folder.')
+    )
+  }
+
+  /** Let an agent set it up: connects like Connect, then pastes the setup prompt into the agent. */
+  function setup(terminalId: string): void {
+    const { p, repo, folder } = connectPicks()
+    if (!connectPage || connectPage.busy) return render()
+    if (!p) {
+      showError('Choose a project first.')
+      return render()
+    }
+    const agent = agentName(running?.find((a) => a.terminalId === terminalId)?.agent ?? null)
+    connectPage = { ...connectPage, busy: 'setup' }
+    render()
+    orca.plugin.request('projects.setup', { name: p.name, ...(repo ? { repo } : {}), ...(folder ? { folder } : {}), terminalId }).then(
+      (result) => {
+        connected(p, result)
+        say(`Sent to ${agent}`, false)
+      },
+      (error: unknown) => connectFailed(error instanceof Error ? error.message : `Could not send to ${agent}.`)
+    )
+  }
+
+  function connected(p: Project, result: unknown): void {
+    const reply = fieldsOf(result)
+    const read = parseSummary(reply.read)
+    if (connectPage) connectPage = { ...connectPage, busy: null, result: { read, written: typeof reply.written === 'number' ? reply.written : 0 } }
+    problemsOpen = read.errors.length ? p.name.toLowerCase() : null
+    showError(null)
+    void loadTodos()
+  }
+
+  function connectFailed(message: string): void {
+    if (connectPage) connectPage = { ...connectPage, busy: null }
+    showError(message)
+    render()
+  }
+
+  /** Copy prompt: the setup prompt the agent would get. */
+  function copySetup(): void {
+    const { p, repo, folder } = connectPicks()
+    if (!p || !repo) {
+      showError('Choose a project and a repo first.')
+      return render()
+    }
+    render()
+    void copyText(setupBrief({ repo, folder: folder ?? TODO_DIR, project: p.name })).then((ok) => say(ok ? 'Prompt copied' : 'Could not copy the prompt.', !ok))
   }
 
   /** Back to In Kanso; no files are deleted. */
@@ -786,17 +976,6 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     projects = projects.map((r) => (r === p ? { ...r, folder: null } : r))
     render()
     run(orca.plugin.request('projects.disconnect', { name: p.name }))
-  }
-
-  /** Enter in the Other folder field: a folder inside the repo that no other project holds. */
-  function commitFolder(field: HTMLInputElement): void {
-    const p = projects.find((r) => r.name === field.dataset.tag)
-    if (!p) return
-    const folder = cleanFolder(field.value)
-    if (typeof folder === 'object') return showError(`${folder.error[0].toUpperCase()}${folder.error.slice(1)}.`)
-    const owner = p.repo ? folderOwner(projects, p.repo, folder, p) : undefined
-    if (owner) return showError(`${folder} is already connected to ${owner.name}.`)
-    connect(p.name, folder)
   }
 
   /** Pastes the conversion brief into a running agent. */
@@ -898,21 +1077,26 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (keepOnError) focusTrigger(projectMenu(typeof checked === 'object' && checked ? checked.name : (p?.name ?? '')))
   }
 
-  /** Creates the project with the colour its mark shows; a taken name keeps the field open. */
-  function commitNew(field: HTMLInputElement): void {
-    const name = cleanProjectName(field.value)
-    const color = adding
-    if (!name || !color) return
+  /** Adds a project with `color`; null (and why, in the error bar) when the name is empty or taken. */
+  function createProject(typed: string, color: TagColor): string | null {
+    const name = cleanProjectName(typed)
+    if (!name) return null
     const checked = checkProjectName(projects, name)
     if (typeof checked === 'string') {
       showError(`${checked[0].toUpperCase()}${checked.slice(1)}.`)
-      return
+      return null
     }
     projects = [...projects, { name: checked.name, color, repo: null, folder: null, createdAt: Date.now() }]
+    run(orca.plugin.request('projects.add', { name: checked.name, color }))
+    return checked.name
+  }
+
+  /** Creates the project with the colour its mark shows; a taken name keeps the field open. */
+  function commitNew(field: HTMLInputElement): void {
+    if (!adding || !createProject(field.value, adding)) return
     adding = null
     render()
     detailsView.querySelector<HTMLElement>('.proj-add')?.focus()
-    run(orca.plugin.request('projects.add', { name: checked.name, color }))
   }
 
   function deleteProject(name: string): void {
@@ -962,30 +1146,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       } else changeProject(p.name, { repo })
       focusTrigger(name)
     } else if (value === 'folder') {
-      openFolderMenu(p)
-    } else if (value === 'folder-other') {
-      folderField = key
-      render()
-      const field = detailsView.querySelector<HTMLInputElement>('#p-folder')
-      field?.focus()
-      field?.select()
-    } else if (value.startsWith('folder:')) {
-      const folder = value.slice('folder:'.length)
-      if (!folder) {
-        if (p.folder !== null) disconnect(p)
-        else render()
-        return focusTrigger(name)
-      }
-      if (folder === p.folder) return render()
-      const owner = p.repo ? folderOwner(projects, p.repo, folder, p) : undefined
-      if (owner) {
-        showError(`${folder} is already connected to ${owner.name}.`)
-        return render()
-      }
-      const scanned = folderList?.name === key ? folderList.list : null
-      connecting = { name: key, suggestion: scanned?.find((s) => s.path === folder) ?? { path: folder, files: 0, todos: 0, kanso: 0, convert: 0 } }
-      render()
-      detailsView.querySelector<HTMLElement>('.proj-row.is-confirm .text-btn')?.focus()
+      openPage('connect', p.name)
+    } else if (value === 'disconnect') {
+      disconnect(p)
+      focusTrigger(name)
     }
   }
 
@@ -1191,16 +1355,16 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       editing = null
       confirmingClear = false
       repoMenu = false
-      folderMenu = false
-      connecting = null
-      folderField = null
+      if (to !== 'connect') connectPage = null
+      else if (!connectPage) connectPage = freshConnect(null)
+      shownFile = null
       problemsOpen = null
       renaming = null
       projectPalette = null
       confirmingProject = null
       adding = null
       if (id) loadWorkspaces()
-      if (to === 'projects') loadRepos()
+      if (to === 'projects' || to === 'connect') loadRepos()
     }
     // The closing drawer and scrim are hidden by `render`; copies of them slide away.
     const closing = from !== 'list' && to === 'list'
@@ -1256,13 +1420,17 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     navigate(previous(history)?.kind === 'list' ? back(history) : push(history, LIST), 'back')
   }
 
-  function openPage(kind: Page): void {
+  /** `arg`: the project Connect opens for, or the Guide section to show. */
+  function openPage(kind: Page, arg?: string): void {
+    if (kind === 'connect') connectPage = freshConnect(arg ?? null)
+    if (kind === 'guide') guideSection = arg ?? null
     navigate(push(history, { kind }), 'forward')
   }
 
-  /** A page opened from Settings goes back there; any other page closes. */
+  /** A page opened from Settings goes back there, Connect from Projects too; any other page closes. */
   function leavePage(): void {
-    if (page() !== 'settings' && previous(history)?.kind === 'settings') go('back')
+    const before = previous(history)?.kind
+    if ((page() !== 'settings' && before === 'settings') || (page() === 'connect' && before === 'projects')) go('back')
     else closeDetails()
   }
 
@@ -1324,11 +1492,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       menu = null
     } else {
       repoMenu = false
-      folderMenu = false
       const { items, current } = menuOf(name)
       menu = { name, active: items.findIndex((i) => i.value === current) }
       if (name === 'link-session') loadRecent()
-      if (name === 'send-session' || name === CONVERT_MENU) loadRunning()
+      if (name === 'send-session' || name === CONVERT_MENU || name === CONNECT_AGENT) loadRunning()
     }
     render()
     focusTrigger(name)
@@ -1338,6 +1505,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     menu = null
     if (name.startsWith('proj:')) return pickProject(name, value)
     if (name === CONVERT_MENU) return sendConvert(value)
+    if (name === CONNECT_PROJECT || name === CONNECT_REPO || name === CONNECT_FOLDER || name === CONNECT_AGENT) return pickConnect(name, value)
     if (name === 'scope' && value === MANAGE_PROJECTS) return openPage('projects')
     if (name === 'parent') {
       const field = detailsView.querySelector<HTMLInputElement>('#d-parent-find')
@@ -1611,27 +1779,30 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       case 'open-projects':
         openPage('projects')
         break
+      case 'connect':
+        openPage('connect', target.dataset.tag)
+        break
+      case 'guide-files':
+        openPage('guide', 'files')
+        break
+      case 'connect-go':
+        connectGo()
+        break
+      case 'connect-done':
+        closeDetails()
+        break
+      case 'file-open':
+        if (todo) run(orca.plugin.request('todos.openFile', { id: todo.id }))
+        break
       case 'page-back':
         go('back')
         break
       case 'set-notes':
         setSetting(NOTES_SETTING, !notesEnabled)
         break
-      case 'project-connect':
-        if (target.dataset.tag && value) connect(target.dataset.tag, value)
+      case 'project-reconnect':
+        openPage('connect', target.dataset.tag)
         break
-      case 'project-connect-cancel': {
-        const name = projects.find((r) => r.name.toLowerCase() === connecting?.name)?.name
-        connecting = null
-        render()
-        if (name) focusTrigger(projectMenu(name))
-        break
-      }
-      case 'project-reconnect': {
-        const p = projects.find((r) => r.name === target.dataset.tag)
-        if (p) openFolderMenu(p)
-        break
-      }
       case 'project-problems': {
         const key = target.dataset.tag?.toLowerCase() ?? null
         problemsOpen = problemsOpen === key ? null : key
@@ -1713,17 +1884,18 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   detailsView.addEventListener('keydown', (event) => {
     const field = event.target
-    if (field instanceof HTMLInputElement && field.id === 'p-folder') {
+    if (field instanceof HTMLInputElement && (field.id === 'c-new' || field.id === 'c-folder')) {
       if (event.isComposing) return
       if (event.key === 'Enter') {
         event.preventDefault()
-        commitFolder(field)
-      } else if (event.key === 'Escape') {
+        if (field.id === 'c-new') commitConnectProject(field)
+        else commitConnectFolder(field)
+      } else if (event.key === 'Escape' && connectPage) {
         event.preventDefault()
         event.stopPropagation()
-        folderField = null
+        connectPage = { ...connectPage, naming: false, otherField: false }
         render()
-        if (field.dataset.tag) focusTrigger(projectMenu(field.dataset.tag))
+        focusTrigger(field.id === 'c-new' ? CONNECT_PROJECT : CONNECT_FOLDER)
       }
       return
     }
@@ -1860,9 +2032,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   detailsView.addEventListener('focusout', (event) => {
     const field = event.target
     // Leaving the app keeps a rename or a new name open.
-    if (field instanceof HTMLInputElement && field.id === 'p-folder') {
-      if (!document.hasFocus() || !folderField) return
-      folderField = null
+    if (field instanceof HTMLInputElement && (field.id === 'c-new' || field.id === 'c-folder')) {
+      if (!document.hasFocus() || !connectPage) return
+      connectPage = { ...connectPage, naming: false, otherField: false }
       render()
       return
     }

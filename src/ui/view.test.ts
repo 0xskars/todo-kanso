@@ -33,10 +33,19 @@ import {
   scopeItems,
   scopePickerHtml,
   projectActions,
-  connectConfirmHtml,
-  folderEmpty,
+  connectAgentItems,
+  connectFolderFor,
+  connectFolderItems,
+  connectPageHtml,
+  connectProjectFor,
+  connectProjectItems,
+  connectRepoFor,
+  connectRepoItems,
+  connectResultLine,
+  detailsFileHtml,
   folderHint,
-  folderItems,
+  projectsPageHtml,
+  type ConnectView,
   projectStatusHtml,
   refreshOf,
   CONVERT_MENU,
@@ -276,6 +285,15 @@ test('empty states say why the list is empty', () => {
   assert.match(listHtml([todo({})], 'active', 'zzz', 'any', {}), /No matches/)
   assert.match(listHtml([todo({})], 'active', '', 'med', {}), /No to-dos with Medium priority.*Clear the filter/s)
   assert.match(listHtml([todo({ priority: 'med' })], 'all', '', 'none', {}), /No to-dos without a priority/)
+})
+
+test('an empty, unconnected project offers to connect a folder; one with to-dos or a search does not', () => {
+  const offer = listHtml([], 'active', '', 'any', {}, true, new Map(), {}, false, [], 'Web')
+  assert.match(offer, /All clear.*Keep this project's to-dos in a repo\? <button class="link-btn" type="button" data-action="connect" data-tag="Web">Connect a folder<\/button>/s)
+  assert.match(listHtml([], 'done', '', 'any', {}, true, new Map(), {}, false, [], 'Web'), /data-action="connect"/)
+  assert.ok(!listHtml([], 'active', '', 'any', {}).includes('data-action="connect"'), 'no project to offer')
+  assert.ok(!listHtml([todo({ status: 'done' })], 'active', '', 'any', {}, true, new Map(), {}, false, [], 'Web').includes('data-action="connect"'), 'it has to-dos')
+  assert.ok(!listHtml([], 'active', 'zzz', 'any', {}, true, new Map(), {}, false, [], 'Web').includes('data-action="connect"'), 'a search says no matches')
 })
 
 test('typed tags and relative times', () => {
@@ -543,7 +561,8 @@ test('the focus menu lists workspaces with linked to-dos and names the focused o
 })
 
 test('the header’s ? opens the Guide and its gear Settings, each lit while its page is open', () => {
-  assert.match(headerHtml([], 'light', false), /data-action="theme"[^>]*>.*<\/button>\n  <button class="icon-btn guide-btn" type="button" data-action="guide" aria-label="Guide" title="Guide"><svg.*<\/button>\n  <button class="icon-btn" type="button" data-action="settings" aria-label="Settings"/)
+  assert.match(headerHtml([], 'light', false), /data-action="theme"[^>]*>.*<\/button>\n  <button class="icon-btn folder-btn" type="button" data-action="connect" aria-label="Connect a folder" title="Connect a folder"><svg.*<\/button>\n  <button class="icon-btn guide-btn" type="button" data-action="guide" aria-label="Guide" title="Guide"><svg.*<\/button>\n  <button class="icon-btn" type="button" data-action="settings" aria-label="Settings"/)
+  assert.match(headerHtml([], 'light', false, '<h1>x</h1>', null, 'off', 'connect'), /class="icon-btn folder-btn is-on" type="button" data-action="connect"/)
   assert.match(headerHtml([], 'light', false, '<h1>x</h1>', null, 'off', 'settings'), /class="icon-btn is-on" type="button" data-action="settings"/)
   const guide = headerHtml([], 'light', false, '<h1>x</h1>', null, 'off', 'guide')
   assert.match(guide, /class="icon-btn guide-btn is-on" type="button" data-action="guide"/)
@@ -551,15 +570,16 @@ test('the header’s ? opens the Guide and its gear Settings, each lit while its
 })
 
 test('settings: one row each with a hint and its control; a page goes back to the list or to Settings', () => {
-  const html = settingsHtml({ notes: false, projects: 3 }, pageNavHtml('panel', false))
+  const html = settingsHtml({ notes: false, projects: 3 }, pageNavHtml('panel', null))
   assert.deepEqual(actions(html), ['close', 'set-notes', 'set-subs', 'set-subs', 'open-projects', 'guide'])
   assert.match(html, /Notes pane<\/span><span class="setting-hint">[^<]+<\/span><\/span>\n    <button class="switch"[^>]*role="switch" aria-checked="false"/)
   assert.ok(!html.includes('Storage'), 'no Storage setting')
   assert.match(html, /Names, colours, repos and folders\./)
   assert.match(html, /<span class="setting-value">3<svg/)
-  assert.match(pageNavHtml('panel', true), /data-action="page-back"[^>]*><svg[^>]*>.*<\/svg>Settings<\/button><\/div>$/)
-  assert.deepEqual(actions(pageNavHtml('board', true)), ['page-back', 'close'])
-  assert.deepEqual(actions(pageNavHtml('board', false)), ['close'])
+  assert.match(pageNavHtml('panel', 'Settings'), /data-action="page-back"[^>]*><svg[^>]*>.*<\/svg>Settings<\/button><\/div>$/)
+  assert.match(pageNavHtml('panel', 'Projects'), /title="Back to Projects \(Esc\)"><svg[^>]*>.*<\/svg>Projects<\/button>/)
+  assert.deepEqual(actions(pageNavHtml('board', 'Settings')), ['page-back', 'close'])
+  assert.deepEqual(actions(pageNavHtml('board', null)), ['close'])
 })
 
 test('manage projects: a row each with its mark, repo or a dash, open count and ⋯ menu; inline rename, palette and delete', () => {
@@ -576,6 +596,8 @@ test('manage projects: a row each with its mark, repo or a dash, open count and 
   assert.deepEqual(picks(menu), ['proj:Web:rename', 'proj:Web:color', 'proj:Web:repo', 'proj:Web:folder', 'proj:Web:delete'])
   assert.match(menu, /<span class="menu-label">Folder<\/span><span class="menu-hint">In Kanso<\/span>/)
   assert.match(projectActions({ ...web, folder: 'agent/todos' }).find((i) => i.value === 'folder')?.hint ?? '', /^agent\/todos$/)
+  assert.deepEqual(projectActions({ ...web, folder: 'agent/todos' }).map((i) => i.value), ['rename', 'color', 'repo', 'folder', 'disconnect', 'delete'], 'a connected project can disconnect')
+  assert.match(projectsPageHtml(''), /<h1 class="page-title">Projects<\/h1><button class="text-btn page-action" type="button" data-action="connect"><svg[^>]*>.*<\/svg>Connect folder<\/button>/)
   assert.match(menu, /<div class="menu-sep" role="separator"><\/div><button class="menu-item is-danger"/)
   assert.match(menu, /<span class="menu-label">Repository<\/span><span class="menu-hint">acme\/web<\/span>/)
 
@@ -597,40 +619,132 @@ test('manage projects: a row each with its mark, repo or a dash, open count and 
 const suggestion = (path: string, files: number, todos: number, convert = 0) => ({ path, files, todos, kanso: 0, convert })
 const sync = (state: 'ok' | 'no-repo' | 'no-folder', problems: { file: string; error: string }[] = []) => ({ state, files: 9, problems, at: 0 })
 
-test('folder menu: In Kanso, the suggestions with hints, Other folder…; empty while scanning or without a repo', () => {
-  const web = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: null, createdAt: 0 }
-  const docs = { ...web, name: 'Docs', folder: 'docs/todos' }
-  const items = folderItems(web, [suggestion('agent/todos', 12, 12), suggestion('notes', 8, 5, 3), suggestion('.kanso/todos', 0, 0), suggestion('docs/todos', 2, 2)], [web, docs])
-  assert.deepEqual(
-    items.map((i) => [i.value, i.label, i.hint]),
-    [
-      ['folder:', 'In Kanso', undefined],
-      ['folder:agent/todos', 'agent/todos', '12 to-dos'],
-      ['folder:notes', 'notes', '8 files · 3 to convert'],
-      ['folder:.kanso/todos', '.kanso/todos', 'New folder'],
-      ['folder:docs/todos', 'docs/todos', 'Docs'],
-      ['folder-other', 'Other folder…', undefined]
-    ]
-  )
-  assert.ok(items.every((i) => i.group === 'Folder'))
+test('folder hints: what a suggested folder holds', () => {
+  assert.equal(folderHint(suggestion('a', 12, 12)), '12 to-dos')
   assert.equal(folderHint(suggestion('a', 1, 1)), '1 to-do')
-  assert.deepEqual(folderItems(web, null, [web]), [], 'nothing while scanning')
-  assert.deepEqual(folderItems({ ...web, repo: null }, [suggestion('a', 1, 1)], [web]), [], 'nothing without a repo')
-  assert.equal(folderEmpty(web), 'Scanning web…')
-  assert.equal(folderEmpty({ ...web, repo: null }), 'Choose a Repository first')
-  assert.deepEqual(folderItems(docs, [], [docs]).map((i) => [i.value, i.hint]).slice(1, 2), [['folder:docs/todos', 'Connected']], 'its own folder even when not suggested')
-  const open = projectRowsHtml({
-    projects: [{ ...web, open: 0, total: 0, sync: null }],
-    menu: { name: 'proj:Web', active: -1, items: [], current: '', empty: folderEmpty(web) },
-    renaming: null,
-    palette: null,
-    confirming: null
-  })
-  assert.match(open, /<div class="menu-empty">Scanning web…<\/div>/)
-  assert.match(open, /aria-label="Web: rename, colour, repository, folder, delete"/)
+  assert.equal(folderHint(suggestion('a', 8, 5, 3)), '8 files · 3 need converting')
+  assert.equal(folderHint(suggestion('a', 2, 1, 1)), '2 files · 1 needs converting')
+  assert.equal(folderHint(suggestion('a', 0, 0)), 'Empty — new folder')
 })
 
-test('manage projects: a connected row shows its folder, a status line, the Other folder field and the connect confirm', () => {
+test('connect: the page opens on the given project, else the focused one; repo and folder prefill from it', () => {
+  const web = { name: 'Web', color: 'teal' as const, repo: null, folder: null, createdAt: 0 }
+  const api = { ...web, name: 'Api', repo: '/r/api', folder: 'agent/todos' }
+  assert.equal(connectProjectFor([web, api], 'web', 'project:Api')?.name, 'Web', 'the one it was opened for')
+  assert.equal(connectProjectFor([web, api], null, 'project:api')?.name, 'Api', 'else the focused one')
+  assert.equal(connectProjectFor([web, api], null, 'all'), null)
+  assert.equal(connectProjectFor([web], 'gone', 'all'), null)
+
+  assert.equal(connectRepoFor(api, ['/r/web']), '/r/api', 'its linked repo')
+  assert.equal(connectRepoFor(web, ['/r/api', '/r/Web']), '/r/Web', 'else the one named like it')
+  assert.equal(connectRepoFor(web, ['/r/api']), null)
+  assert.equal(connectRepoFor(null, ['/r/web']), null)
+
+  const found = [suggestion('notes', 3, 0, 3), suggestion('todos', 12, 12)]
+  assert.equal(connectFolderFor(api, '/r/api', null), 'agent/todos', 'its own folder, even while scanning')
+  assert.equal(connectFolderFor(api, '/r/other', found), 'todos', 'another repo: the first with to-dos')
+  assert.equal(connectFolderFor(web, '/r/web', null), null, 'scanning')
+  assert.equal(connectFolderFor(web, '/r/web', [suggestion('notes', 3, 0, 3)]), '.kanso/todos', 'none with to-dos: the default')
+})
+
+test('connect: menu items for projects, repos, folders and agents', () => {
+  const web = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: null, createdAt: 0 }
+  const docs = { ...web, name: 'Docs', repo: '/r/web', folder: 'docs/todos' }
+  assert.deepEqual(connectProjectItems([web, docs]).map((i) => [i.value, i.label]), [['Web', 'Web'], ['Docs', 'Docs'], ['+new', 'New project…']])
+  assert.deepEqual(connectRepoItems(['/r/web', '/r/api', '/r/web'], docs, [web, docs]).map((i) => [i.value, i.label, i.hint]), [['/r/web', 'web', 'Web'], ['/r/api', 'api', undefined]])
+
+  const items = connectFolderItems([suggestion('agent/todos', 12, 12), suggestion('notes', 8, 5, 3), suggestion('docs/todos', 2, 2)], 'tasks', web, '/r/web', [web, docs])
+  assert.deepEqual(items.map((i) => [i.value, i.hint]), [
+    ['tasks', 'Empty — new folder'],
+    ['agent/todos', '12 to-dos'],
+    ['notes', '8 files · 3 need converting'],
+    ['docs/todos', 'Docs'],
+    ['+other', undefined]
+  ])
+  assert.equal(items.at(-1)?.label, 'Other folder…')
+  assert.deepEqual(connectFolderItems(null, null, web, '/r/web', [web]), [], 'nothing while scanning')
+  assert.equal(connectFolderItems([suggestion('docs/todos', 2, 2)], null, docs, '/r/web', [docs])[0].hint, 'Connected')
+
+  const agents = connectAgentItems([{ terminalId: 't1', agent: 'claude', title: null, state: 'waiting', workspace: 'web', branch: null }])
+  assert.deepEqual(agents.map((i) => i.value), ['t1', '+copy'])
+  assert.equal(agents[1].label, 'Copy prompt')
+})
+
+const connectView = (over: Partial<ConnectView> = {}): ConnectView => {
+  const web = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: null, createdAt: 0 }
+  return {
+    projects: [web],
+    project: { ...web, open: 0, total: 0, sync: null },
+    naming: false,
+    repo: '/r/web',
+    repos: ['/r/web'],
+    folder: 'agent/todos',
+    suggestions: [suggestion('agent/todos', 12, 12)],
+    otherField: false,
+    menu: null,
+    running: null,
+    busy: null,
+    result: null,
+    convert: null,
+    note: null,
+    ...over
+  }
+}
+
+test('connect page: a line on how it works, three prefilled rows with hints, Connect and Let an agent set it up', () => {
+  const html = connectPageHtml(connectView(), '<nav></nav>')
+  assert.match(html, /<h1 class="page-title">Connect a folder<\/h1>/)
+  assert.match(html, /Each <code>\.md<\/code> file in the folder is one to-do; Todo Kanso keeps them in sync\. <button class="link-btn" type="button" data-action="guide-files">How it works<\/button>/)
+  assert.deepEqual([...html.matchAll(/<span class="setting-name">([^<]+)<\/span>/g)].map((m) => m[1]), ['Project', 'Repo', 'Folder'])
+  assert.deepEqual([...html.matchAll(/data-menu="(connect-[a-z]+)"><button class="menu-button"[^>]*><span class="menu-button-label">([^<]*)</g)].map((m) => `${m[1]}=${m[2]}`), [
+    'connect-project=Web',
+    'connect-repo=web',
+    'connect-folder=agent/todos',
+    'connect-agent='
+  ])
+  assert.match(html, /<span class="setting-name">Folder<\/span><span class="setting-hint">12 to-dos<\/span>/)
+  assert.match(html, /<button class="start-btn connect-go" type="button" data-action="connect-go">Connect<\/button>/)
+  assert.match(html, /Let an agent set it up<\/span>/)
+  assert.ok(!html.includes('<select'), 'custom menus only')
+
+  const scanning = connectPageHtml(connectView({ folder: null, suggestions: null }), '')
+  assert.match(scanning, /<span class="setting-hint">Scanning…<\/span>/)
+  assert.match(scanning, /menu-button-label">Scanning…</)
+  assert.match(scanning, /data-action="connect-go" disabled>/, 'nothing to connect yet')
+  assert.match(connectPageHtml(connectView({ folder: '.kanso/todos', suggestions: [] }), ''), /setting-hint">Empty — new folder</)
+  assert.match(connectPageHtml(connectView({ repo: '/r/api' }), ''), /setting-hint">Links it to Web\.</)
+  assert.match(connectPageHtml(connectView({ busy: 'connect' }), ''), /data-action="connect-go" disabled>Connecting…</)
+  assert.match(connectPageHtml(connectView({ naming: true }), ''), /<input id="c-new"[^>]*placeholder="Project name"/)
+  assert.match(connectPageHtml(connectView({ otherField: true }), ''), /<input id="c-folder"[^>]*value="agent\/todos"/)
+  assert.match(connectPageHtml(connectView({ project: null, folder: null, repo: null, suggestions: null }), ''), /menu-button-label">Choose<.*setting-hint">Inside the repo\.</s)
+})
+
+test('connect page: after Connect, what it read, the files to convert and Done', () => {
+  const read = { added: 10, updated: 2, removed: 0, errors: [{ file: 'agent/todos/plan.md', error: 'no title' }, { file: 'agent/todos/x.md', error: 'no title' }, { file: 'agent/todos/y.md', error: 'no title' }] }
+  assert.equal(connectResultLine(read, 0), 'Read 12 to-dos · 3 files need converting')
+  assert.equal(connectResultLine({ added: 0, updated: 0, removed: 0, errors: [] }, 5), 'Connected · wrote 5 to-dos')
+  assert.equal(connectResultLine({ added: 1, updated: 0, removed: 0, errors: [{ file: 'a.md', error: 'x' }] }, 0), 'Read 1 to-do · 1 file needs converting')
+  const web = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: 'agent/todos', createdAt: 0, open: 12, total: 12, sync: sync('ok', read.errors) }
+  const html = connectPageHtml(connectView({ project: web, result: { read, written: 0 } }), '')
+  assert.match(html, /<p class="connect-result" role="status">Read 12 to-dos · 3 files need converting<\/p>/)
+  assert.match(html, /data-action="project-problems" data-tag="Web"[^>]*>3 files need converting<\/button>/, 'the convert block')
+  assert.match(html, /<button class="start-btn" type="button" data-action="connect-done">Done<\/button>/)
+  assert.ok(!html.includes('connect-go'), 'the rows give way to the result')
+})
+
+test('details: a File row with Open for a connected to-do only', () => {
+  const t = todo({ id: 'a', project: 'Web', ref: 'WEB-1' })
+  const web = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: 'agent/todos', createdAt: 0 }
+  const html = detailsFileHtml(t, web, '/Users/sam/acme/web/agent/todos/fix-login.md')
+  assert.match(html, /<span class="file-path" title="agent\/todos\/fix-login\.md"><bdi>agent\/todos\/fix-login\.md<\/bdi><\/span>/)
+  assert.match(html, /data-action="file-open" data-id="a">Open<\/button>/)
+  assert.equal(detailsFileHtml(t, { ...web, folder: null }, '/x/fix-login.md'), '', 'kept only in Kanso')
+  assert.equal(detailsFileHtml(t, undefined, null), '', 'no project')
+  assert.equal(detailsFileHtml(t, web, null), '', 'no file yet')
+  assert.match(detailsHtml(t, 'panel'), /<div class="prop" id="d-file-row" hidden><span class="prop-name">File<\/span>/)
+})
+
+test('manage projects: a connected row shows its folder and a status line', () => {
   const web = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: 'agent/todos', createdAt: 0, open: 2, total: 5, sync: sync('ok') }
   const view = { projects: [web], menu: null, renaming: null, palette: null, confirming: null }
   const rows = projectRowsHtml(view)
@@ -639,15 +753,6 @@ test('manage projects: a connected row shows its folder, a status line, the Othe
   assert.match(projectRowsHtml({ ...view, projects: [{ ...web, sync: sync('no-folder') }] }), /<div class="proj-status">Folder not found · <button[^>]*data-action="project-reconnect" data-tag="Web">Reconnect<\/button><\/div>/)
   assert.match(projectRowsHtml({ ...view, projects: [{ ...web, sync: sync('no-repo') }] }), /<div class="proj-status">web is not open in Orca<\/div>/)
   assert.equal(projectStatusHtml({ ...web, folder: null, sync: sync('no-folder') }, null), '', 'only connected projects')
-  assert.match(projectRowsHtml({ ...view, folderField: 'web' }), /<input id="p-folder" class="proj-input proj-folder" value="agent\/todos" data-tag="Web"/)
-  assert.match(projectRowsHtml({ ...view, projects: [{ ...web, folder: null }], folderField: 'web' }), /id="p-folder"[^>]*value="\.kanso\/todos"/)
-
-  const confirm = projectRowsHtml({ ...view, connecting: { name: 'web', suggestion: suggestion('notes', 12, 9) } })
-  assert.match(confirm, /Connect Web to notes\? Reads 12 files, writes 5 to-dos\./)
-  assert.deepEqual(actions(confirm), ['project-connect-cancel', 'project-connect'])
-  assert.match(confirm, /data-action="project-connect" data-tag="Web" data-value="notes">Connect</)
-  assert.match(connectConfirmHtml({ ...web, total: 1 }, suggestion('.kanso/todos', 0, 0)), /Connect Web to \.kanso\/todos\? Creates the folder, writes 1 to-do\./)
-  assert.match(connectConfirmHtml({ ...web, total: 0 }, suggestion('a', 1, 1)), /Reads 1 file\.</)
 })
 
 test('convert with agent: files to convert open into the list with Send to agent and Copy brief; gone with no problems', () => {
