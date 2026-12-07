@@ -341,3 +341,54 @@ test('a .md the folder .kansoignore lists is never read', async () => {
   assert.deepEqual((await todos()).map((t) => t.title), ['Fix login'])
   assert.equal(await readFile(`${folder}/plan.md`, 'utf8'), '- [ ] one\n- [ ] two\n')
 })
+
+test('projects.setup connects an empty repo folder and pastes the setup brief into a running agent', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  await mkdir(`${dir}/web`, { recursive: true })
+  worker = await mountWorker(workerModule, {
+    host: mockHost({
+      results: {
+        'workspace.list': listing('web'),
+        'agents.list': { agents: [{ terminalId: 'term_1', title: 'Claude', agent: 'claude', state: 'waiting', stateStartedAt: 1, sessionId: 's1' }] },
+        'workspace.readContext': () => ({ workspaceId: 'w0', branch: 'main', displayName: 'web', terminals: [{ id: 'term_1' }] }),
+        'terminal.sendText': { accepted: true }
+      }
+    })
+  })
+  await worker.request('projects.add', { name: 'web' })
+  await assert.rejects(worker.request('projects.setup', { name: 'web', folder: 'agent/todos', terminalId: 'term_x' }), invalid)
+  assert.equal(statusOf(worker).web, undefined, 'a refused setup connects nothing')
+
+  const done = (await worker.request('projects.setup', { name: 'web', folder: 'agent/todos', terminalId: 'term_1' })) as Connected & { sent: boolean }
+  assert.deepEqual([done.project.folder, done.read.added, done.sent], ['agent/todos', 0, true])
+  const chunks = worker.host.callsOf('terminal.sendText') as { terminalId: string; text: string; enter: boolean }[]
+  assert.ok(chunks.length > 1, 'the brief needs more than one chunk')
+  assert.deepEqual(chunks.map((c) => c.enter), [...chunks.slice(1).map(() => false), true])
+  const text = chunks.map((c) => c.text).join('')
+  assert.match(text, /^\x1b\[200~# Set up to-do files[\s\S]*\x1b\[201~$/)
+  assert.ok(text.includes('`agent/todos` (project **web**)'))
+
+  for (const input of [{ name: 'gone', terminalId: 'term_1' }, { name: 'web' }] as Record<string, JsonValue>[]) {
+    await assert.rejects(worker.request('projects.setup', input), invalid)
+  }
+  assert.deepEqual(worker.refusals, [])
+})
+
+test('todos.openFile opens the file in its checkout and refuses a to-do without one', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const folder = `${dir}/web/agent/todos`
+  await mkdir(folder, { recursive: true })
+  await writeFile(`${folder}/fix-login.md`, FIX_LOGIN)
+  worker = await mountWorker(workerModule, {
+    host: mockHost({ results: { 'workspace.list': listing('api', 'web'), 'editor.open': { opened: true } } })
+  })
+  await worker.request('projects.add', { name: 'web' })
+  await worker.request('projects.connect', { name: 'web', folder: 'agent/todos' })
+  const fix = (await todos()).find((t) => t.title === 'Fix login')!
+  assert.deepEqual(await worker.request('todos.openFile', { id: fix.id }), { opened: true })
+  assert.deepEqual(worker.host.callsOf('editor.open'), [{ workspaceId: 'w1', path: 'agent/todos/fix-login.md' }])
+
+  const local = (await worker.request('todos.add', { text: 'Call sam' })) as Todo
+  await assert.rejects(worker.request('todos.openFile', { id: local.id }), invalid)
+  assert.equal(worker.host.callsOf('editor.open').length, 1)
+})

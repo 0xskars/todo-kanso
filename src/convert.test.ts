@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { CONVERT_LIMIT, convertBrief } from './convert'
+import { CONVERT_LIMIT, convertBrief, setupBrief } from './convert'
 import { parseTodoFile } from './todofile'
 
 const input = {
@@ -92,4 +92,18 @@ test('the brief asks for kebab-case labels', () => {
   assert.ok(brief.includes('lower-case kebab-case words, no spaces or punctuation besides `-`'))
   assert.ok(brief.includes('`phase-1`'))
   assert.ok(brief.includes('9. Every label is lower-case kebab-case'))
+})
+
+test('the setup brief names the place, what to look for, and the rules', () => {
+  const brief = setupBrief({ repo: '/work/acme', folder: 'agent/todos', project: 'Web' })
+  assert.ok(brief.includes('`/work/acme`'))
+  assert.ok(brief.includes('`agent/todos` (project **Web**)'))
+  for (const target of ['`TODO`', '`TASKS`', '`PLAN`', '`ROADMAP`', '`todo.txt`', '`todos/`', '`tasks/`', '`agent/todos/`', 'issue-like markdown']) {
+    assert.ok(brief.includes(target), target)
+  }
+  assert.ok(brief.includes('`agent/todos/.kansoignore`'))
+  assert.ok(brief.includes('Do not commit, stage, delete or move files.'))
+  assert.ok(brief.includes('Never change, move or delete any file outside it'))
+  assert.ok(brief.includes('presses Refresh in Todo Kanso'))
+  assert.ok(brief.includes('## Target format') && brief.includes('## Mapping') && brief.includes('## Self-check'))
 })
