@@ -88,6 +88,7 @@ export const GUIDE_SECTIONS: readonly Section[] = [
       'Status follows the agent: working → In progress, done → In review.',
       'An agent running in Orca can also claim a to-do itself, through the CLI on development loads.',
       'In a project connected to a folder, the hand-off names the to-do’s file. Files Todo Kanso cannot read show under the project in Manage projects; **Send to agent** or **Copy brief** has an agent convert them.',
+      'A todo.txt in the folder or at the repo root shows there too; **Import** writes one file per task and leaves the original. Once an agent splits a list file, the original stays: list its name in `.kansoignore` and Todo Kanso stops reading it.',
       'Split a large to-do into sub-issues and hand each to its own agent; each hand-off names its parent.'
     ]
   },

@@ -780,18 +780,36 @@ export type ConvertView = {
 
 export const CONVERT_MENU = 'convert-send'
 
-/** A connected project's quiet status line: files to convert (expanding to the list and its two actions), a missing folder, or a closed repo. */
-export function projectStatusHtml(p: ProjectInfo, c: ConvertView | null): string {
+/** A todo.txt import in Manage projects: the file being imported, and the confirmation after. */
+export type ImportView = { busy: string | null; note: SendNote | null }
+
+/** One quiet line per todo.txt not yet imported: `todo.txt · 3 tasks  Import`. */
+export function importLinesHtml(p: ProjectInfo, imp: ImportView | null): string {
+  const tag = esc(p.name)
+  const lines = (p.sync?.imports ?? [])
+    .map((i) => {
+      const busy = imp?.busy === i.file
+      const action = `<button class="link-btn proj-import-btn" type="button" data-action="project-import" data-tag="${tag}" data-value="${esc(i.file)}"${imp?.busy ? ' disabled' : ''}>${busy ? 'Importing…' : 'Import'}</button>`
+      return `<div class="proj-status proj-import"><span class="import-file" title="${esc(i.file)}">${esc(i.file)}</span><span class="import-n">· ${plural(i.tasks, 'task')}</span>${action}</div>`
+    })
+    .join('')
+  const note = imp?.note ? `<p class="proj-status send-note${imp.note.leaving ? ' is-leaving' : ''}" role="status">${esc(imp.note.text)}</p>` : ''
+  return lines + note
+}
+
+/** A connected project's quiet status: todo.txt files to import, then files to convert (expanding to the list and its two actions), a missing folder, or a closed repo. */
+export function projectStatusHtml(p: ProjectInfo, c: ConvertView | null, imp: ImportView | null = null): string {
   const s = p.sync
   if (!isConnected(p) || !s) return ''
   const tag = esc(p.name)
   if (s.state === 'no-repo') return `<div class="proj-status">${esc(repoLabel(p.repo))} is not open in Orca</div>`
   if (s.state === 'no-folder')
     return `<div class="proj-status">Folder not found · <button class="link-btn" type="button" data-action="project-reconnect" data-tag="${tag}">Reconnect</button></div>`
-  if (s.problems.length === 0) return ''
+  const imports = importLinesHtml(p, imp)
+  if (s.problems.length === 0) return imports
   const open = c?.open ?? false
   const line = `<button class="link-btn proj-problems" type="button" data-action="project-problems" data-tag="${tag}" aria-expanded="${open}">${plural(s.problems.length, 'file')} need${s.problems.length === 1 ? 's' : ''} converting</button>`
-  if (!open || !c) return `<div class="proj-status">${line}</div>`
+  if (!open || !c) return `${imports}<div class="proj-status">${line}</div>`
   const files = s.problems
     .map((f) => `<li class="convert-file"><span class="convert-name" title="${esc(f.file)}">${esc(f.file)}</span><span class="convert-error" title="${esc(f.error)}">${esc(f.error)}</span></li>`)
     .join('')
@@ -808,7 +826,7 @@ export function projectStatusHtml(p: ProjectInfo, c: ConvertView | null): string
   )
   const copy = copyButton('copy-convert', 'text-btn copy-handoff', 'Copy the conversion brief for an agent', `${COPY}Copy brief`, c.copied)
   const note = c.note ? `<p class="send-note${c.note.error ? ' is-error' : ''}${c.note.leaving ? ' is-leaving' : ''}" role="status">${esc(c.note.text)}</p>` : ''
-  return `<div class="proj-status is-open">${line}<ul class="convert-files">${files}</ul><div class="agent-handoff">${send}${copy}</div>${note}</div>`
+  return `${imports}<div class="proj-status is-open">${line}<ul class="convert-files">${files}</ul><div class="agent-handoff">${send}${copy}</div>${note}</div>`
 }
 
 /** What Repository opens in the same menu: None, then the repos open in Orca (null while loading); one linked elsewhere names its project. */
@@ -834,6 +852,8 @@ export type ProjectsView = {
   folderField?: string | null
   problems?: string | null
   convert?: ConvertView | null
+  /** The project (lower-case) with an import running or just done, and its state. */
+  importing?: { name: string; view: ImportView } | null
 }
 
 /** A row per project: mark, name, repo or folder, open count and its ⋯ menu, then its status line; or the inline rename, palette, folder field or confirm. */
@@ -864,7 +884,7 @@ export function projectRowsHtml(v: ProjectsView): string {
       const m = v.menu?.name === menuName ? v.menu : null
       const more = menuHtml(menuName, DOTS_ICON, m?.items ?? [], m?.current ?? '', m !== null, m?.active ?? -1, 'proj-more', `${p.name}: rename, colour, repository, folder, delete`, m?.empty ?? '')
       const palette = v.palette === key ? paletteHtml(p.name, p.color, 'project-color') : ''
-      const status = projectStatusHtml(p, v.problems === key ? (v.convert ?? null) : null)
+      const status = projectStatusHtml(p, v.problems === key ? (v.convert ?? null) : null, v.importing?.name === key ? v.importing.view : null)
       return `<div class="proj-row${v.palette === key ? ' is-picking' : ''}">${mark}${name}${repo}<span class="proj-n" title="${p.open} open">${p.open}</span>${more}</div>${status}${palette}`
     })
     .join('')

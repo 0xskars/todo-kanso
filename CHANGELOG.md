@@ -2,6 +2,17 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Import todo.txt**: a `todo.txt` (and `done.txt`) in a connected folder or at the repo root shows under its project in Manage projects; **Import** writes one to-do file per task and leaves the original. Request: `projects.importTodoTxt`.
+- `.kansoignore` in a connected folder lists files Todo Kanso does not read.
+
+### Changed
+
+- A file without front matter that holds several tasks is listed for conversion instead of read as one to-do.
+
 ## [0.4.0] - 2026-12-07
 
 ### Added
