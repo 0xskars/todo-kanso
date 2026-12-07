@@ -68,7 +68,7 @@ Rules of the format that matter here:
 - Front matter between \`---\` lines at the very top; only \`title\` is required.
 - \`status\`: one of backlog, ready, doing, review, done. Default ready.
 - \`priority\`: high, med, low, or leave it out.
-- \`labels: [a, b]\`: lower case, no \`#\`.
+- \`labels: [a, b]\`: lower-case kebab-case words, no spaces or punctuation besides \`-\`, no \`#\` (e.g. \`phase-1\`, \`search-rewrite\`).
 - \`links:\` URLs or \`owner/repo#123\`, one per \`  - \` line.
 - \`created\`, \`updated\`, \`completed\`: ISO dates, only when the source has them.
 - Other keys are kept as they are.
@@ -80,7 +80,7 @@ Todo Kanso already reads a file without front matter (title from the first \`# h
 - Priority words: urgent/high/P0/P1/(A)/⏫/🔺 → high; medium/normal/P2/(B)/🔼 → med; low/P3+/(C)/🔽/⏬ → low.
 - Any other key (assignee, due, milestone, number, recurrence, context…): leave it in the front matter. Drop nothing.
 - Broken front matter (no closing \`---\`, bad indentation, unquoted \`: \` or \`#\`): repair it in place.
-- A file holding many tasks (checklist, task list, plan with phases, one-task-per-line list): create one new file per top-level task in \`${folder}\`, named from the title in kebab-case. \`[x]\` or \`x \` → done; otherwise status from the enclosing heading (Doing/In progress → doing, Review → review, Later/Backlog/Someday → backlog, Done → done), else ready. A heading that is a topic, not a stage, becomes a label. Nested items become a \`- [ ]\`/\`- [x]\` checklist in the description. Inline \`#tag\`, \`+project\`, \`@context\` → labels. Add a Notes line \`Source: <original file>\`. Put the original's file name in \`.kansoignore\` (see Safety).
+- A file holding many tasks (checklist, task list, plan with phases, one-task-per-line list): create one new file per top-level task in \`${folder}\`, named from the title in kebab-case. \`[x]\` or \`x \` → done; otherwise status from the enclosing heading (Doing/In progress → doing, Review → review, Later/Backlog/Someday → backlog, Done → done), else ready. A heading that is a topic, not a stage, becomes a label: shorten it to its topic in kebab-case. Nested items become a \`- [ ]\`/\`- [x]\` checklist in the description. Inline \`#tag\`, \`+project\`, \`@context\` → labels. Add a Notes line \`Source: <original file>\`. Put the original's file name in \`.kansoignore\` (see Safety).
 - Logs, history and prose that are not tasks: do not turn into to-dos.
 
 ## Safety
@@ -99,6 +99,7 @@ For every file you created or changed, confirm:
 6. \`git status\` shows changes only to listed files and your new files; no file other than \`.md\` was converted.
 7. In each fixed file, only the lines the error named changed.
 8. Each new title is the task's own text, word for word.
+9. Every label is lower-case kebab-case: no spaces or punctuation besides \`-\`.
 
 Then reply with a table: file, title, status, and any item you were unsure of. The user presses Refresh in Todo Kanso to load the files.
 `

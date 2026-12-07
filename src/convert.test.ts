@@ -86,3 +86,10 @@ test('the brief keeps other files and titles as they are', () => {
   assert.ok(brief.includes('word for word'))
   assert.ok(brief.includes('only the lines the error named changed'))
 })
+
+test('the brief asks for kebab-case labels', () => {
+  const brief = convertBrief(input)
+  assert.ok(brief.includes('lower-case kebab-case words, no spaces or punctuation besides `-`'))
+  assert.ok(brief.includes('`phase-1`'))
+  assert.ok(brief.includes('9. Every label is lower-case kebab-case'))
+})
