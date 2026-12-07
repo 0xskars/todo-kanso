@@ -503,7 +503,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
           ? guideHtml(nav, copied?.what === 'brief' ? copied.result : null)
           : kind === 'connect'
             ? connectHtml(nav)
-            : settingsHtml({ notes: notesEnabled, projects: projects.length, subs: ui.subs }, nav)
+            : settingsHtml({ notes: notesEnabled, projects: projects.length, subs: ui.subs, appearance: ui.appearance }, nav)
       if (fresh) {
         detailsView.innerHTML = html
         // A long page starts at its top, wherever the view before was scrolled.
@@ -1620,6 +1620,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         run(orca.plugin.request('todos.add', { text, parent: current.id }))
         break
       }
+      case 'set-theme':
+        saveUi({ appearance: value === 'light' ? 'light' : 'auto' })
+        break
       case 'set-subs':
         saveUi({ subs: value === 'parent' ? 'parent' : 'status' })
         break

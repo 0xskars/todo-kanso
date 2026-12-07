@@ -691,7 +691,7 @@ export function pageNavHtml(mode: 'panel' | 'board', from: 'Settings' | 'Project
 
 /** Where sub-issues show in the list: their own status group, or under their parent. */
 export type SubsMode = 'status' | 'parent'
-export type SettingsView = { notes: boolean; projects: number; subs?: SubsMode }
+export type SettingsView = { notes: boolean; projects: number; subs?: SubsMode; appearance?: 'light' | 'auto' }
 
 /** One row per setting: its name, a one-line hint and its control. */
 export function settingsHtml(s: SettingsView, nav: string): string {
@@ -700,6 +700,14 @@ export function settingsHtml(s: SettingsView, nav: string): string {
     .map(
       (m) =>
         `<button class="segment" type="button" role="radio" aria-checked="${subs === m}" data-action="set-subs" data-value="${m}">${m === 'status' ? 'In their status' : 'Under their parent'}</button>`
+    )
+    .join('')
+  // The same state as the header's theme toggle, which a narrow panel hides.
+  const appearance = s.appearance ?? 'auto'
+  const themes = (['auto', 'light'] as const)
+    .map(
+      (m) =>
+        `<button class="segment" type="button" role="radio" aria-checked="${appearance === m}" data-action="set-theme" data-value="${m}">${m === 'auto' ? 'Match Orca' : 'Light'}</button>`
     )
     .join('')
   return `${nav}
@@ -712,6 +720,10 @@ export function settingsHtml(s: SettingsView, nav: string): string {
   <div class="setting">
     <span class="setting-text"><span class="setting-name" id="s-subs">Sub-issues</span><span class="setting-hint">Where sub-issues show in the list.</span></span>
     <span class="segmented is-wide" role="radiogroup" aria-labelledby="s-subs" data-value="${subs}">${subModes}</span>
+  </div>
+  <div class="setting">
+    <span class="setting-text"><span class="setting-name" id="s-theme">Theme</span><span class="setting-hint">Light or dark for this panel.</span></span>
+    <span class="segmented" role="radiogroup" aria-labelledby="s-theme" data-value="${appearance}">${themes}</span>
   </div>
   <button class="setting setting-link" type="button" data-action="open-projects">
     <span class="setting-text"><span class="setting-name">Projects</span><span class="setting-hint">Names, colours, repos and folders.</span></span>
