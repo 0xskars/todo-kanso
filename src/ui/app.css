@@ -3445,7 +3445,8 @@ html.dark[data-appearance='auto'] .segmented::before {
   cursor: default;
 }
 
-.proj-more .menu-hint {
+.proj-more .menu-hint,
+.connect-pick .menu-hint {
   flex: none;
   margin-left: 8px;
 }
@@ -3708,10 +3709,10 @@ html.dark[data-appearance='auto'] .segmented::before {
   background: var(--active);
 }
 
-/* A narrow panel has no room for the folder button, nor with Refresh for the Guide's; Projects and Settings link to both. */
+/* A narrow panel drops Open large (also a command) and the theme toggle; the folder and Guide buttons stay. */
 @media (max-width: 340px) {
-  .folder-btn,
-  .head-actions:has(.refresh) .guide-btn {
+  .expand-btn,
+  .theme-btn {
     display: none;
   }
 }
@@ -4065,4 +4066,9 @@ html.dark[data-appearance='auto'] .segmented::before {
 .segmented.is-wide .segment {
   padding: 0 10px;
   white-space: nowrap;
+}
+
+/* The done state's convert block lines up with the result line. */
+.connect-status .proj-status {
+  margin-left: 0;
 }

@@ -276,7 +276,7 @@ test('the header toggles between list and board; only the panel offers the large
   assert.match(headerHtml([], 'light', false, '<h1>x</h1>', 'board'), /data-action="layout" data-value="list" aria-label="List view"/)
   assert.ok(!headerHtml([], 'light', false).includes('data-action="layout"'))
   const panel = headerHtml([], 'light', false, '<h1>x</h1>', 'list', 'off', null, true)
-  assert.match(panel, /data-action="layout"[^>]*>.*<\/button>\n  <button class="icon-btn" type="button" data-action="expand" aria-label="Open large" title="Open large"><svg/)
+  assert.match(panel, /data-action="layout"[^>]*>.*<\/button>\n  <button class="icon-btn expand-btn" type="button" data-action="expand" aria-label="Open large" title="Open large"><svg/)
   assert.ok(!headerHtml([], 'light', false, '<h1>x</h1>', 'board').includes('data-action="expand"'))
 })
 
@@ -719,6 +719,22 @@ test('connect page: a line on how it works, three prefilled rows with hints, Con
   assert.match(connectPageHtml(connectView({ project: null, folder: null, repo: null, suggestions: null }), ''), /menu-button-label">Choose<.*setting-hint">Inside the repo\.</s)
 })
 
+test('header: the folder and Guide buttons always render; Open large and the theme toggle are the ones marked to give way', () => {
+  const html = headerHtml([], 'light', false, '<h1>x</h1>', 'list', 'idle', null, true)
+  assert.match(html, /class="icon-btn folder-btn" type="button" data-action="connect"/)
+  assert.match(html, /class="icon-btn guide-btn" type="button" data-action="guide"/)
+  assert.match(html, /class="icon-btn expand-btn" type="button" data-action="expand"/)
+  assert.match(html, /class="icon-btn theme-btn" type="button" data-action="theme"/)
+})
+
+test('connect page: the project’s own folder reads Connected; no project means Choose a project and no Connect', () => {
+  const web = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: 'agent/todos', createdAt: 0, open: 0, total: 0, sync: null }
+  assert.match(connectPageHtml(connectView({ project: web }), ''), /<span class="setting-name">Folder<\/span><span class="setting-hint">Connected<\/span>/)
+  const none = connectPageHtml(connectView({ project: null }), '')
+  assert.match(none, /data-menu="connect-project"><button[^>]*><span class="menu-button-label">Choose a project</)
+  assert.match(none, /data-action="connect-go" disabled>/)
+})
+
 test('connect page: after Connect, what it read, the files to convert and Done', () => {
   const read = { added: 10, updated: 2, removed: 0, errors: [{ file: 'agent/todos/plan.md', error: 'no title' }, { file: 'agent/todos/x.md', error: 'no title' }, { file: 'agent/todos/y.md', error: 'no title' }] }
   assert.equal(connectResultLine(read, 0), 'Read 12 to-dos · 3 files need converting')
@@ -729,6 +745,8 @@ test('connect page: after Connect, what it read, the files to convert and Done',
   assert.match(html, /<p class="connect-result" role="status">Read 12 to-dos · 3 files need converting<\/p>/)
   assert.match(html, /data-action="project-problems" data-tag="Web"[^>]*>3 files need converting<\/button>/, 'the convert block')
   assert.match(html, /<button class="start-btn" type="button" data-action="connect-done">Done<\/button>/)
+  const fewer = connectPageHtml(connectView({ project: { ...web, sync: sync('ok', []) }, result: { read, written: 0 } }), '')
+  assert.match(fewer, /<div class="connect-status">.*>3 files need converting<\/button>/s, 'counts come from the connect result, not the stored status')
   assert.ok(!html.includes('connect-go'), 'the rows give way to the result')
 })
 

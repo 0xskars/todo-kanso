@@ -277,7 +277,7 @@ export function headerHtml(
       ? ''
       : `\n  <button class="icon-btn" type="button" data-action="layout" data-value="${next}" aria-label="${toggleLabel}" title="${toggleLabel}">${next === 'board' ? BOARD_ICON : LIST_ICON}</button>`
   const large = expand
-    ? `\n  <button class="icon-btn" type="button" data-action="expand" aria-label="Open large" title="Open large">${EXPAND_ICON}</button>`
+    ? `\n  <button class="icon-btn expand-btn" type="button" data-action="expand" aria-label="Open large" title="Open large">${EXPAND_ICON}</button>`
     : ''
   const busy = refresh === 'busy'
   const reload =
@@ -287,7 +287,7 @@ export function headerHtml(
   return `<div class="head-text">${title}</div>
 <div class="head-actions">${reload}${toggle}${large}
   <button class="icon-btn${searching ? ' is-on' : ''}" type="button" data-action="search" aria-label="Search" title="Search (/)"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg></button>
-  <button class="icon-btn" type="button" data-action="theme" aria-label="${themeLabel}" title="${themeLabel}">${themeIcon}</button>
+  <button class="icon-btn theme-btn" type="button" data-action="theme" aria-label="${themeLabel}" title="${themeLabel}">${themeIcon}</button>
   <button class="icon-btn folder-btn${page === 'connect' ? ' is-on' : ''}" type="button" data-action="connect" aria-label="Connect a folder" title="Connect a folder">${FOLDER_ICON}</button>
   <button class="icon-btn guide-btn${page === 'guide' ? ' is-on' : ''}" type="button" data-action="guide" aria-label="Guide" title="Guide">${GUIDE_ICON}</button>
   <button class="icon-btn${page === 'settings' ? ' is-on' : ''}" type="button" data-action="settings" aria-label="Settings" title="Settings">${GEAR_ICON}</button>
@@ -855,7 +855,9 @@ export function connectPageHtml(v: ConnectView, nav: string): string {
   const note = v.note ? `<p class="send-note${v.note.error ? ' is-error' : ''}${v.note.leaving ? ' is-leaving' : ''}" role="status">${esc(v.note.text)}</p>` : ''
   const head = `${nav}\n<h1 class="page-title">Connect a folder</h1>\n${lead}`
   if (v.result) {
-    const status = v.project ? projectStatusHtml(v.project, v.convert) : ''
+    // The block counts what this connect read, like the line above it.
+    const read = v.project ? { ...v.project, sync: { state: 'ok' as const, files: 0, problems: v.result.read.errors, at: 0 } } : null
+    const status = read ? `<div class="connect-status">${projectStatusHtml(read, v.convert)}</div>` : ''
     return `${head}\n<p class="connect-result" role="status">${esc(connectResultLine(v.result.read, v.result.written))}</p>${status}${note}\n<div class="connect-actions"><button class="start-btn" type="button" data-action="connect-done">Done</button></div>`
   }
   const open = (name: string): boolean => v.menu?.name === name
@@ -863,7 +865,7 @@ export function connectPageHtml(v: ConnectView, nav: string): string {
   const p = v.project
   const project = v.naming
     ? '<input id="c-new" class="proj-input" placeholder="Project name" maxlength="60" autocomplete="off" spellcheck="false" aria-label="New project name" />'
-    : menuHtml(CONNECT_PROJECT, p ? esc(p.name) : 'Choose', connectProjectItems(v.projects), p?.name ?? '', open(CONNECT_PROJECT), active(CONNECT_PROJECT), 'connect-pick', 'Project')
+    : menuHtml(CONNECT_PROJECT, p ? esc(p.name) : 'Choose a project', connectProjectItems(v.projects), p?.name ?? '', open(CONNECT_PROJECT), active(CONNECT_PROJECT), 'connect-pick', 'Project')
   const repo = menuHtml(
     CONNECT_REPO,
     v.repo ? esc(repoLabel(v.repo)) : 'Choose',
@@ -890,7 +892,8 @@ export function connectPageHtml(v: ConnectView, nav: string): string {
         v.repo ? 'Scanning…' : 'Choose a repo first'
       )
   const found = v.suggestions?.find((s) => s.path === v.folder)
-  const folderText = !v.repo ? 'Inside the repo.' : scanning ? 'Scanning…' : found ? folderHint(found) : v.folder ? 'Empty — new folder' : ''
+  const own = Boolean(p?.folder && p.folder === v.folder && v.repo && p.repo?.toLowerCase() === v.repo.toLowerCase())
+  const folderText = !v.repo ? 'Inside the repo.' : own ? 'Connected' : scanning ? 'Scanning…' : found ? folderHint(found) : v.folder ? 'Empty — new folder' : ''
   const repoText = p && v.repo && p.repo?.toLowerCase() !== v.repo.toLowerCase() ? `Links it to ${p.name}.` : 'Open in Orca.'
   const ready = Boolean(p && v.repo && v.folder) && !v.busy
   const go = `<button class="start-btn connect-go" type="button" data-action="connect-go"${ready ? '' : ' disabled'}>${v.busy === 'connect' ? 'Connecting…' : 'Connect'}</button>`
