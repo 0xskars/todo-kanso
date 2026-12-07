@@ -185,7 +185,7 @@ test('clearing done asks first', () => {
 test('titles and labels are escaped, not injected', () => {
   const html = listHtml([todo({ title: '<img src=x onerror=alert(1)>', tags: ['"x'] })], 'all', '', 'any', {})
   assert.ok(!html.includes('<img'))
-  assert.ok(html.includes('&#60;img'))
+  assert.ok(html.includes('&lt;img'))
   assert.ok(!boardHtml([todo({ title: '<b>' })], '', 'any', {}).includes('<b>'))
   assert.ok(!detailsHtml(todo({ title: '"><script>' }), 'panel').includes('<script>'))
   assert.ok(!detailsLabelsHtml(todo({ tags: ['<b>'] }), {}, null).includes('<b>'))
@@ -487,7 +487,7 @@ test('details: Send to session lists running agents with their state and place; 
   assert.match(detailsAgentHtml(t, panel({ sending: true }), 0), /Sending…<\/span>/)
 
   assert.match(detailsAgentHtml(t, panel({ note: { text: 'Sent to Claude', error: false, leaving: false } }), 0), /<p class="send-note" role="status">Sent to Claude<\/p>$/)
-  assert.match(detailsAgentHtml(t, panel({ note: { text: '<b>no</b>', error: true, leaving: true } }), 0), /<p class="send-note is-error is-leaving" role="status">&#60;b&#62;no/)
+  assert.match(detailsAgentHtml(t, panel({ note: { text: '<b>no</b>', error: true, leaving: true } }), 0), /<p class="send-note is-error is-leaving" role="status">&lt;b&gt;no/)
   assert.match(detailsAgentHtml(t, panel({ copied: 'ok' }), 0), /class="text-btn copy-handoff copy-btn is-copied"[^>]*>.*<span class="copy-done" aria-hidden="true"><svg[^>]*>.*<\/svg>Copied<\/span>/)
   assert.match(detailsAgentHtml(t, panel({ copied: 'failed' }), 0), /copy-btn is-failed"[^>]*>.*Copy failed<\/span>/)
   assert.deepEqual(runningItems([]), [])
@@ -591,7 +591,7 @@ test('sub-issue chip, parent label, details section and parent property', () => 
   const a = todo({ id: 'a', ref: 'WEB-15', title: 'Tokens', parentId: 'p', status: 'done' })
   const b = todo({ id: 'b', ref: 'WEB-16', title: 'Toggle', parentId: 'p' })
   assert.equal(parentLabelHtml(null), '')
-  assert.equal(parentLabelHtml(parent), '<span class="parent-label" title="Sub-issue of Ship &#60;dark&#62; mode">↳ WEB-12</span>')
+  assert.equal(parentLabelHtml(parent), '<span class="parent-label" title="Sub-issue of Ship &lt;dark&gt; mode">↳ WEB-12</span>')
 
   const all = [parent, a, b]
   const list = listHtml(all, 'all', '', 'any', {})
@@ -609,7 +609,7 @@ test('sub-issue chip, parent label, details section and parent property', () => 
   assert.ok(!/All sub-issues done/.test(subIssuesHtml({ ...parent, status: 'done' }, [a])), 'not once the parent is done too')
 
   const link = parentLinkHtml(parent)
-  assert.match(link, /data-action="open" data-id="p"[^>]*><span class="parent-ref">WEB-12<\/span><span class="parent-title">Ship &#60;dark&#62; mode<\/span>/)
+  assert.match(link, /data-action="open" data-id="p"[^>]*><span class="parent-ref">WEB-12<\/span><span class="parent-title">Ship &lt;dark&gt; mode<\/span>/)
   assert.match(link, /data-action="parent-detach"/)
 
   const plain = todo({ id: 'c', ref: 'WEB-20', title: 'Docs' })

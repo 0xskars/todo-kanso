@@ -24,8 +24,8 @@ test('headings, lists, quotes, rules and paragraphs', () => {
 })
 
 test('inline marks and links; only http(s) and mailto links, everything escaped', () => {
-  assert.equal(inline('**b** *i* ~~s~~ `<x>`'), '<strong>b</strong> <em>i</em> <del>s</del> <code>&#60;x&#62;</code>')
-  assert.match(inline('[docs](https://x.dev/a?b=1&c=2)'), /<a href="https:\/\/x.dev\/a\?b=1&#38;c=2" data-action="link"/)
+  assert.equal(inline('**b** *i* ~~s~~ `<x>`'), '<strong>b</strong> <em>i</em> <del>s</del> <code>&lt;x&gt;</code>')
+  assert.match(inline('[docs](https://x.dev/a?b=1&c=2)'), /<a href="https:\/\/x.dev\/a\?b=1&amp;c=2" data-action="link"/)
   assert.ok(!inline('[x](javascript:alert(1))').includes('<a'))
   assert.ok(!renderMarkdown('<img src=x onerror=alert(1)>', 'notes').includes('<img'))
   assert.equal(inline('snake_case_name and 2*3*4'), 'snake_case_name and 2*3*4')
@@ -56,14 +56,14 @@ test('a click on a rendered block puts the caret at the end of its source line',
 test('tables with alignment, escaped cells and pipes', () => {
   const html = renderMarkdown('| Name | Size |\n|:-----|-----:|\n| <a> | 1 \\| 2 |\nafter', 'note')
   assert.match(html, /<div class="md-table"><table><thead><tr data-line="0"><th>Name<\/th><th class="right">Size<\/th><\/tr><\/thead>/)
-  assert.match(html, /<tr data-line="2"><td>&#60;a&#62;<\/td><td class="right">1 \| 2<\/td><\/tr><\/tbody><\/table><\/div><p data-line="3">after<\/p>/)
+  assert.match(html, /<tr data-line="2"><td>&lt;a&gt;<\/td><td class="right">1 \| 2<\/td><\/tr><\/tbody><\/table><\/div><p data-line="3">after<\/p>/)
   assert.ok(!renderMarkdown('a | b\nplain', 'note').includes('<table'), 'a pipe alone is not a table')
 })
 
 test('notes: code blocks get a header with the language and a copy button; to-dos keep plain blocks', () => {
   const md = '```ts\nconst a = "<b>"\n```'
-  assert.match(renderMarkdown(md, 'note'), /<div class="md-code"><span class="md-code-bar"><span class="md-lang">ts<\/span><button class="md-copy"[^]*<\/button><\/span><pre data-line="1"><code>const a = &#34;&#60;b&#62;&#34;<\/code><\/pre><\/div>/)
-  assert.equal(renderMarkdown(md, 'description'), '<pre data-line="1"><code>const a = &#34;&#60;b&#62;&#34;</code></pre>')
+  assert.match(renderMarkdown(md, 'note'), /<div class="md-code"><span class="md-code-bar"><span class="md-lang">ts<\/span><button class="md-copy"[^]*<\/button><\/span><pre data-line="1"><code>const a = &quot;&lt;b&gt;&quot;<\/code><\/pre><\/div>/)
+  assert.equal(renderMarkdown(md, 'description'), '<pre data-line="1"><code>const a = &quot;&lt;b&gt;&quot;</code></pre>')
 })
 
 test('a fence nested in a list item stays in the list and drops the item indentation, keeping deeper indents', () => {

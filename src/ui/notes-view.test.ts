@@ -8,7 +8,7 @@ test('notes are bars with created and edited dates; the note just left stays hig
   const a = makeNote({ body: '# <b>A</b>' }, 'a', 0)
   const b = updateNote(makeNote({ body: 'B', source: 'b.md' }, 'b', 0), { body: 'B2' }, HOUR)
   const html = notesListHtml([a, b], 'b', 3 * HOUR)
-  assert.match(html, /<button class="note-row" type="button" data-note-action="open" data-id="a"><span class="note-row-title">&#60;b&#62;A&#60;\/b&#62;<\/span><span class="note-meta" title="Created [^"]+">Created [^<·]+<\/span><\/button>/)
+  assert.match(html, /<button class="note-row" type="button" data-note-action="open" data-id="a"><span class="note-row-title">&lt;b&gt;A&lt;\/b&gt;<\/span><span class="note-meta" title="Created [^"]+">Created [^<·]+<\/span><\/button>/)
   assert.match(html, /<button class="note-row is-on"[^>]*data-id="b" title="b.md">[^]*>Created [^<·]+ · Edited 2h ago<\/span>/)
   assert.match(noteMetaHtml(b, 3 * HOUR), /title="Created [^"]+&#10;Edited [^"]+"|title="Created [^"]+\nEdited [^"]+"/, 'exact times on hover')
   assert.match(notesListHtml([], null, 0), /notes-empty[^]*data-note-action="new"/)
