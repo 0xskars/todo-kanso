@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { Todo } from './model'
@@ -126,9 +126,9 @@ test('a connected project writes <REF>.md in its folder, Refresh reads edits and
   const updated = list.find((t) => t.id === a.id)!
   assert.equal(updated.description, 'Repro steps')
   assert.equal(updated.notes, 'from the file')
-  // The agent's file keeps its name and gains an id and a ref.
+  // The agent's file keeps its name and its bytes until it changes in Kanso.
   assert.deepEqual(await settledFiles(todos, ['WEB-1.md', 'idea.md']), ['WEB-1.md', 'idea.md'])
-  assert.match(await readFile(`${todos}/idea.md`, 'utf8'), /^---\nid: .+\nref: WEB-3\ntitle: From an agent\n/)
+  assert.equal(await readFile(`${todos}/idea.md`, 'utf8'), '---\ntitle: From an agent\n---\n')
   const idea = list.find((t) => t.ref === 'WEB-3')!
   assert.equal(((await worker.request('todos.get', { id: idea.id })) as { file?: string }).file, `${todos}/idea.md`)
 
@@ -136,6 +136,50 @@ test('a connected project writes <REF>.md in its folder, Refresh reads edits and
   await worker.request('todos.refresh')
   assert.deepEqual(await settledFiles(todos, ['idea.md']), ['idea.md'])
   assert.deepEqual(await worker.request('todos.refresh'), { added: 0, updated: 0, removed: 0, errors: [] })
+  assert.deepEqual(worker.refusals, [])
+})
+
+test('connecting never rewrites files already in the folder; a Kanso edit writes only that file', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const docs = `${dir}/docs`
+  await mkdir(docs)
+  const plain = '# Launch checklist\n\nBook the venue first.\n'
+  const fronted = '---\ntitle: Ship docs\nowner: sam\n---\nWrite the guide.\n'
+  await writeFile(`${docs}/launch-checklist.md`, plain)
+  await writeFile(`${docs}/ship-docs.md`, fronted)
+  const unchanged = async (why: string, files = ['launch-checklist.md', 'ship-docs.md']): Promise<void> => {
+    for (const name of files) assert.equal(await readFile(`${docs}/${name}`, 'utf8'), name === 'ship-docs.md' ? fronted : plain, `${name} ${why}`)
+  }
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(dir) } }) })
+  const own = (await worker.request('todos.add', { text: 'Release notes +web' })) as Todo
+  const connected = (await worker.request('projects.connect', { name: 'web', folder: 'docs' })) as { project: ProjectInfo; read: RefreshSummary; written: number }
+  assert.deepEqual(connected.read, { added: 2, updated: 0, removed: 0, errors: [] })
+  assert.deepEqual([connected.written, connected.project.sync?.state, connected.project.sync?.files], [1, 'ok', 3])
+  await unchanged('after connect')
+  assert.deepEqual((await readdir(docs)).sort(), ['WEB-1.md', 'launch-checklist.md', 'ship-docs.md'])
+  const list = (await worker.request('todos.list')) as Todo[]
+  const launch = list.find((t) => t.title === 'Launch checklist')!
+  const ship = list.find((t) => t.title === 'Ship docs')!
+  assert.match(launch.ref, /^WEB-[23]$/)
+  assert.match(ship.ref, /^WEB-[23]$/)
+  assert.equal(launch.description, 'Book the venue first.')
+  assert.equal(((await worker.request('todos.get', { id: launch.id })) as { file?: string }).file, `${docs}/launch-checklist.md`)
+
+  assert.deepEqual(await worker.request('todos.refresh'), { added: 0, updated: 0, removed: 0, errors: [] })
+  await unchanged('after Refresh')
+  await worker.request('todos.update', { id: own.id, title: 'Release notes v2' })
+  const added = (await worker.request('todos.add', { text: 'Plan the launch +web' })) as Todo
+  assert.equal(added.ref, 'WEB-4')
+  assert.deepEqual(await settledFiles(docs, ['WEB-1.md', 'WEB-4.md', 'launch-checklist.md', 'ship-docs.md']), ['WEB-1.md', 'WEB-4.md', 'launch-checklist.md', 'ship-docs.md'])
+  assert.match(await readFile(`${docs}/WEB-1.md`, 'utf8'), /\ntitle: Release notes v2\n/)
+  await unchanged('after a sync pass')
+
+  await worker.request('todos.update', { id: ship.id, status: 'doing' })
+  await worker.request('todos.refresh')
+  const text = await readFile(`${docs}/ship-docs.md`, 'utf8')
+  assert.match(text, new RegExp(`^---\\nid: .+\\nref: ${ship.ref}\\ntitle: Ship docs\\nstatus: doing\\n`))
+  assert.match(text, /\nowner: sam\n---\n\nWrite the guide\.\n/)
+  await unchanged('when another to-do is edited', ['launch-checklist.md'])
   assert.deepEqual(worker.refusals, [])
 })
 

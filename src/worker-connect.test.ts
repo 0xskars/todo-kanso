@@ -67,7 +67,7 @@ test('connecting agent/todos imports its files under their own names, keeps unkn
   assert.deepEqual([scan.repo, scan.root, scan.suggestions[0]?.path], ['web', `${dir}/web`, 'agent/todos'])
 
   const connected = (await worker.request('projects.connect', { name: 'Web', folder: './agent/todos/' })) as Connected
-  assert.deepEqual([connected.project.repo, connected.project.folder, connected.written], ['web', 'agent/todos', 2])
+  assert.deepEqual([connected.project.repo, connected.project.folder, connected.written], ['web', 'agent/todos', 1])
   assert.deepEqual([connected.read.added, connected.read.errors.map((e) => e.file)], [1, [`${folder}/broken.md`]])
   assert.deepEqual(connected.project.sync?.problems.map((p) => p.file), ['broken.md'])
   assert.deepEqual(statusOf(worker).web.problems.map((p) => p.file), ['broken.md'])
@@ -76,18 +76,17 @@ test('connecting agent/todos imports its files under their own names, keeps unkn
   assert.equal(await readFile(`${folder}/README.md`, 'utf8'), '# Our to-dos\n')
   const fix = (await todos()).find((t) => t.title === 'Fix login')!
   assert.equal(fix.ref, 'WEB-2')
-  const text = await readFile(`${folder}/fix-login.md`, 'utf8')
-  assert.match(text, /^---\nid: .+\nref: WEB-2\ntitle: Fix login\n/)
-  assert.match(text, /\nassignee: sam\n/)
-  assert.match(text, /Safari only\./)
+  // Connecting leaves the file as it was; it gains front matter on its first edit in Kanso.
+  assert.equal(await readFile(`${folder}/fix-login.md`, 'utf8'), FIX_LOGIN)
   assert.equal(((await worker.request('todos.get', { id: ship.id })) as { file?: string }).file, `${folder}/WEB-1.md`)
   assert.equal(((await worker.request('todos.get', { id: fix.id })) as { file?: string }).file, `${folder}/fix-login.md`)
 
   // Edits keep the file's name and its unknown keys.
   await worker.request('todos.update', { id: fix.id, status: 'doing' })
   const edited = await settledText(`${folder}/fix-login.md`, /\nstatus: doing\n/)
-  assert.match(edited, /\nstatus: doing\n/)
+  assert.match(edited, /^---\nid: .+\nref: WEB-2\ntitle: Fix login\nstatus: doing\n/)
   assert.match(edited, /\nassignee: sam\n/)
+  assert.match(edited, /Safari only\./)
   assert.deepEqual((await readdir(folder)).sort(), ['README.md', 'WEB-1.md', 'broken.md', 'fix-login.md'])
   assert.equal(await readFile(`${folder}/broken.md`, 'utf8'), BROKEN)
 

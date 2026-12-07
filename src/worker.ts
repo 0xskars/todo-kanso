@@ -882,8 +882,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     return written
   }
 
-  /** Reads the connected folders in `map` (or `only` one) into the list, the files winning where they changed, then writes back. */
-  const readFolders = async (map: Folders, only?: string): Promise<{ summary: RefreshSummary; written: number }> => {
+  /** Reads the connected folders in `map` (or `only` one) into the list, the files winning where they changed, then writes back; `created`: files Kanso just wrote. */
+  const readFolders = async (map: Folders, only?: string, created?: ReadonlySet<string>): Promise<{ summary: RefreshSummary; written: number }> => {
     const files: { path: string; project: string; text: string }[] = []
     const dirs: string[] = []
     const errors: RefreshSummary['errors'] = []
@@ -904,7 +904,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         errors.push({ file: folder.dir, error: message(error) })
       }
     }
-    const merged = mergeFiles(await load(), files, dirs, await loadSynced(), Date.now(), newId)
+    const merged = mergeFiles(await load(), files, dirs, await loadSynced(), Date.now(), newId, created)
     const problems = new Map<string, Problems>()
     for (const [key, folder] of map) {
       if (!dirs.includes(folder.dir)) continue
@@ -1013,6 +1013,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const allDone = /(^|\/)done\.txt$/i.test(path)
       const taken = new Set((await readdir(folder.dir).catch(() => [])).map((n) => n.toLowerCase()))
       const now = Date.now()
+      const created = new Set<string>()
       for (const task of parseTodoTxt(text)) {
         const base = kebabName(task.title)
         let name = `${base}.md`
@@ -1031,9 +1032,10 @@ export default function activate(orca: OrcaWorkerApi): void {
           doneAt: done ? (task.doneAt ?? now) : null
         }
         await ensureFile(`${folder.dir}/${name}`, serializeTodo(todo))
+        created.add(`${folder.dir}/${name}`)
       }
       await orca.storage.set(IMPORTED_KEY, { ...imported, [path]: textHash(text) })
-      const { summary, written } = await readFolders(map, key)
+      const { summary, written } = await readFolders(map, key, created)
       return { project: (await infos([project], await load()))[0], read: summary, written }
     })
   )
