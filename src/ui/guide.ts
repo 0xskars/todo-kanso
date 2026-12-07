@@ -114,7 +114,7 @@ export const GUIDE_SECTIONS: readonly Section[] = [
       'One to-do per agent task, with the outcome in its description: the hand-off is all the agent gets.',
       'Use the address when you talk to an agent about a to-do.',
       'Notes for scratch, to-dos for work.',
-      'Connect a project to a folder (Manage projects, ⋯, Folder) when its to-dos belong in the repo; press Refresh after agents edit them.',
+      'Connect a project to a folder (the folder button in the header, or Settings › Projects › Connect folder) when its to-dos belong in the repo; press Refresh after agents edit them.',
       'Look over In review before you mark it Done.'
     ]
   },

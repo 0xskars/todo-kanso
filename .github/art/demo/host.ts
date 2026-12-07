@@ -64,7 +64,8 @@ const todos: Todo[] = [
 const projects: Project[] = [
   { name: 'Web', color: 'teal', repo: 'acme/web', folder: 'agent/todos', createdAt: now - 30 * day },
   { name: 'API', color: 'yellow', repo: 'acme/api', folder: '.kanso/todos', createdAt: now - 30 * day },
-  { name: 'Docs', color: 'green', repo: null, folder: null, createdAt: now - 30 * day }
+  { name: 'Docs', color: 'green', repo: null, folder: null, createdAt: now - 30 * day },
+  { name: 'Mobile', color: 'blue', repo: null, folder: null, createdAt: now - 2 * day }
 ]
 
 const note = (id: string, title: string, body: string, ago: number): Note => ({ id, title, body, source: null, createdAt: now - ago, updatedAt: now - ago })
@@ -100,7 +101,8 @@ const requests: Record<string, unknown> = {
   'workspaces.list': {
     workspaces: [
       { id: 'ws-web', name: 'web', branch: 'feat/login', project: 'acme/web' },
-      { id: 'ws-api', name: 'api', branch: 'main', project: 'acme/api' }
+      { id: 'ws-api', name: 'api', branch: 'main', project: 'acme/api' },
+      { id: 'ws-docs', name: 'docs', branch: 'main', project: 'acme/docs' }
     ],
     focused: 'ws-web'
   },
@@ -115,6 +117,8 @@ const info = (name: string) => {
   const p = projects.find((r) => r.name.toLowerCase() === name.toLowerCase())
   return p && { ...p, open: 0, total: 0, sync: null }
 }
+// What connecting Web reads: 12 to-dos and 3 list files to convert.
+const read = { added: 12, updated: 0, removed: 0, errors: ['TODO.md', 'docs/plan.md', 'notes/ideas.md'].map((file) => ({ file, error: 'missing frontmatter: add a --- block with a title' })) }
 const replies: Record<string, (input: Record<string, unknown>) => unknown> = {
   'projects.folders': async () => {
     await new Promise((r) => setTimeout(r, 1500))
@@ -129,7 +133,16 @@ const replies: Record<string, (input: Record<string, unknown>) => unknown> = {
       truncated: false
     }
   },
-  'projects.connect': ({ name }) => ({ project: info(String(name)), read: { read: 0, problems: [] }, written: 0 }),
+  'projects.connect': ({ name }) => ({ project: info(String(name)), read, written: 0 }),
+  'projects.setup': ({ name }) => ({ project: info(String(name)), read, written: 0, sent: true }),
+  'todos.openFile': () => ({ opened: true }),
+  // To-dos in Web live in its folder, named after their titles.
+  'todos.get': ({ id }) => {
+    const t = todos.find((x) => x.id === id)
+    if (!t) return null
+    const slug = t.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+    return t.project === 'Web' ? { ...t, file: `/Users/demo/code/web/agent/todos/${slug}.md` } : t
+  },
   'projects.disconnect': ({ name }) => info(String(name)),
   'projects.convert': () => ({ sent: true, files: 2 })
 }

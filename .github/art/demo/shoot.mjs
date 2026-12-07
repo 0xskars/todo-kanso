@@ -19,6 +19,27 @@ const TALL = [420, 872]
 
 /** Each state as the page opens it (`ui`, `notesUi`: stored view state) and the clicks that follow. */
 const SCENES = {
+  'r3-header': { page: 'panel', size: [420, 360], notesUi: { collapsed: true } },
+  'r3-header-300': { page: 'panel', size: [300, 360], notesUi: { collapsed: true } },
+  'r3-connect': { page: 'panel', ui: { scope: 'project:Web' }, notesUi: { collapsed: true }, steps: openConnect },
+  'r3-connect-300': { page: 'panel', ui: { scope: 'project:Web' }, size: [300, 800], notesUi: { collapsed: true }, steps: openConnect },
+  'r3-connect-repo': { page: 'panel', ui: { scope: 'project:Web' }, notesUi: { collapsed: true }, steps: (tab) => connectMenu(tab, 'connect-repo') },
+  'r3-connect-folder': { page: 'panel', ui: { scope: 'project:Web' }, notesUi: { collapsed: true }, steps: (tab) => connectMenu(tab, 'connect-folder') },
+  'r3-connect-agent': { page: 'panel', ui: { scope: 'project:Web' }, notesUi: { collapsed: true }, steps: (tab) => connectMenu(tab, 'connect-agent') },
+  'r3-connect-done': {
+    page: 'panel',
+    ui: { scope: 'project:Web' },
+    notesUi: { collapsed: true },
+    steps: async (tab) => {
+      await openConnect(tab)
+      await tab.click('[data-action="connect-go"]:not([disabled])', '[data-action="connect-done"]')
+    }
+  },
+  'r3-projects': { page: 'panel', notesUi: { collapsed: true }, steps: openProjects },
+  'r3-empty': { page: 'panel', notesUi: { collapsed: true }, ui: { scope: 'project:Mobile' }, ready: '.empty-connect' },
+  'r3-file': { page: 'panel', notesUi: { collapsed: true }, steps: openFileRow },
+  'r3-file-300': { page: 'panel', size: [300, 800], notesUi: { collapsed: true }, steps: openFileRow },
+  'r3-guide-files': { page: 'panel', notesUi: { collapsed: true }, steps: async (tab) => (await openGuide(tab), tab.top('#g-files')) },
   'cn-projects': { page: 'panel', notesUi: { collapsed: true }, steps: openProjects },
   'cn-projects-300': { page: 'panel', size: [300, 800], notesUi: { collapsed: true }, steps: openProjects },
   'cn-folder-scanning': { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => openFolder(tab, false) },
@@ -165,6 +186,27 @@ const SCENES = {
       await tab.click('[data-action="close"]', '#list [data-action="open"]')
     }
   }
+}
+
+/** The header's folder button; waits for the folder scan of the prefilled repo. */
+async function openConnect(tab) {
+  // The header button hides at narrow widths; Settings › Projects › Connect folder is the other way in.
+  if (await tab.call(() => document.querySelector('.folder-btn')?.offsetParent)) await tab.click('.folder-btn', '.connect-steps')
+  else (await openProjects(tab), await tab.click('.page-action[data-action="connect"]', '.connect-steps'))
+  await tab.waitFor(() => !document.querySelector('.connect-steps')?.textContent.includes('Scanning'))
+}
+
+async function connectMenu(tab, name) {
+  await openConnect(tab)
+  await tab.click(`[data-action="menu"][data-value="${name}"]`, `[data-menu="${name}"] .menu-list`)
+  await tab.fit(`[data-menu="${name}"] .menu-list`)
+}
+
+/** Ship dark mode (Web, connected) with its File row shown. */
+async function openFileRow(tab) {
+  await openTodo(tab, 'web-2')
+  await tab.waitFor(() => !document.querySelector('#d-file-row')?.hidden)
+  await tab.fit('#d-file-row')
 }
 
 async function openProjects(tab) {
@@ -351,8 +393,8 @@ async function captures(bundles, out, only = []) {
       for (const theme of THEMES) {
         const seed = encodeURIComponent(JSON.stringify({ theme, ui: scene.ui, notesUi: scene.notesUi }))
         await tab.open(`${pages[scene.page]}#${seed}`, scene.size ?? PANEL, scene.scale)
-        await tab.waitFor(() => document.querySelector('[data-action="open"]'))
-        if (scene.ready) await tab.waitFor((s) => document.querySelector(s), scene.ready)
+        if (!scene.ready) await tab.waitFor(() => document.querySelector('[data-action="open"]'))
+        else await tab.waitFor((s) => document.querySelector(s), scene.ready)
         await scene.steps?.(tab)
         await tab.shot(join(out, `${name}-${theme}.png`))
       }
