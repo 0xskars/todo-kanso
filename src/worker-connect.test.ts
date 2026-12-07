@@ -288,3 +288,53 @@ test('projects.convert pastes the brief for the files that need converting into 
   assert.equal(await readFile(`${folder}/broken.md`, 'utf8'), BROKEN)
   assert.deepEqual(worker.refusals, [])
 })
+
+test('a root todo.txt is listed with its count, imports as kebab-named files, and is listed again only once it changes', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const folder = `${dir}/web/.kanso/todos`
+  const txt = '(A) 2024-03-01 Call bank about card +finance @phone due:2024-03-05\nx 2024-03-04 2024-03-01 Renew domain +web\nBuy printer ink\n'
+  await mkdir(folder, { recursive: true })
+  await writeFile(`${dir}/web/TODO.txt`, txt)
+  await writeFile(`${folder}/renew-domain.md`, '---\ntitle: Renew domain\n---\n')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web', 'api') } }) })
+  await worker.request('projects.add', { name: 'Web' })
+  await worker.request('projects.add', { name: 'Api' })
+  await worker.request('projects.connect', { name: 'Web' })
+  assert.deepEqual(statusOf(worker).web.imports, [{ file: 'TODO.txt', tasks: 3 }])
+
+  await assert.rejects(worker.request('projects.importTodoTxt', { name: 'Web', file: 'other.txt' }), invalid)
+  await assert.rejects(worker.request('projects.importTodoTxt', { name: 'Api', file: 'TODO.txt' }), invalid)
+
+  const done = (await worker.request('projects.importTodoTxt', { name: 'Web', file: 'TODO.txt' })) as Connected
+  assert.deepEqual([done.read.added, done.project.sync?.imports], [4, undefined])
+  assert.deepEqual((await readdir(folder)).sort(), ['buy-printer-ink.md', 'call-bank-about-card.md', 'renew-domain-2.md', 'renew-domain.md'])
+  assert.equal(await readFile(`${dir}/web/TODO.txt`, 'utf8'), txt)
+  const call = await readFile(`${folder}/call-bank-about-card.md`, 'utf8')
+  assert.match(call, /\nref: WEB-\d+\n/)
+  assert.match(call, /\npriority: high\n/)
+  assert.match(call, /\ndue: 2024-03-05\n/)
+  assert.match(call, /## Notes\n\nSource: TODO\.txt\n/)
+  assert.match(await readFile(`${folder}/renew-domain-2.md`, 'utf8'), /\nstatus: done\n/)
+
+  await worker.request('todos.refresh', { project: 'Web' })
+  assert.equal(statusOf(worker).web.imports, undefined)
+  await assert.rejects(worker.request('projects.importTodoTxt', { name: 'Web', file: 'TODO.txt' }), invalid)
+  await writeFile(`${dir}/web/TODO.txt`, `${txt}Pay rent\n`)
+  await worker.request('todos.refresh', { project: 'Web' })
+  assert.deepEqual(statusOf(worker).web.imports, [{ file: 'TODO.txt', tasks: 4 }])
+})
+
+test('a .md the folder .kansoignore lists is never read', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const folder = `${dir}/web/.kanso/todos`
+  await mkdir(folder, { recursive: true })
+  await writeFile(`${folder}/fix-login.md`, FIX_LOGIN)
+  await writeFile(`${folder}/plan.md`, '- [ ] one\n- [ ] two\n')
+  await writeFile(`${folder}/.kansoignore`, '# lists\nPlan.md\n')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
+  await worker.request('projects.add', { name: 'web' })
+  const connected = (await worker.request('projects.connect', { name: 'web' })) as Connected
+  assert.deepEqual([connected.read.added, connected.read.errors], [1, []])
+  assert.deepEqual((await todos()).map((t) => t.title), ['Fix login'])
+  assert.equal(await readFile(`${folder}/plan.md`, 'utf8'), '- [ ] one\n- [ ] two\n')
+})
