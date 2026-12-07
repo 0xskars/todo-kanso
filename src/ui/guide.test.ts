@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { handoffText, parseQuickAdd, STATUSES, type Todo } from '../model'
-import { parseTodoFile, serializeTodo, TODO_DIR } from '../todofile'
+import { parseTodoFile, serializeTodo } from '../todofile'
 import { esc, unesc } from './html'
 import { AGENT_BRIEF, GUIDE_SECTIONS, guideHtml, QUICK_ADD_EXAMPLES } from './guide'
 
@@ -50,7 +50,8 @@ test('the agent instructions match the hand-off and the file format', () => {
   assert.ok(AGENT_BRIEF.includes('`Todo Kanso to-do <ADDRESS>: <title>`'))
   for (const part of ['Notes:', 'Links:']) assert.ok(handoffText(todo).includes(part) && AGENT_BRIEF.includes(`\`${part}\``), part)
   assert.ok(handoffText(todo, '/r/.kanso/todos/WEB-12.md').includes('File: /r/.kanso/todos/WEB-12.md'))
-  assert.ok(AGENT_BRIEF.includes(`\`${TODO_DIR}/<ADDRESS>.md\``))
+  assert.ok(AGENT_BRIEF.includes('connected to a folder') && AGENT_BRIEF.includes('`<ADDRESS>.md`'), 'names the connected folder and the file names')
+  assert.match(AGENT_BRIEF, /Files keep their names/)
   const keys = [...serializeTodo(todo).matchAll(/^([a-z]+):/gm)].map((m) => m[1])
   for (const key of keys) assert.ok(AGENT_BRIEF.includes(`\`${key}\``), `front matter ${key}`)
   assert.ok(AGENT_BRIEF.includes(`(${STATUSES.join(', ')})`), 'every status')

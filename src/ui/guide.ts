@@ -11,13 +11,14 @@ The user keeps to-dos in Todo Kanso, a to-do list in Orca.
 - A to-do handed to you starts with \`Todo Kanso to-do <ADDRESS>: <title>\`, then its description (what done looks like), \`Notes:\` and \`Links:\`.
 - Name the address, such as WEB-12, when you report on a to-do.
 
-In file mode each to-do is also a file, \`.kanso/todos/<ADDRESS>.md\` in its repo; the hand-off names it on a \`File:\` line.
+In a project connected to a folder, each to-do is also a \`.md\` file in that folder of its repo; the hand-off names it on a \`File:\` line.
 
-- Front matter: \`id\`, \`ref\`, \`parent\`, \`title\`, \`status\`, \`priority\`, \`labels\`, \`links\`, \`created\`, \`updated\`, \`completed\`. The description follows; notes go under \`## Notes\`.
+- Files keep their names; to-dos created in Todo Kanso are named \`<ADDRESS>.md\`. \`README\`, \`INDEX\`, \`CHANGELOG\`, \`AGENTS\` and \`CLAUDE\` files, and names starting with \`_\` or \`.\`, are not to-dos.
+- Front matter: \`id\`, \`ref\`, \`parent\`, \`title\`, \`status\`, \`priority\`, \`labels\`, \`links\`, \`created\`, \`updated\`, \`completed\`. Other keys are kept. The description follows; notes go under \`## Notes\`.
 - You may change \`status\` (backlog, ready, doing, review, done) and the notes; then set \`updated\` to the current UTC time. Never change \`id\` or \`ref\`.
 - When you finish, set \`status: review\`.
 - A sub-issue is a file with \`parent: <ADDRESS>\`, its parent's address; a sub-issue cannot have its own.
-- To add a to-do, create a new \`.md\` file there; only \`title\` is needed:
+- To add a to-do, create a new \`.md\` file in the folder; only \`title\` is needed:
 
 \`\`\`md
 ---
@@ -86,6 +87,7 @@ export const GUIDE_SECTIONS: readonly Section[] = [
       'Linked agents show their live state; click one to jump back or resume it.',
       'Status follows the agent: working → In progress, done → In review.',
       'An agent running in Orca can also claim a to-do itself, through the CLI on development loads.',
+      'In a project connected to a folder, the hand-off names the to-do’s file. Files Todo Kanso cannot read show under the project in Manage projects; **Send to agent** or **Copy brief** has an agent convert them.',
       'Split a large to-do into sub-issues and hand each to its own agent; each hand-off names its parent.'
     ]
   },
@@ -96,7 +98,7 @@ export const GUIDE_SECTIONS: readonly Section[] = [
       'One to-do per agent task, with the outcome in its description: the hand-off is all the agent gets.',
       'Use the address when you talk to an agent about a to-do.',
       'Notes for scratch, to-dos for work.',
-      'Files storage when the to-dos belong in the repo; press Refresh after agents edit them.',
+      'Connect a project to a folder (Manage projects, ⋯, Folder) when its to-dos belong in the repo; press Refresh after agents edit them.',
       'Look over In review before you mark it Done.'
     ]
   },

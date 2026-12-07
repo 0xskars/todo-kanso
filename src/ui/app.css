@@ -3390,6 +3390,69 @@ html.dark[data-appearance='auto'] .segmented::before {
   font-size: 12.5px;
 }
 
+.proj-row.is-connect {
+  background: var(--hover);
+}
+
+/* A connected project's quiet status line; files to convert open into a list with Send and Copy. */
+.proj-status {
+  min-width: 0;
+  margin: -4px 0 4px 28px;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proj-status.is-open {
+  white-space: normal;
+}
+
+.link-btn {
+  padding: 0;
+  color: var(--text-2);
+  font-size: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 2px;
+}
+
+.link-btn:hover {
+  color: var(--text);
+}
+
+.convert-files {
+  display: grid;
+  gap: 2px;
+  margin: 6px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.convert-file {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.convert-name {
+  flex: 0 1 auto;
+  max-width: 50%;
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.convert-error {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .proj-list .palette {
   margin: 4px 6px 6px 24px;
 }

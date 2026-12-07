@@ -13,6 +13,17 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Hand-offs name a sub-issue's parent, and list a parent's sub-issues with their status.
 - Requests: `todos.add` and `todos.update` take `parent` (an id or address; `null` clears it); `todos.get` returns `parent` and `children`. Removing a parent keeps its sub-issues.
 - File storage writes `parent: WEB-12` on sub-issues and reads it back on Refresh.
+- **Connect folder** ([#1](https://github.com/0xskars/todo-kanso/issues/1)): a project's `⋯` › Folder in Manage projects connects it to a folder in its repo, syncing both ways. Todo Kanso suggests folders that hold to-dos, with what each holds; **Other folder…** takes any path. Disconnecting deletes nothing.
+- **Convert with agent**: files Todo Kanso cannot read are listed under their project with the reason; **Send to agent** or **Copy brief** hands an agent the job of converting them. Refresh shows what is left.
+- Lenient reading: a file without front matter reads its title from the first heading or its name, and common keys such as `state`, `tags` and `url` are understood.
+- Requests: `projects.folders`, `projects.connect`, `projects.disconnect`, `projects.convert`; `todos.refresh` takes `project`.
+
+### Changed
+
+- Settings › Storage is replaced by a folder per project. Projects that used `files` are connected to `.kanso/todos` automatically, with no file rewritten.
+- Files in a connected folder keep their names; only to-dos created in Todo Kanso are named `<ADDRESS>.md`.
+- Front-matter keys Todo Kanso does not know survive its writes, and a file it cannot read is never overwritten.
+- The header's Refresh shows only when a project is connected to a folder.
 
 ### Fixed
 
