@@ -3767,6 +3767,16 @@ html.dark[data-appearance='auto'] .segmented::before {
   transform-origin: top right;
 }
 
+.connect-step .setting-hint.is-error {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.connect-control .menu-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .connect-control .proj-input {
   width: 100%;
 }
