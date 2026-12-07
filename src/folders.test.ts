@@ -80,7 +80,7 @@ test('scanTree stops at depth 3, never follows a symlink loop, and skips build f
 test('scanTree leaves out the names a folder\'s .kansoignore lists', async () => {
   const root = await mkdtemp(`${tmpdir()}/kanso-ignore-`)
   try {
-    await mkdir(`${root}/todos`)
+    await mkdir(`${root}/todos`, { recursive: true })
     await writeFile(`${root}/todos/TODO.md`, '- [ ] a\n- [ ] b\n')
     await writeFile(`${root}/todos/fix-login.md`, '---\ntitle: Fix login\n---\n')
     await writeFile(`${root}/todos/.kansoignore`, '# split\ntodo.md\n')
