@@ -2,6 +2,8 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { Todo } from './model'
+import type { ProjectInfo } from './projects'
+import type { RefreshSummary } from './todofile'
 import * as workerModule from './worker'
 
 /** The folder's files once the debounced writes match `want`, or as they are after 5 s. */
@@ -96,17 +98,17 @@ test('send to session: lists running agents everywhere, pastes the hand-off (sho
   assert.deepEqual(worker.refusals, [])
 })
 
-test('file mode writes .kanso/todos/<REF>.md, and Refresh reads edits and deletions back', async () => {
+test('a connected project writes <REF>.md in its folder, Refresh reads edits and deletions back, and file names are kept', async () => {
   dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
   const todos = `${dir}/.kanso/todos`
-  worker = await mountWorker(workerModule, {
-    host: mockHost({ settings: { 'storage.mode': 'files' }, results: { 'workspace.list': listing(dir) } })
-  })
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(dir) } }) })
   const a = (await worker.request('todos.add', { text: 'Fix: login #auth +web' })) as Todo
   await worker.request('todos.add', { text: 'Second +web' })
   await worker.request('todos.add', { text: 'Not in a repo' })
-  // The real debounce: mountWorker has no fake clock.
-  assert.deepEqual(await settledFiles(todos, ['WEB-1.md', 'WEB-2.md']), ['WEB-1.md', 'WEB-2.md'])
+  const connected = (await worker.request('projects.connect', { name: 'web' })) as { project: ProjectInfo; read: RefreshSummary; written: number }
+  assert.deepEqual([connected.project.repo, connected.project.folder, connected.project.sync?.state, connected.written], ['web', '.kanso/todos', 'ok', 2])
+  assert.deepEqual(connected.read, { added: 0, updated: 0, removed: 0, errors: [] })
+  assert.deepEqual((await readdir(todos)).sort(), ['WEB-1.md', 'WEB-2.md'])
   const text = await readFile(`${todos}/WEB-1.md`, 'utf8')
   assert.match(text, /^---\nid: .+\nref: WEB-1\ntitle: "Fix: login"\nstatus: ready\npriority:\nlabels: \[auth\]\n/)
   assert.equal(((await worker.request('todos.get', { ref: 'WEB-1' })) as { file?: string }).file, `${todos}/WEB-1.md`)
@@ -124,12 +126,15 @@ test('file mode writes .kanso/todos/<REF>.md, and Refresh reads edits and deleti
   const updated = list.find((t) => t.id === a.id)!
   assert.equal(updated.description, 'Repro steps')
   assert.equal(updated.notes, 'from the file')
-  // The agent's file is renamed to its ref.
-  assert.deepEqual(await settledFiles(todos, ['WEB-1.md', 'WEB-3.md']), ['WEB-1.md', 'WEB-3.md'])
+  // The agent's file keeps its name and gains an id and a ref.
+  assert.deepEqual(await settledFiles(todos, ['WEB-1.md', 'idea.md']), ['WEB-1.md', 'idea.md'])
+  assert.match(await readFile(`${todos}/idea.md`, 'utf8'), /^---\nid: .+\nref: WEB-3\ntitle: From an agent\n/)
+  const idea = list.find((t) => t.ref === 'WEB-3')!
+  assert.equal(((await worker.request('todos.get', { id: idea.id })) as { file?: string }).file, `${todos}/idea.md`)
 
   await worker.request('todos.update', { id: a.id, project: null })
   await worker.request('todos.refresh')
-  assert.deepEqual(await settledFiles(todos, ['WEB-3.md']), ['WEB-3.md'])
+  assert.deepEqual(await settledFiles(todos, ['idea.md']), ['idea.md'])
   assert.deepEqual(await worker.request('todos.refresh'), { added: 0, updated: 0, removed: 0, errors: [] })
   assert.deepEqual(worker.refusals, [])
 })
