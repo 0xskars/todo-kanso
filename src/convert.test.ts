@@ -87,6 +87,17 @@ test('the brief keeps other files and titles as they are', () => {
   assert.ok(brief.includes('only the lines the error named changed'))
 })
 
+test('both briefs keep titles to the first sentence and move the rest into the body', () => {
+  for (const brief of [convertBrief(input), setupBrief({ repo: '/work/acme', folder: 'agent/todos', project: 'Web' })]) {
+    assert.ok(brief.includes("title is the task's first sentence, word for word"))
+    assert.ok(brief.includes('at most about 80 characters'))
+    assert.ok(brief.includes('the rest of it goes, word for word, at the top of the body'))
+    assert.ok(brief.includes('Never reword or shorten words; split only at a sentence end'))
+    assert.ok(brief.includes('the rest of a longer task is word for word at the top of the body'))
+    assert.ok(!brief.includes("task's own text"))
+  }
+})
+
 test('the brief asks for kebab-case labels', () => {
   const brief = convertBrief(input)
   assert.ok(brief.includes('lower-case kebab-case words, no spaces or punctuation besides `-`'))

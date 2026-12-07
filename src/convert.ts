@@ -64,6 +64,9 @@ const mappingRules = (folder: string): string => `- Invalid values: \`state: ope
 - A file holding many tasks (checklist, task list, plan with phases, one-task-per-line list): create one new file per top-level task in \`${folder}\`, named from the title in kebab-case. \`[x]\` or \`x \` → done; otherwise status from the enclosing heading (Doing/In progress → doing, Review → review, Later/Backlog/Someday → backlog, Done → done), else ready. A heading that is a topic, not a stage, becomes a label: shorten it to its topic in kebab-case. Nested items become a \`- [ ]\`/\`- [x]\` checklist in the description. Inline \`#tag\`, \`+project\`, \`@context\` → labels. Add a Notes line \`Source: <original file>\`. Put the original's file name in \`.kansoignore\` (see Safety).
 - Logs, history and prose that are not tasks: do not turn into to-dos.`
 
+// How a new file's title is cut from its task; both briefs use it.
+const TITLE_RULE = `A new file's title is the task's first sentence, word for word (minus checkbox, dates, priority marks, tags and other markers), at most about 80 characters. When the task text is longer, the rest of it goes, word for word, at the top of the body (the description). Never reword or shorten words; split only at a sentence end (or, for a single long sentence, at a natural break such as \`:\` or \` — \`).`
+
 // Safety rules after the brief's own first line.
 const SAFETY_RULES = `- Never write \`id\`, \`ref\` or \`parent\`; Todo Kanso assigns addresses on Refresh.
 - Never invent dates, priorities or tasks. If an item is unclear, convert it with status backlog and quote the source line under \`## Notes\`.
@@ -78,7 +81,7 @@ const selfCheck = (scope: string[]): string =>
     'No `id`, `ref` or `parent` you added.',
     'Every source task appears in exactly one file; no source value was dropped.',
     ...scope,
-    "Each new title is the task's own text, word for word.",
+    "Each new title is the task's first sentence, word for word, at most about 80 characters; the rest of a longer task is word for word at the top of the body.",
     'Every label is lower-case kebab-case: no spaces or punctuation besides `-`.'
   ]
     .map((line, i) => `${i + 1}. ${line}`)
@@ -99,7 +102,7 @@ Before you start:
 - Change only the files listed under Files that fail and the new files you create. Every other file already reads fine: leave it exactly as it is, byte for byte, even if it looks different from the format below.
 - Do not convert files that are not \`.md\` (such as \`todo.txt\` or \`done.txt\`); Todo Kanso imports those itself.
 - In a file you fix in place, change only what the error names; keep every other key, value and line exactly as written (no renaming keys, no reformatting dates or lists).
-- A new file's title is the task's own text, word for word (minus checkbox, dates, priority marks, tags and other markers); do not reword or add to it.
+- ${TITLE_RULE}
 
 ## Files that fail
 ${fileList(files)}
@@ -137,7 +140,7 @@ Todo Kanso reads this folder as one to-do per \`.md\` file. Gather the to-dos th
 ## Steps
 1. Look through the repository for existing to-do lists: \`TODO\`, \`TASKS\`, \`PLAN\`, \`ROADMAP\`, \`CHECKLIST\` and \`BACKLOG\` files (any case, any extension, anywhere in a name such as \`launch-checklist.md\`), \`todo.txt\`, folders like \`todos/\`, \`tasks/\` and \`agent/todos/\`, issue-like markdown (one task or bug per file), and any markdown file whose content is mostly a task checklist (lines starting with \`- [ ]\`, \`- [x]\` or \`* [ ]\`). Design notes, plans written as prose, brainstorms and docs are not to-do lists unless they hold task checkboxes.
 2. List what you found, with the number of tasks in each, before you write anything. If you found more than one source, convert them all only when each is clearly a task list; when unsure about one, list it and skip it.
-3. Convert every open and done task into one new \`.md\` file per task in \`${folder}\`, named from the title in kebab-case, in the format below. A new file's title is the task's own text, word for word (minus checkbox, dates, priority marks, tags and other markers).
+3. Convert every open and done task into one new \`.md\` file per task in \`${folder}\`, named from the title in kebab-case, in the format below. ${TITLE_RULE}
 4. A list file that lives inside \`${folder}\`: add its file name on its own line to \`${folder}/.kansoignore\` (create it if missing) so Todo Kanso stops reading it.
 
 ${formatSection()}
