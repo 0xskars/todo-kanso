@@ -12,11 +12,18 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Let an agent set it up**: an agent finds existing to-do lists in the repo and writes one file per task. Request: `projects.setup`.
 - Details of a to-do in a connected project show its **File** with **Open**. Request: `todos.openFile`.
 - Guide: a **To-dos as files** section.
+- Settings › **Theme**, for narrow panels where the header hides its theme button.
 
 ### Changed
 
 - A file without front matter that holds several tasks is listed for conversion instead of read as one to-do.
 - Folder suggestions count only files with front matter, or files in folders named like todos or tasks; a docs folder is no longer offered.
+- Connecting a folder never rewrites the files already in it; a file changes only when you edit its to-do in Todo Kanso.
+- The conversion and setup briefs find checklist files, skip prose and design notes, keep titles to the task's first sentence, and leave every other file as it is.
+
+### Fixed
+
+- **Send to agent** and **Send to session** no longer fail on long text; it arrives as one paste.
 
 ## [0.4.0] - 2026-12-07
 
