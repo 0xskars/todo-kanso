@@ -5,7 +5,7 @@ import { scanTree } from './filesync'
 import { type DirSample, rankFolders, SCAN_LIMITS, skipDir } from './folders'
 
 const kanso = (n: number) => ({ name: `WEB-${n}.md`, text: `---\nid: k${n}\nref: WEB-${n}\ntitle: Kanso ${n}\n---\n` })
-const plain = (n: number) => ({ name: `task-${n}.md`, text: `---\ntitle: Task ${n}\n---\nBody\n` })
+const plain = (n: number) => ({ name: `task-${n}.md`, text: `---\ntitle: Task ${n}\nstatus: open\n---\nBody\n` })
 const prose = (n: number) => ({ name: `note-${n}.md`, text: `---\ntitle: "broken ${n}\n---\n` })
 const dir = (path: string, samples: { name: string; text: string }[], extra: string[] = []): DirSample => ({
   path,
@@ -39,6 +39,25 @@ test('plain markdown counts only in folders named like to-dos, and front matter 
   assert.equal(ranked.some((s) => s.path === 'docs'), false)
   assert.deepEqual(ranked.find((s) => s.path === 'todos'), { path: 'todos', files: 5, todos: 5, kanso: 0, convert: 0 })
   assert.deepEqual(ranked.map((s) => s.path), ['work/items', 'todos', '.kanso/todos'])
+})
+
+test('counts describe only the files read, and say how many were', () => {
+  const valid = Array.from({ length: 19 }, (_, i) => kanso(i + 1))
+  const d = dir('.kanso/todos', valid.slice(0, 12), valid.slice(12).map((s) => s.name))
+  const s = rankFolders([d], null).find((x) => x.path === '.kanso/todos')
+  assert.deepEqual(s, { path: '.kanso/todos', files: 19, todos: 12, kanso: 12, convert: 0, sampled: 12 })
+})
+
+test('documents with title/date front matter and prose plans are not offered; status files are', () => {
+  const doc = (n: number) => ({ name: `idea-${n}.md`, text: `---\ntitle: Idea ${n}\ndate: 2026-01-0${n}\nauthor: me\n---\nText\n` })
+  const plan = (n: number) => ({ name: `plan-${n}.md`, text: `# Plan ${n}\n\nWe will do things.\n` })
+  const ranked = rankFolders(
+    [dir('docs/brainstorms', [1, 2, 3, 4].map(doc)), dir('docs/plans', [1, 2, 3, 4].map(plan)), dir('work/items', [plain(1), plain(2), plain(3)])],
+    null
+  )
+  assert.equal(ranked.some((s) => s.path === 'docs/brainstorms'), false)
+  assert.equal(ranked.some((s) => s.path === 'docs/plans'), false)
+  assert.deepEqual(ranked.find((s) => s.path === 'work/items'), { path: 'work/items', files: 3, todos: 3, kanso: 0, convert: 0 })
 })
 
 test('in other folders plain files are offered for converting, not as to-dos', () => {

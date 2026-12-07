@@ -1,8 +1,13 @@
 // Folder suggestions for Connect folder: which folders in a repo hold markdown to-dos.
 import { isSkippedFile, parseTodoFile, TODO_DIR } from './todofile'
 
-/** A folder Kanso offers: `files` .md read, `todos` that parse, `kanso` with an id and ref, `convert` = files - todos. `path` is repo-relative. */
-export type FolderSuggestion = { path: string; files: number; todos: number; kanso: number; convert: number }
+/**
+ * A folder Kanso offers. `path` is repo-relative, `files` counts its `.md`. `todos`, `kanso` (with an id and ref) and
+ * `convert` (read but not a to-do) describe only the files actually read. `sampled` is present only when fewer than
+ * `files` were read: then the counts cover `sampled` files and the rest are unchecked, so the UI should show the file
+ * count instead of claiming conversions. Without `sampled`, every file was read and `convert` = files - todos.
+ */
+export type FolderSuggestion = { path: string; files: number; todos: number; kanso: number; convert: number; sampled?: number }
 
 /** One scanned folder: repo-relative `path`, its `.md` names, and the texts read from some of them. */
 export type DirSample = { path: string; md: string[]; samples: { name: string; text: string }[] }
@@ -22,8 +27,19 @@ const TODO_NAME = /^(todos?|tasks?|issues?|tickets?|backlog)$/i
 const MAX_SUGGESTIONS = 8
 
 const FRONT = /^---\r?\n/
+const TASK_KEYS = new Set(['status', 'state', 'priority', 'labels', 'tags', 'id', 'ref'])
 
-/** Counts a file as a to-do only if it starts with front matter and parses, or, in a folder named like to-dos, if it parses leniently. */
+/** True when the front matter has a key only to-dos carry; `title`/`date`/`author` alone make a document. */
+function hasTaskKey(text: string): boolean {
+  const lines = text.split(/\r?\n/)
+  for (let i = 1; i < lines.length && !/^(---|\.\.\.)\s*$/.test(lines[i]); i++) {
+    const key = /^([A-Za-z_][\w-]*)\s*:/.exec(lines[i])
+    if (key && TASK_KEYS.has(key[1].toLowerCase())) return true
+  }
+  return false
+}
+
+/** Counts a read file as a to-do if its front matter has a task key and parses, or, in a folder named like to-dos, if it parses leniently. */
 function count(dir: DirSample): FolderSuggestion & { fronted: number; strict: number; read: number; named: boolean } {
   const md = dir.md.filter((name) => !isSkippedFile(name))
   const samples = dir.samples.filter((s) => !isSkippedFile(s.name))
@@ -35,25 +51,26 @@ function count(dir: DirSample): FolderSuggestion & { fronted: number; strict: nu
   for (const s of samples) {
     const front = FRONT.test(s.text)
     if (front) fronted++
-    if (!front && !named) continue
+    if (!named && !(front && hasTaskKey(s.text))) continue
     const parsed = parseTodoFile(s.text, s.name)
     if (typeof parsed === 'string') continue
     todos++
     if (front) strict++
     if (parsed.id && parsed.ref) kanso++
   }
-  return { path: dir.path, files: md.length, todos, kanso, convert: md.length - todos, fronted, strict, read: samples.length, named }
+  const read = samples.length
+  const base = { path: dir.path, files: md.length, todos, kanso, convert: read - todos, fronted, strict, read, named }
+  return read < md.length ? { ...base, sampled: read } : base
 }
 
 const empty = (path: string): FolderSuggestion => ({ path, files: 0, todos: 0, kanso: 0, convert: 0 })
-const strip = ({ path, files, todos, kanso, convert }: FolderSuggestion): FolderSuggestion => ({ path, files, todos, kanso, convert })
+const strip = ({ path, files, todos, kanso, convert, sampled }: FolderSuggestion): FolderSuggestion =>
+  sampled === undefined ? { path, files, todos, kanso, convert } : { path, files, todos, kanso, convert, sampled }
 
-/** Folders worth offering, best first: Kanso files, then mostly to-dos (front matter first), then `.kanso/todos`, then the rest; the current folder always stays. */
+/** Folders worth offering (holding to-dos, named like to-dos, or `.kanso/todos`), best first: Kanso files, then mostly to-dos (front matter first), then `.kanso/todos`, then the rest; the current folder always stays. */
 export function rankFolders(dirs: readonly DirSample[], current: string | null): FolderSuggestion[] {
   const counted = dirs.map(count)
-  const candidates = counted.filter(
-    (d) => d.todos > 0 || (d.named && d.files > 0) || (d.files >= 3 && d.read > 0 && d.fronted * 2 >= d.read)
-  )
+  const candidates = counted.filter((d) => d.todos > 0 || (d.named && d.files > 0) || d.path === TODO_DIR)
   return order(counted, candidates, current)
 }
 
