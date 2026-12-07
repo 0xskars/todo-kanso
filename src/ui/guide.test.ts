@@ -28,10 +28,22 @@ test('the Guide has its sections in order, with the back button and title', () =
   assert.ok(html.startsWith('<div class="d-nav">nav</div>'))
   assert.match(html, /<h1 class="page-title">Guide<\/h1>/)
   const titles = [...html.matchAll(/<h2 class="guide-h"[^>]*>([^<]+)<\/h2>/g)].map((m) => m[1])
-  assert.deepEqual(titles, ['Basics', 'Quick add', 'Keys and gestures', 'Working with agents', 'Good practice', 'For your agent'])
+  assert.deepEqual(titles, ['Basics', 'Quick add', 'Keys and gestures', 'Working with agents', 'To-dos as files', 'Good practice', 'For your agent'])
   assert.deepEqual(GUIDE_SECTIONS.map((s) => s.title), titles)
   assert.ok(GUIDE_SECTIONS.find((s) => s.id === 'practice')!.items.length <= 6, 'good practice stays short')
   assert.ok(!/\{\w+\}/.test(html), 'every icon placeholder is filled')
+})
+
+test('the files section explains front matter and .kansoignore', () => {
+  const ids = GUIDE_SECTIONS.map((s) => s.id)
+  assert.equal(ids.indexOf('files'), ids.indexOf('agents') + 1)
+  const html = guideHtml('', null)
+  assert.match(html, /<section class="guide-sec" id="g-files"/)
+  const files = GUIDE_SECTIONS.find((s) => s.id === 'files')!
+  const text = [files.lead, ...files.items].join(' ')
+  assert.ok(text.includes('front matter') && text.includes('`.kansoignore`'))
+  const parsed = parseTodoFile(files.code!.join('\n') + '\n')
+  assert.ok(typeof parsed === 'object' && parsed.title === 'Fix login on Safari', 'the example is a to-do file')
 })
 
 test('quick add examples parse as the Guide says', () => {
