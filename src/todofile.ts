@@ -28,8 +28,14 @@ export const FOLDER_STATUS_KEY = 'folders.status'
 /** Storage key set once `storage.mode` and old file records became connected folders. */
 export const MIGRATED_KEY = 'folders.migrated'
 
-/** `ok`; `no-repo`: no local checkout open in Orca; `no-folder`: a folder that held synced files is gone (writes pause). `problems[].file` is relative to the folder. */
-export type FolderStatus = { state: 'ok' | 'no-repo' | 'no-folder'; files: number; problems: { file: string; error: string }[]; at: number }
+/** `ok`; `no-repo`: no local checkout open in Orca; `no-folder`: a folder that held synced files is gone (writes pause). `problems[].file` is relative to the folder; `imports`: todo.txt files not yet imported, repo-relative, with their task count. */
+export type FolderStatus = {
+  state: 'ok' | 'no-repo' | 'no-folder'
+  files: number
+  problems: { file: string; error: string }[]
+  imports?: { file: string; tasks: number }[]
+  at: number
+}
 export type FolderStatuses = Record<string, FolderStatus>
 
 export function parseFolderStatuses(value: unknown): FolderStatuses {
@@ -46,7 +52,13 @@ export function parseFolderStatuses(value: unknown): FolderStatuses {
         : []
       const files = typeof r.files === 'number' && Number.isFinite(r.files) ? r.files : 0
       const at = typeof r.at === 'number' && Number.isFinite(r.at) ? r.at : 0
-      return [[key.toLowerCase(), { state: r.state, files, problems, at }]]
+      const imports = Array.isArray(r.imports)
+        ? r.imports.flatMap((i): { file: string; tasks: number }[] => {
+            const q = typeof i === 'object' && i !== null ? (i as Record<string, unknown>) : null
+            return q && typeof q.file === 'string' && typeof q.tasks === 'number' && Number.isFinite(q.tasks) ? [{ file: q.file, tasks: q.tasks }] : []
+          })
+        : []
+      return [[key.toLowerCase(), { state: r.state, files, problems, ...(imports.length ? { imports } : {}), at }]]
     })
   )
 }
