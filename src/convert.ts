@@ -1,0 +1,96 @@
+import { AGENT_BRIEF } from './ui/guide'
+
+export type ConvertInput = { repo: string; folder: string; project: string; files: { file: string; error: string }[] }
+
+/** Most failing files listed in one brief. */
+export const CONVERT_LIMIT = 100
+
+// eslint-disable-next-line no-control-regex
+const clean = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim()
+
+// The smallest valid file, as the guide shows it; the rest of the guide is about hand-offs.
+const MINIMAL = /```md\n[\s\S]*?```/.exec(AGENT_BRIEF)?.[0] ?? '```md\n---\ntitle: What needs doing\n---\n```'
+
+const FULL = `\`\`\`md
+---
+title: "Fix: login redirect on Safari"
+status: doing
+priority: high
+labels: [auth, web]
+links:
+  - https://example.com/issues/42
+  - owner/repo#42
+created: 2024-03-01
+assignee: sam
+---
+
+What done looks like.
+
+## Notes
+
+Anything learned along the way.
+\`\`\``
+
+const fileList = (files: ConvertInput['files']): string => {
+  const shown = files.slice(0, CONVERT_LIMIT).map(({ file, error }) => `- \`${clean(file)}\`: ${clean(error)}`)
+  if (files.length > CONVERT_LIMIT) shown.push(`- …and ${files.length - CONVERT_LIMIT} more`)
+  return shown.join('\n')
+}
+
+/** The self-contained brief an agent follows to make every file in a connected folder parse. */
+export function convertBrief({ repo, folder, project, files }: ConvertInput): string {
+  return `# Convert to-do files for Todo Kanso
+
+Repository: \`${repo}\`
+Folder: \`${folder}\` (project **${project}**)
+
+Todo Kanso reads this folder as one to-do per \`.md\` file. The files below do not parse yet. Convert them so every file in the folder parses. Do not commit; the user reviews with \`git diff\`.
+
+## Files that fail
+${fileList(files)}
+
+## Target format
+The smallest valid file:
+
+${MINIMAL}
+
+A full one:
+
+${FULL}
+
+Rules of the format that matter here:
+- Front matter between \`---\` lines at the very top; only \`title\` is required.
+- \`status\`: one of backlog, ready, doing, review, done. Default ready.
+- \`priority\`: high, med, low, or leave it out.
+- \`labels: [a, b]\`: lower case, no \`#\`.
+- \`links:\` URLs or \`owner/repo#123\`, one per \`  - \` line.
+- \`created\`, \`updated\`, \`completed\`: ISO dates, only when the source has them.
+- Other keys are kept as they are.
+- Body = description (what done looks like). Everything after the last \`## Notes\` line is notes.
+
+## Mapping
+Todo Kanso already reads a file without front matter (title from the first \`# heading\`, else the file name) and the aliases \`state\`, \`tags\`, \`url\`, \`created_at\`, \`closed_at\`. A file that fails has something else wrong; fix that and keep the file name.
+- Invalid values: \`state: open|todo\` → ready, \`in-progress|wip|started\` → doing, \`blocked|waiting|later|someday\` → backlog, \`closed|done|fixed\` → done.
+- Priority words: urgent/high/P0/P1/(A)/⏫/🔺 → high; medium/normal/P2/(B)/🔼 → med; low/P3+/(C)/🔽/⏬ → low.
+- Any other key (assignee, due, milestone, number, recurrence, context…): leave it in the front matter. Drop nothing.
+- Broken front matter (no closing \`---\`, bad indentation, unquoted \`: \` or \`#\`): repair it in place.
+- A file holding many tasks (checklist, task list, plan with phases, one-task-per-line list): create one new file per top-level task in \`${folder}\`, named from the title in kebab-case. \`[x]\` or \`x \` → done; otherwise status from the enclosing heading (Doing/In progress → doing, Review → review, Later/Backlog/Someday → backlog, Done → done), else ready. A heading that is a topic, not a stage, becomes a label. Nested items become a \`- [ ]\`/\`- [x]\` checklist in the description. Inline \`#tag\`, \`+project\`, \`@context\` → labels. Add a Notes line \`Source: <original file>\`.
+- Logs, history and prose that are not tasks: do not turn into to-dos.
+
+## Safety
+- Edit only inside \`${folder}\`. A file that is one task: fix it in place and keep its name. A file with many tasks: leave the original untouched and add new files.
+- Never write \`id\`, \`ref\` or \`parent\`; Todo Kanso assigns addresses on Refresh.
+- Never invent dates, priorities or tasks. If an item is unclear, convert it with status backlog and quote the source line under \`## Notes\`.
+- Do not commit, stage, delete or move files.
+
+## Self-check before you finish
+For every file you created or changed, confirm:
+1. Line 1 is \`---\` and a later line is exactly \`---\`.
+2. \`title:\` is present and not empty; values with \`: \`, \`#\`, quotes or a leading digit are in double quotes.
+3. \`status\` and \`priority\`, if present, use only the values above; dates are ISO.
+4. No \`id\`, \`ref\` or \`parent\` you added.
+5. Every source task appears in exactly one file; no source value was dropped.
+
+Then reply with a table: file, title, status, and any item you were unsure of. The user presses Refresh in Todo Kanso to load the files.
+`
+}
