@@ -144,7 +144,9 @@ test('hand-written files are read leniently; broken ones say why', () => {
   assert.equal(parseTodoFile('just text'), 'missing frontmatter: the file must start with a --- line')
   assert.equal(parseTodoFile('---\ntitle: x\n'), 'missing the --- line that closes the frontmatter')
   assert.equal(parseTodoFile('---\nstatus: ready\n---\n'), 'title is missing')
-  assert.match(parseTodoFile('---\ntitle: x\nstatus: later\n---\n') as string, /status must be.*state also accepts/)
+  assert.match(parseTodoFile('---\ntitle: x\nstatus: someday-maybe\n---\n') as string, /status must be.*status and state also accept open/)
+  const st = (v: string) => (parseTodoFile(`---\ntitle: x\nstatus: ${v}\n---\n`) as { status: string }).status
+  assert.deepEqual(['open', 'closed', 'in-progress', 'Review'].map(st), ['ready', 'done', 'doing', 'review'])
   assert.match(parseTodoFile('---\ntitle: x\nstate: maybe\n---\n') as string, /state must be/)
   assert.match(parseTodoFile('---\ntitle: x\npriority: urgent\n---\n') as string, /priority must be/)
   assert.match(parseTodoFile('---\ntitle: x\ncreated: yesterday\n---\n') as string, /created is not a date/)
