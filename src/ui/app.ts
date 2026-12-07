@@ -300,6 +300,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** The last send's outcome, a quiet line that fades. */
   let sendNote: SendNote | null = null
   let noteTimer: ReturnType<typeof setTimeout> | undefined
+  /** The project (lower-case) whose todo.txt import runs or just finished; `importFile` while running. */
+  let importFor: string | null = null
+  let importFile: string | null = null
   /** Copy feedback in the details. */
   let copied: { what: 'ref' | 'handoff' | 'brief' | 'convert'; result: Copied } | null = null
   let copiedTimer: ReturnType<typeof setTimeout> | undefined
@@ -483,7 +486,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
           connecting,
           folderField,
           problems: problemsOpen,
-          convert
+          convert,
+          importing: importFor ? { name: importFor, view: { busy: importFile, note: sendNote } } : null
         })
       )
     }
@@ -801,6 +805,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (!p) return render()
     const name = agentName(running?.find((a) => a.terminalId === terminalId)?.agent ?? null)
     convertSending = true
+    importFor = null
     render()
     orca.plugin
       .request('projects.convert', { name: p.name, terminalId })
@@ -810,6 +815,32 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       )
       .finally(() => {
         convertSending = false
+        render()
+      })
+  }
+
+  /** Imports a todo.txt into the project's folder; the status reloads without it. */
+  function importTodoTxt(name: string, file: string): void {
+    if (importFile) return
+    importFor = name.toLowerCase()
+    importFile = file
+    render()
+    orca.plugin
+      .request('projects.importTodoTxt', { name, file })
+      .then(
+        (result) => {
+          const n = fieldsOf(result).written
+          const written = typeof n === 'number' ? n : 0
+          showError(null)
+          say(`Imported ${written} to-do${written === 1 ? '' : 's'}`, false)
+        },
+        (error: unknown) => {
+          importFor = null
+          showError(error instanceof Error ? error.message : `Could not import ${file}.`)
+        }
+      )
+      .finally(() => {
+        importFile = null
         render()
       })
   }
@@ -1607,6 +1638,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         render()
         break
       }
+      case 'project-import':
+        if (target.dataset.tag && target.dataset.value) importTodoTxt(target.dataset.tag, target.dataset.value)
+        break
       case 'copy-convert':
         copyConvert()
         break

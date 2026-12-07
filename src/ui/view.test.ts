@@ -767,3 +767,24 @@ test('settings: sub-issues placement', () => {
   const html = settingsHtml({ notes: true, projects: 0, subs: 'parent' }, '')
   assert.match(html, /data-value="parent"><button class="segment"[^>]*aria-checked="false" data-action="set-subs" data-value="status">In their status<\/button><button class="segment"[^>]*aria-checked="true" data-action="set-subs" data-value="parent">Under their parent/)
 })
+
+test('todo.txt import: one line per file with its count and Import; busy while running; none without imports', () => {
+  const base = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: 'agent/todos', createdAt: 0, open: 0, total: 0 }
+  const imports = [
+    { file: 'todo.txt', tasks: 3 },
+    { file: 'agent/todos/done.txt', tasks: 1 }
+  ]
+  const web = { ...base, sync: { ...sync('ok'), imports } }
+  const html = projectStatusHtml(web, null)
+  const lines = [...html.matchAll(/<span class="import-file"[^>]*>([^<]+)<\/span><span class="import-n">· ([^<]+)<\/span><button[^>]*data-action="project-import" data-tag="Web" data-value="([^"]+)">Import</g)].map((m) => [m[1], m[2], m[3]])
+  assert.deepEqual(lines, [
+    ['todo.txt', '3 tasks', 'todo.txt'],
+    ['agent/todos/done.txt', '1 task', 'agent/todos/done.txt']
+  ])
+  const busy = projectStatusHtml(web, null, { busy: 'todo.txt', note: null })
+  assert.match(busy, /data-value="todo.txt" disabled>Importing…</)
+  assert.match(busy, /data-value="agent\/todos\/done.txt" disabled>Import</)
+  assert.match(projectStatusHtml({ ...base, sync: sync('ok') }, null, { busy: null, note: { text: 'Imported 3 to-dos', error: false, leaving: false } }), /role="status">Imported 3 to-dos</)
+  assert.ok(!projectStatusHtml({ ...base, sync: sync('ok') }, null).includes('project-import'), 'hidden without imports')
+  assert.match(projectStatusHtml({ ...web, sync: { ...web.sync, problems: [{ file: 'todo.md', error: 'holds 4 tasks; Todo Kanso reads one to-do per file' }] } }, null), /project-import[^]*proj-problems/)
+})

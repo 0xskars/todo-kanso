@@ -3426,6 +3426,29 @@ html.dark[data-appearance='auto'] .segmented::before {
   right: auto;
 }
 
+.proj-import {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+
+.import-file {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+}
+
+.import-n,
+.proj-import-btn {
+  flex: none;
+}
+
+.proj-import-btn:disabled {
+  text-decoration: none;
+  cursor: default;
+}
+
 .proj-more .menu-hint {
   flex: none;
   margin-left: 8px;
