@@ -96,15 +96,15 @@ const STATUS_ICON =
 /** The only control on a row or card that changes status. */
 function statusIcon(todo: Todo): string {
   const state = isDone(todo) ? 'true' : todo.status === 'doing' || todo.status === 'review' ? 'mixed' : 'false'
-  return `<button class="status-icon" type="button" role="checkbox" aria-checked="${state}" data-status="${todo.status}" aria-label="${esc(todo.title)}" title="${STATUS_NAME[todo.status]}: click to mark ${isDone(todo) ? 'ready' : 'done'}" data-action="toggle" data-id="${esc(todo.id)}">${STATUS_ICON}</button>`
+  return `<button class="status-icon" type="button" role="checkbox" aria-checked="${state}" data-status="${esc(todo.status)}" aria-label="${esc(todo.title)}" title="${esc(STATUS_NAME[todo.status])}: click to mark ${isDone(todo) ? 'ready' : 'done'}" data-action="toggle" data-id="${esc(todo.id)}">${STATUS_ICON}</button>`
 }
 
 export const labelHtml = (tag: string, colors: Colors): string =>
-  `<span class="label" data-color="${tagColor(tag, colors)}">${esc(tag)}</span>`
+  `<span class="label" data-color="${esc(tagColor(tag, colors))}">${esc(tag)}</span>`
 
 export const priorityChip = (priority: Priority | null): string =>
   priority
-    ? `<span class="chip" data-color="${PRIORITY_COLOR[priority]}">${PRIORITY_NAME[priority]}</span>`
+    ? `<span class="chip" data-color="${esc(PRIORITY_COLOR[priority])}">${esc(PRIORITY_NAME[priority])}</span>`
     : '<span class="chip-none">—</span>'
 
 export function progressHtml(todo: Todo): string {
@@ -151,10 +151,10 @@ function linksHtml(todo: Todo, max: number): string {
 
 /** A small rounded square, so a project never reads as a label; `colors`: lower-case project → its colour. */
 export const projectMark = (name: string, colors: Colors = {}): string =>
-  `<span class="project" data-color="${tagColor(name.toLowerCase(), colors)}"><span class="dot"></span></span>`
+  `<span class="project" data-color="${esc(tagColor(name.toLowerCase(), colors))}"><span class="dot"></span></span>`
 
 export const projectChip = (name: string, colors: Colors = {}): string =>
-  `<span class="project" data-color="${tagColor(name.toLowerCase(), colors)}" title="Project: ${esc(name)}"><span class="dot"></span>${esc(name)}</span>`
+  `<span class="project" data-color="${esc(tagColor(name.toLowerCase(), colors))}" title="Project: ${esc(name)}"><span class="dot"></span>${esc(name)}</span>`
 
 /** Agents the Start menu offers, `omp` first. */
 export const AGENTS = ['omp', 'claude', 'codex', 'opencode', 'cursor'] as const
@@ -178,7 +178,7 @@ const stateOf = (s: Session): SessionState => s.state ?? 'idle'
 const whereOf = (w: { workspace: string; branch: string | null }): string =>
   w.branch && w.branch !== w.workspace ? `${w.workspace} · ${w.branch}` : w.workspace
 
-export const agentDot = (s: Session): string => `<span class="agent-dot is-${stateOf(s)}" aria-hidden="true"></span>`
+export const agentDot = (s: Session): string => `<span class="agent-dot is-${esc(stateOf(s))}" aria-hidden="true"></span>`
 
 /** The newest session; a span inside a row's title button (clicks still route by data-action), a button on cards. */
 export function sessionChip(todo: Todo, tag: 'span' | 'button'): string {
@@ -192,7 +192,7 @@ export function sessionChip(todo: Todo, tag: 'span' | 'button'): string {
 /** `leaving`: ticked done a moment ago, still shown where it was; `child`: indented under its parent, which the indent names, so no parent label. The parent label and sub-issue chip sit outside the title, so they stay while its chips wrap away. */
 function rowHtml(todo: Todo, colors: Colors, showProject: boolean, leaving: boolean, projectColors: Colors, family: Family, child = false): string {
   const id = esc(todo.id)
-  const name = PRIORITY_NAME[todo.priority ?? 'none']
+  const name = esc(PRIORITY_NAME[todo.priority ?? 'none'])
   const project = showProject && todo.project ? projectChip(todo.project, projectColors) : ''
   const kin = (child ? '' : parentLabelHtml(family.parent)) + subChipHtml(family.subs)
   return `<div class="row${isDone(todo) ? ' is-done' : ''}${leaving ? ' is-leaving' : ''}${child ? ' is-child' : ''}" draggable="true" data-drag-id="${id}">
@@ -313,7 +313,7 @@ export function priorityItems(todos: readonly Todo[], current: Filter): MenuItem
       value: p,
       label: PRIORITY_NAME[p],
       hint: String(inTab[p]),
-      mark: `<span class="menu-dot" data-color="${p === 'none' ? 'gray' : PRIORITY_COLOR[p]}"></span>`
+      mark: `<span class="menu-dot" data-color="${esc(p === 'none' ? 'gray' : PRIORITY_COLOR[p])}"></span>`
     }))
   ]
 }
@@ -329,7 +329,7 @@ export function priorityMenuHtml(
   const label =
     priority === 'any'
       ? 'Priority'
-      : `<span class="chip" data-color="${priority === 'none' ? 'gray' : PRIORITY_COLOR[priority]}">${PRIORITY_NAME[priority]}</span>`
+      : `<span class="chip" data-color="${esc(priority === 'none' ? 'gray' : PRIORITY_COLOR[priority])}">${esc(PRIORITY_NAME[priority])}</span>`
   return menuHtml('priority', label, priorityItems(todos, current), priority, open, active, `priority${priority === 'any' ? '' : ' is-on'}`, 'Priority filter')
 }
 
@@ -380,7 +380,7 @@ export function listHtml(
   return groups
     .map((g) => {
       const rows = g.items.map((i) => row(i.t, i.child))
-      return `${titled ? `<div class="group" data-color="${STATUS_COLOR[g.status]}"><span class="dot"></span>${STATUS_NAME[g.status]}<span class="n">${g.items.length}</span></div>` : ''}<div class="group-items" data-drop-status="${g.status}">${rows.join('')}</div>`
+      return `${titled ? `<div class="group" data-color="${esc(STATUS_COLOR[g.status])}"><span class="dot"></span>${esc(STATUS_NAME[g.status])}<span class="n">${g.items.length}</span></div>` : ''}<div class="group-items" data-drop-status="${esc(g.status)}">${rows.join('')}</div>`
     })
     .join('')
 }
@@ -418,9 +418,9 @@ export function boardHtml(
       const real = byId.get(t.id) ?? t
       return cardHtml(real, colors, showProject, real !== t, projectColors, familyOf(all, real))
     })
-    return `<section class="column" aria-label="${STATUS_NAME[status]}">
-  <header class="column-head" data-color="${STATUS_COLOR[status]}"><span class="dot"></span>${STATUS_NAME[status]}<span class="n">${items.length}</span></header>
-  <div class="column-items" data-drop-status="${status}">${cards.join('') || '<p class="column-empty">Drop here</p>'}</div>
+    return `<section class="column" aria-label="${esc(STATUS_NAME[status])}">
+  <header class="column-head" data-color="${esc(STATUS_COLOR[status])}"><span class="dot"></span>${esc(STATUS_NAME[status])}<span class="n">${items.length}</span></header>
+  <div class="column-items" data-drop-status="${esc(status)}">${cards.join('') || '<p class="column-empty">Drop here</p>'}</div>
 </section>`
   }).join('')
 }
@@ -642,7 +642,7 @@ export function detailsLabelsHtml(todo: Todo, colors: Colors, paletteFor: string
   return todo.tags
     .map((tag) => {
       const t = esc(tag)
-      return `<span class="label${paletteFor === tag ? ' is-picking' : ''}" data-color="${tagColor(tag, colors)}"><button class="label-name" type="button" data-action="tag-palette" data-tag="${t}" title="Change colour">${t}</button><button class="label-x" type="button" data-action="tag-remove" data-tag="${t}" aria-label="Remove label ${t}">${X_ICON}</button></span>`
+      return `<span class="label${paletteFor === tag ? ' is-picking' : ''}" data-color="${esc(tagColor(tag, colors))}"><button class="label-name" type="button" data-action="tag-palette" data-tag="${t}" title="Change colour">${t}</button><button class="label-x" type="button" data-action="tag-remove" data-tag="${t}" aria-label="Remove label ${t}">${X_ICON}</button></span>`
     })
     .join('')
 }
@@ -730,7 +730,7 @@ export const projectMenu = (name: string): string => `proj:${name}`
 /** A project's ⋯ menu. */
 export const projectActions = (p: Project): MenuItem[] => [
   { value: 'rename', label: 'Rename', mark: PENCIL_ICON },
-  { value: 'color', label: 'Colour', mark: `<span class="menu-dot" data-color="${p.color}"></span>` },
+  { value: 'color', label: 'Colour', mark: `<span class="menu-dot" data-color="${esc(p.color)}"></span>` },
   { value: 'repo', label: 'Repository', mark: linkIcon('repo'), hint: p.repo ? repoLabel(p.repo) : 'None' },
   { value: 'delete', label: 'Delete', mark: TRASH_ICON, danger: true, divider: true }
 ]
@@ -784,7 +784,7 @@ export function projectRowsHtml(v: ProjectsView): string {
 /** `adding`: the colour the new project will get, or null for the + New project row. */
 export const newProjectHtml = (adding: TagColor | null): string =>
   adding
-    ? `<div class="proj-row is-new"><span class="project" data-color="${adding}"><span class="dot"></span></span><input id="p-new" class="proj-input" placeholder="Project name" maxlength="60" autocomplete="off" spellcheck="false" aria-label="New project name" /></div>`
+    ? `<div class="proj-row is-new"><span class="project" data-color="${esc(adding)}"><span class="dot"></span></span><input id="p-new" class="proj-input" placeholder="Project name" maxlength="60" autocomplete="off" spellcheck="false" aria-label="New project name" /></div>`
     : `<button class="proj-add" type="button" data-action="project-new">${PLUS_ICON}New project</button>`
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -851,7 +851,7 @@ export const runningItems = (running: readonly RunningAgent[]): MenuItem[] =>
     value: a.terminalId,
     label: agentName(a.agent),
     hint: whereOf(a),
-    mark: `<span class="agent-dot is-${a.state}"></span>`
+    mark: `<span class="agent-dot is-${esc(a.state)}"></span>`
   }))
 
 const PLAY_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.8v8.4L12 8z"/></svg>'
@@ -866,7 +866,7 @@ export function detailsAgentHtml(todo: Todo, p: AgentPanel, now: number): string
         .map((s) => {
           const key = esc(sessionKey(s))
           const agent = esc(agentName(s.agent))
-          return `<li class="session">${agentDot(s)}<span class="session-text"><span class="session-head"><span class="session-agent">${agent}</span><span class="session-state">${STATE_NAME[stateOf(s)]}</span></span><span class="session-sub">${esc(whereOf(s))} · ${ago(s.at, now)}</span></span><button class="text-btn session-open" type="button" data-action="session-open" data-id="${id}" data-key="${key}">Open</button><button class="label-x" type="button" data-action="session-unlink" data-id="${id}" data-key="${key}" aria-label="Unlink the ${agent} session" title="Unlink">${X_ICON}</button></li>`
+          return `<li class="session">${agentDot(s)}<span class="session-text"><span class="session-head"><span class="session-agent">${agent}</span><span class="session-state">${esc(STATE_NAME[stateOf(s)])}</span></span><span class="session-sub">${esc(whereOf(s))} · ${ago(s.at, now)}</span></span><button class="text-btn session-open" type="button" data-action="session-open" data-id="${id}" data-key="${key}">Open</button><button class="label-x" type="button" data-action="session-unlink" data-id="${id}" data-key="${key}" aria-label="Unlink the ${agent} session" title="Unlink">${X_ICON}</button></li>`
         })
         .join('')}</ul>`
     : '<p class="agent-empty">No agent on this yet.</p>'
