@@ -92,6 +92,7 @@ import {
 import { kebabName, parseTodoTxt } from './todotxt'
 
 export const STATUS_ITEM = 'open-count'
+const PASTE_CHUNK = 4000
 /** Storage key of each imported todo.txt's content hash, by absolute path. */
 const IMPORTED_KEY = 'folders.imported'
 
@@ -1086,11 +1087,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!context?.terminals.some((t) => t.id === agent.terminalId)) {
       await orca.host.call('terminal.focus', { terminalId: agent.terminalId }).catch(() => undefined)
     }
-    const { accepted } = await host(
-      `send ${what} to ${agent.agent ?? 'the agent'} in ${agent.workspace}`,
-      orca.host.call('terminal.sendText', { terminalId: agent.terminalId, text, enter: true })
-    )
-    if (!accepted) throw Object.assign(new Error(`The terminal in ${agent.workspace} did not take the text`), { code: 'action_failed' })
+    // sendText takes at most 4096 characters: the one paste goes in chunks, submitted with the last.
+    for (let start = 0; start < text.length; ) {
+      let end = Math.min(start + PASTE_CHUNK, text.length)
+      if (end < text.length && /[\ud800-\udbff]/.test(text[end - 1])) end--
+      const { accepted } = await host(
+        `send ${what} to ${agent.agent ?? 'the agent'} in ${agent.workspace}`,
+        orca.host.call('terminal.sendText', { terminalId: agent.terminalId, text: text.slice(start, end), enter: end === text.length })
+      )
+      if (!accepted) throw Object.assign(new Error(`The terminal in ${agent.workspace} did not take the text`), { code: 'action_failed' })
+      start = end
+    }
   }
 
   const agentIn = async (terminalId: string): Promise<Running> => {

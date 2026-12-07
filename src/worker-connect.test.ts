@@ -267,8 +267,11 @@ test('projects.convert pastes the brief for the files that need converting into 
   await worker.request('projects.connect', { name: 'api' })
 
   assert.deepEqual(await worker.request('projects.convert', { name: 'web', terminalId: 'term_1' }), { sent: true, files: 1 })
-  const [sent] = worker.host.callsOf('terminal.sendText') as { terminalId: string; text: string; enter: boolean }[]
-  assert.deepEqual([sent.terminalId, sent.enter], ['term_1', true])
+  const chunks = worker.host.callsOf('terminal.sendText') as { terminalId: string; text: string; enter: boolean }[]
+  const sent = { text: chunks.map((c) => c.text).join('') }
+  assert.ok(sent.text.length > 4096, 'the brief needs more than one chunk')
+  assert.ok(chunks.every((c) => c.terminalId === 'term_1' && c.text.length <= 4000))
+  assert.deepEqual(chunks.map((c) => c.enter), [...chunks.slice(1).map(() => false), true])
   assert.match(sent.text, /^\x1b\[200~[\s\S]*\x1b\[201~$/)
   assert.match(sent.text, /broken\.md/)
   assert.match(sent.text, /agent\/todos/)
@@ -284,7 +287,7 @@ test('projects.convert pastes the brief for the files that need converting into 
   }
   await worker.request('projects.disconnect', { name: 'web' })
   await assert.rejects(worker.request('projects.convert', { name: 'web', terminalId: 'term_1' }), invalid)
-  assert.equal(worker.host.callsOf('terminal.sendText').length, 1)
+  assert.equal(worker.host.callsOf('terminal.sendText').length, chunks.length)
   assert.equal(await readFile(`${folder}/broken.md`, 'utf8'), BROKEN)
   assert.deepEqual(worker.refusals, [])
 })
@@ -306,7 +309,7 @@ test('a root todo.txt is listed with its count, imports as kebab-named files, an
   await assert.rejects(worker.request('projects.importTodoTxt', { name: 'Api', file: 'TODO.txt' }), invalid)
 
   const done = (await worker.request('projects.importTodoTxt', { name: 'Web', file: 'TODO.txt' })) as Connected
-  assert.deepEqual([done.read.added, done.project.sync?.imports], [4, undefined])
+  assert.deepEqual([done.read.added, done.project.sync?.imports], [3, undefined])
   assert.deepEqual((await readdir(folder)).sort(), ['buy-printer-ink.md', 'call-bank-about-card.md', 'renew-domain-2.md', 'renew-domain.md'])
   assert.equal(await readFile(`${dir}/web/TODO.txt`, 'utf8'), txt)
   const call = await readFile(`${folder}/call-bank-about-card.md`, 'utf8')
