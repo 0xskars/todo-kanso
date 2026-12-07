@@ -358,7 +358,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   const listFilter = (): Filter => (layoutNow() === 'board' ? 'all' : ui.filter)
   const projectInput = (): HTMLInputElement | null => detailsView.querySelector<HTMLInputElement>('#d-project')
 
-  function menuOf(name: string): { items: MenuItem[]; current: string } {
+  function menuOf(name: string): { items: MenuItem[]; current: string; empty?: string } {
     if (name === 'scope') return { items: scopeItems(todos, ui.scope, projects), current: ui.scope }
     if (name === 'link-session') {
       const todo = selected()
