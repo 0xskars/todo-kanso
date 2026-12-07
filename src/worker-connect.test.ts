@@ -106,7 +106,7 @@ test('folders scans a repo with no project, marks a connected project\'s folder,
   const paths = (s: Scan) => s.suggestions.map((f) => f.path)
 
   const bare = (await worker.request('projects.folders', { repo: 'web' })) as Scan
-  assert.deepEqual([bare.repo, bare.root, paths(bare)], ['web', `${dir}/web`, ['agent/todos']])
+  assert.deepEqual([bare.repo, bare.root, paths(bare)], ['web', `${dir}/web`, ['agent/todos', '.kanso/todos']])
 
   await worker.request('projects.add', { name: 'Web', repo: 'web' })
   await worker.request('projects.add', { name: 'API', repo: 'api' })
@@ -114,7 +114,7 @@ test('folders scans a repo with no project, marks a connected project\'s folder,
   // The empty folder shows only as the current one, of the project connected to this repo.
   assert.ok(paths((await worker.request('projects.folders', { repo: 'web', name: 'Web' })) as Scan).includes('plans'))
   assert.ok(paths((await worker.request('projects.folders', { name: 'Web' })) as Scan).includes('plans'))
-  assert.deepEqual(paths((await worker.request('projects.folders', { repo: 'web', name: 'API' })) as Scan), ['agent/todos'])
+  assert.deepEqual(paths((await worker.request('projects.folders', { repo: 'web', name: 'API' })) as Scan), ['agent/todos', '.kanso/todos'])
 
   await assert.rejects(
     worker.request('projects.folders', { repo: 'ops' }),
