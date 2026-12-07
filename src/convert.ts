@@ -135,8 +135,8 @@ Folder: \`${folder}\` (project **${project}**)
 Todo Kanso reads this folder as one to-do per \`.md\` file. Gather the to-dos this repository already keeps elsewhere into it. Do not commit; the user reviews with \`git diff\`.
 
 ## Steps
-1. Look through the repository for existing to-do lists: \`TODO\`, \`TASKS\`, \`PLAN\` and \`ROADMAP\` files (any case, any extension), \`todo.txt\`, folders like \`todos/\`, \`tasks/\` and \`agent/todos/\`, and issue-like markdown (one task or bug per file).
-2. List what you found, with the number of tasks in each, before you write anything.
+1. Look through the repository for existing to-do lists: \`TODO\`, \`TASKS\`, \`PLAN\`, \`ROADMAP\`, \`CHECKLIST\` and \`BACKLOG\` files (any case, any extension, anywhere in a name such as \`launch-checklist.md\`), \`todo.txt\`, folders like \`todos/\`, \`tasks/\` and \`agent/todos/\`, issue-like markdown (one task or bug per file), and any markdown file whose content is mostly a task checklist (lines starting with \`- [ ]\`, \`- [x]\` or \`* [ ]\`). Design notes, plans written as prose, brainstorms and docs are not to-do lists unless they hold task checkboxes.
+2. List what you found, with the number of tasks in each, before you write anything. If you found more than one source, convert them all only when each is clearly a task list; when unsure about one, list it and skip it.
 3. Convert every open and done task into one new \`.md\` file per task in \`${folder}\`, named from the title in kebab-case, in the format below. A new file's title is the task's own text, word for word (minus checkbox, dates, priority marks, tags and other markers).
 4. A list file that lives inside \`${folder}\`: add its file name on its own line to \`${folder}/.kansoignore\` (create it if missing) so Todo Kanso stops reading it.
 

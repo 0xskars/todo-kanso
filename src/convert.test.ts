@@ -107,3 +107,11 @@ test('the setup brief names the place, what to look for, and the rules', () => {
   assert.ok(brief.includes('presses Refresh in Todo Kanso'))
   assert.ok(brief.includes('## Target format') && brief.includes('## Mapping') && brief.includes('## Self-check'))
 })
+
+test('the setup brief finds checklist files and skips prose', () => {
+  const brief = setupBrief({ repo: '/work/acme', folder: 'agent/todos', project: 'Web' })
+  for (const target of ['`CHECKLIST`', '`BACKLOG`', '`launch-checklist.md`', 'mostly a task checklist', '`* [ ]`']) assert.ok(brief.includes(target), target)
+  assert.ok(brief.includes('Design notes, plans written as prose, brainstorms and docs are not to-do lists unless they hold task checkboxes.'))
+  assert.ok(brief.includes('before you write anything'))
+  assert.ok(brief.includes('when unsure about one, list it and skip it'))
+})
