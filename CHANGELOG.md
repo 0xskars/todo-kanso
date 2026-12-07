@@ -8,10 +8,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - **Import todo.txt**: a `todo.txt` (and `done.txt`) in a connected folder or at the repo root shows under its project in Manage projects; **Import** writes one to-do file per task and leaves the original. Request: `projects.importTodoTxt`.
 - `.kansoignore` in a connected folder lists files Todo Kanso does not read.
+- **Connect a folder** page: pick a project, its repo and a folder. Open it from the folder button in the header, **Connect folder** in Settings › Projects, a project's ⋯ › Folder, or an empty project.
+- **Let an agent set it up**: an agent finds existing to-do lists in the repo and writes one file per task. Request: `projects.setup`.
+- Details of a to-do in a connected project show its **File** with **Open**. Request: `todos.openFile`.
+- Guide: a **To-dos as files** section.
 
 ### Changed
 
 - A file without front matter that holds several tasks is listed for conversion instead of read as one to-do.
+- Folder suggestions count only files with front matter, or files in folders named like todos or tasks; a docs folder is no longer offered.
 
 ## [0.4.0] - 2026-12-07
 

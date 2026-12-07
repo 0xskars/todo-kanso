@@ -48,7 +48,8 @@ export const GUIDE_SECTIONS: readonly Section[] = [
       'Click **All work** to focus on one project, repo or workspace.',
       '**Priority** shows one level at a time; the bar on top is your progress by status.',
       'Click a to-do for its details: description, checklists, labels, links and agents.',
-      'Sub-issues split a to-do one level deep; `^WEB-12` in quick add files one under WEB-12.'
+      'Sub-issues split a to-do one level deep; `^WEB-12` in quick add files one under WEB-12.',
+      'A project can keep its to-dos as files in its repo; see To-dos as files.'
     ]
   },
   {
@@ -90,6 +91,20 @@ export const GUIDE_SECTIONS: readonly Section[] = [
       'In a project connected to a folder, the hand-off names the to-do’s file. Files Todo Kanso cannot read show under the project in Manage projects; **Send to agent** or **Copy brief** has an agent convert them.',
       'A todo.txt in the folder or at the repo root shows there too; **Import** writes one file per task and leaves the original. Once an agent splits a list file, the original stays: list its name in `.kansoignore` and Todo Kanso stops reading it.',
       'Split a large to-do into sub-issues and hand each to its own agent; each hand-off names its parent.'
+    ]
+  },
+  {
+    id: 'files',
+    title: 'To-dos as files',
+    lead: 'A project can keep its to-dos in a folder of its repo: each `.md` file is one to-do, and Todo Kanso keeps both in sync. A file looks like this:',
+    code: ['---', 'title: Fix login on Safari', 'status: ready', 'priority: high', '---', 'Done when Safari logs in.'],
+    items: [
+      'The lines between the `---` marks are the front matter: short `key: value` settings. Only `title` is needed; the text below is the description.',
+      'To connect, click the folder button in the header, or **Connect folder** in Settings › Projects. Pick the project, its repo and a folder.',
+      'Todo Kanso suggests folders that hold files with front matter, or are named like todos or tasks, plus `.kanso/todos` as a new one.',
+      'A list file with many tasks shows to convert. Once an agent splits it, list its name in `.kansoignore` and Todo Kanso stops reading it.',
+      'A todo.txt shows under the project too; **Import** writes one file per task and leaves the original.',
+      '**Let an agent set it up** has an agent find your existing lists and turn them into files. The details of each to-do show its file under **File**, with **Open**.'
     ]
   },
   {
