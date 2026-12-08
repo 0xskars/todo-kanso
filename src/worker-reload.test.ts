@@ -42,22 +42,22 @@ async function until(done: () => Promise<boolean> | boolean, why: string): Promi
 
 const todos = async (): Promise<Todo[]> => (await worker!.request('todos.list')) as Todo[]
 const byRef = async (ref: string): Promise<Todo | undefined> => (await todos()).find((t) => t.ref === ref)
-const status = (): FolderStatuses[string] => (worker!.host.data().storage['folders.status'] as FolderStatuses).gen
+const status = (project = 'gen'): FolderStatuses[string] => (worker!.host.data().storage['folders.status'] as FolderStatuses)[project]
 const conflicts = (): Record<string, Conflict> => (worker!.host.data().storage['folders.conflicts'] as Record<string, Conflict> | undefined) ?? {}
 
-/** A repo `gen` whose `agent/todos/todo-list.md` holds LIST, connected to the project `gen`; the list file's path. */
-async function connected(): Promise<string> {
+/** A repo `project` whose `agent/todos/todo-list.md` holds `text`, connected to the project of that name; the list file's path. */
+async function connected(text = LIST, project = 'gen'): Promise<string> {
   dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
-  const folder = `${dir}/gen/agent/todos`
+  const folder = `${dir}/${project}/agent/todos`
   await mkdir(folder, { recursive: true })
-  await writeFile(`${folder}/todo-list.md`, LIST)
+  await writeFile(`${folder}/todo-list.md`, text)
   const listing = {
-    workspaces: [{ id: 'w0', kind: 'worktree', name: 'main', project: 'gen', projectId: 'p0', path: `${dir}/gen`, branch: 'main', hostId: 'local' }],
+    workspaces: [{ id: 'w0', kind: 'worktree', name: 'main', project, projectId: 'p0', path: `${dir}/${project}`, branch: 'main', hostId: 'local' }],
     truncated: false
   }
   worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing, 'editor.open': { opened: true } } }) })
-  await worker.request('projects.add', { name: 'gen' })
-  await worker.request('projects.connect', { name: 'gen', folder: 'agent/todos' })
+  await worker.request('projects.add', { name: project })
+  await worker.request('projects.connect', { name: project, folder: 'agent/todos' })
   return `${folder}/todo-list.md`
 }
 
@@ -121,16 +121,16 @@ test('a Kanso edit racing an outside edit is a conflict: the file wins; mine wri
   await writeFile(file, LIST.replace('Rotate the token', 'Rotate both tokens'))
   await worker!.request('todos.update', { id, priority: 'low' })
   await until(() => id in conflicts(), 'the conflict is recorded')
-  assert.deepEqual([conflicts()[id].file, conflicts()[id].mine.priority, conflicts()[id].mine.title], [listPath(file, 'GEN-9'), 'low', 'Rotate the token'])
+  assert.deepEqual([conflicts()[id].file, conflicts()[id].mine.priority, conflicts()[id].fields], [listPath(file, 'GEN-9'), 'low', ['priority']])
   await until(async () => (await byRef('GEN-9'))?.title === 'Rotate both tokens', 'the file wins')
   assert.equal((await byRef('GEN-9'))?.priority, 'high')
 
   await worker!.request('todos.resolveConflict', { id, use: 'mine' })
-  await until(async () => (await readFile(file, 'utf8')).includes('- [ ] GEN-9 Rotate the token !low #security\n'), 'mine is written')
+  await until(async () => (await readFile(file, 'utf8')).includes('- [ ] GEN-9 Rotate both tokens !low #security\n'), 'mine is written')
   assert.equal(id in conflicts(), false)
-  assert.deepEqual([(await byRef('GEN-9'))?.title, (await byRef('GEN-9'))?.priority], ['Rotate the token', 'low'])
+  assert.deepEqual([(await byRef('GEN-9'))?.title, (await byRef('GEN-9'))?.priority], ['Rotate both tokens', 'low'])
 
-  const outside = (await readFile(file, 'utf8')).replace('Rotate the token', 'Rotate all tokens')
+  const outside = (await readFile(file, 'utf8')).replace('Rotate both tokens', 'Rotate all tokens')
   await writeFile(file, outside)
   await worker!.request('todos.update', { id, priority: 'med' })
   await until(() => id in conflicts(), 'the second conflict is recorded')
@@ -141,6 +141,30 @@ test('a Kanso edit racing an outside edit is a conflict: the file wins; mine wri
   assert.equal(await readFile(file, 'utf8'), outside, 'the file stays as written outside')
   assert.equal((await byRef('GEN-9'))?.priority, 'low')
   await assert.rejects(worker!.request('todos.resolveConflict', { id, use: 'file' }))
+})
+
+test('Use mine applies only the fields edited in Kanso: a title changed in the file meanwhile stays', async () => {
+  const head = '---\nkanso: list\n---\n\n'
+  const file = await connected(`${head}- [ ] EEL-1 Fix login on Safari !high\n`, 'eel')
+  const id = (await byRef('EEL-1'))!.id
+  await writeFile(file, `${head}- [ ] EEL-1 Fix login on Safari 17 !high\n`)
+  await worker!.request('todos.update', { id, priority: 'low' })
+  await until(() => id in conflicts(), 'the conflict is recorded')
+  await until(async () => (await byRef('EEL-1'))?.title === 'Fix login on Safari 17', 'the file wins')
+  await worker!.request('todos.resolveConflict', { id, use: 'mine' })
+  await until(async () => (await readFile(file, 'utf8')) === `${head}- [ ] EEL-1 Fix login on Safari 17 !low\n`, 'only the priority is written over the file')
+  assert.deepEqual([(await byRef('EEL-1'))?.title, (await byRef('EEL-1'))?.priority], ['Fix login on Safari 17', 'low'])
+})
+
+test('a warning on a line Kanso just addressed names its new address', async () => {
+  const file = await connected()
+  await writeFile(file, `${LIST}- [ ] Check docs !urgent\n`)
+  await until(() => status()?.problems.some((p) => p.ref === 'GEN-11') ?? false, 'the warning names GEN-11')
+  assert.match(await readFile(file, 'utf8'), /\n- \[ \] GEN-11 Check docs !urgent\n$/)
+  assert.deepEqual(
+    status().problems.map((p) => [p.file, p.level, p.line, p.ref]),
+    [['todo-list.md', 'warning', 13, 'GEN-11']]
+  )
 })
 
 test('files.open opens a connected folder file in the editor', async () => {
