@@ -54,7 +54,7 @@ import {
   type Project,
   type ProjectInfo
 } from '../projects'
-import { FOLDER_STATUS_KEY, parseFolderStatuses, TODO_DIR, type FolderStatuses, type RefreshSummary } from '../todofile'
+import { CONFLICTS_KEY, FOLDER_STATUS_KEY, parseConflicts, parseFolderStatuses, TODO_DIR, type Conflict, type FolderStatuses, type RefreshSummary } from '../todofile'
 import { copyText } from './clipboard'
 import { AGENT_BRIEF, guideHtml } from './guide'
 import { continueList, lineEndOffset } from './markdown'
@@ -158,9 +158,6 @@ type Ui = { filter: Filter; appearance: 'light' | 'auto'; scope: Scope; layout: 
 /** Menus that float under a typed field, which keeps focus and handles its own keys. */
 const fieldMenu = (name: string | undefined): boolean => name === 'project' || name === 'parent'
 const UI_KEY = 'ui'
-/** Kanso edits the write pass skipped because their file changed outside, by to-do id. */
-const CONFLICTS_KEY = 'folders.conflicts'
-type Conflicts = Record<string, { file: string; at: number }>
 
 const fieldsOf = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
@@ -174,16 +171,6 @@ function parseOffers(value: unknown): Offer[] {
     if (typeof o.repo !== 'string' || typeof o.folder !== 'string') return []
     return [{ repo: o.repo, folder: o.folder, project: typeof o.project === 'string' ? o.project : o.repo, source: o.source === 'default' ? 'default' : 'config' }]
   })
-}
-
-/** `folders.conflicts`, keeping the file and time of each well-formed record. */
-function parseConflicts(value: unknown): Conflicts {
-  return Object.fromEntries(
-    Object.entries(fieldsOf(value)).flatMap(([id, v]): [string, Conflicts[string]][] => {
-      const c = fieldsOf(v)
-      return typeof c.file === 'string' ? [[id, { file: c.file, at: typeof c.at === 'number' ? c.at : 0 }]] : []
-    })
-  )
 }
 
 /** A to-do's file: its path, and whether it is an item of a list file. */
@@ -359,7 +346,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let copiedTimer: ReturnType<typeof setTimeout> | undefined
   /** Each connected folder's last read, by lower-case project. */
   let statuses: FolderStatuses = {}
-  let conflicts: Conflicts = {}
+  /** Kanso edits the write pass skipped because their file changed outside, by to-do id. */
+  let conflicts: Record<string, Conflict> = {}
   /** The problems bar lists its lines. */
   let problemsShown = false
   let refreshing = false

@@ -1,5 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { TAG_COLORS, tagColor, type Session, type Status, type Todo } from '../model'
+import type { FileTodo } from '../todofile'
 import { linkIcon } from './links'
 import {
   ago,
@@ -993,12 +994,24 @@ test('problems bar: Show lists file:line — message, each with Open', () => {
     true
   )
   assert.match(html, /aria-expanded="true">Hide<\/button>/)
-  const rows = [...html.matchAll(/<li class="problem-row([^"]*)"><span class="problem-where"[^>]*>([^<]+)<\/span><span class="problem-msg"[^>]*>([^<]+)<\/span><button[^>]*data-action="problem-open" data-tag="Web" data-value="([^"]+)">Open<\/button><\/li>/g)].map((m) => [m[1], m[2], m[3], m[4]])
+  const rows = [...html.matchAll(/<li class="problem-row([^"]*)"><span class="problem-where"[^>]*>([^<]+)<\/span><span class="problem-msg" title="([^"]*)">(.*?)<\/span><button[^>]*data-action="problem-open" data-tag="Web" data-value="([^"]+)">Open<\/button><\/li>/g)].map((m) => [m[1], m[2], m[3], m[4], m[5]])
   assert.deepEqual(rows, [
-    ['', 'todo-list.md:4', '— write `- [ ] ` for a to-do', 'todo-list.md'],
-    ['', 'plan.md', '— title is missing', 'plan.md'],
-    [' is-warning', 'todo-list.md:12', '— priority is !high, !med or !low', 'todo-list.md']
+    ['', 'todo-list.md:4', 'write - [ ]  for a to-do', '— write <code class="msg-code">- [ ] </code> for a to-do', 'todo-list.md'],
+    ['', 'plan.md', 'title is missing', '— title is missing', 'plan.md'],
+    [' is-warning', 'todo-list.md:12', 'priority is !high, !med or !low', '— priority is !high, !med or !low', 'todo-list.md']
   ])
+  assert.match(html, /<span class="problems-text" title="todo-list\.md:4 — write - \[ \]  for a to-do\n/, 'tooltips are plain text')
+})
+
+test('problem messages: each backtick span is escaped inline code; an unpaired backtick stays', () => {
+  const one = (error: string): string => problemsBarHtml([{ project: 'Web', file: 'a.md', level: 'error', line: 1, error }], true).match(/<span class="problem-msg"[^>]*>(.*?)<\/span><button/)?.[1] ?? ''
+  assert.equal(one('`!urgent` is not a priority'), '— <code class="msg-code">!urgent</code> is not a priority')
+  assert.equal(one('write `- [ ] ` (or `- [x] `) then the title'), '— write <code class="msg-code">- [ ] </code> (or <code class="msg-code">- [x] </code>) then the title')
+  assert.equal(one('`<b>` & more'), '— <code class="msg-code">&lt;b&gt;</code> &amp; more')
+  assert.equal(one('a ` b'), '— a ` b')
+  const web = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: 'agent/todos', createdAt: 0, open: 0, total: 0, sync: sync('ok', [{ file: 'a.md', line: 2, error: '`@done` is not a status' }]) }
+  const block = projectStatusHtml(web, { open: true, running: [], active: null, sending: false, copied: null, note: null })
+  assert.match(block, /<span class="convert-error" title="@done is not a status"><code class="msg-code">@done<\/code> is not a status<\/span>/)
 })
 
 test('details: a problem line when a problem names the to-do address', () => {
@@ -1009,20 +1022,38 @@ test('details: a problem line when a problem names the to-do address', () => {
     { file: 'todo-list.md', level: 'error' as const, line: 20, error: 'item without a title' }
   ]
   assert.equal(detailsProblemHtml(t, problems), '<p class="d-problem is-warning" title="Line 12 in todo-list.md: parent WEB-99 not found">Line 12 in todo-list.md: parent WEB-99 not found</p>')
-  assert.match(detailsProblemHtml(todo({ ref: 'web-3' }), problems), />Line 4 in todo-list\.md: write `- \[ \] ` for a to-do</)
+  assert.equal(
+    detailsProblemHtml(todo({ ref: 'web-3' }), problems),
+    '<p class="d-problem" title="Line 4 in todo-list.md: write - [ ]  for a to-do">Line 4 in todo-list.md: write <code class="msg-code">- [ ] </code> for a to-do</p>'
+  )
   assert.equal(detailsProblemHtml(todo({ ref: 'WEB-7' }), problems), '', 'no problem names it')
   assert.equal(detailsProblemHtml(todo({ ref: '' }), problems), '', 'no address')
   assert.match(detailsHtml(t, 'panel'), /<\/textarea>\n<div id="d-sync" class="d-sync"><\/div>/)
 })
 
 test('details: a conflict notice with Use mine and Keep file', () => {
-  const html = conflictNoticeHtml('a', { file: 'todo-list.md' })
+  const mine = { ...todo({ id: 'a', ref: 'WEB-1', title: 'Fix login', status: 'doing', priority: 'med' }), parent: null }
+  const html = conflictNoticeHtml('a', { file: 'todo-list.md', mine })
   assert.match(html, /<div class="d-conflict" role="alert">/)
   assert.match(html, />Changed in the file while you were editing; your edit was not saved\.</)
   assert.match(html, /data-action="conflict-mine" data-id="a">Use mine<\/button>/)
   assert.match(html, /data-action="conflict-file" data-id="a">Keep file<\/button>/)
   assert.deepEqual(actions(html), ['conflict-mine', 'conflict-file'])
+  assert.ok(!html.includes('conflict-edit'), 'no fields, no edit line')
   assert.equal(conflictNoticeHtml('a', null), '', 'no conflict, no notice')
+})
+
+test('details: the conflict notice names the unsaved edit from its fields', () => {
+  const mine = { ...todo({ id: 'a', ref: 'WEB-1', title: 'Fix <login>', status: 'doing', priority: 'med', tags: ['auth', 'web'] }), parent: 'WEB-0' }
+  const parts = (fields: (keyof FileTodo)[], over: Partial<FileTodo> = {}): string[] =>
+    [...conflictNoticeHtml('a', { file: 'todo-list.md', mine: { ...mine, ...over }, fields }).matchAll(/<span class="conflict-part([^"]*)">([^<]*)<\/span>/g)].map((m) => `${m[1]}|${m[2]}`)
+  assert.deepEqual(parts(['priority', 'status', 'title']), ['|priority Medium', '|status In progress', ' is-title|title “Fix &lt;login&gt;”'])
+  assert.deepEqual(parts(['notes', 'description', 'tags', 'parent', 'links']), ['|notes changed', '|description changed', '|labels auth, web', '|parent WEB-0', '|links changed'])
+  assert.deepEqual(parts(['priority', 'tags', 'parent'], { priority: null, tags: [], parent: null }), ['|priority No priority', '|no labels', '|no parent'])
+  assert.deepEqual(parts(['updatedAt', 'status', 'status']), ['|status In progress'], 'unnamed fields skipped, each once')
+  const html = conflictNoticeHtml('a', { file: 'todo-list.md', mine, fields: ['priority', 'status'] })
+  assert.match(html, /your edit was not saved\.<\/span><span class="conflict-edit"><span class="conflict-lead">Your edit:<\/span><span class="conflict-part">priority Medium<\/span><span class="offers-sep" aria-hidden="true">·<\/span><span class="conflict-part">status In progress<\/span><\/span><\/span><span class="conflict-actions">/)
+  assert.ok(!conflictNoticeHtml('a', { file: 'todo-list.md', mine, fields: ['updatedAt'] }).includes('conflict-edit'), 'nothing to name, no line')
 })
 
 test('manage projects: line problems count as lines and warnings, apart from files to convert', () => {
