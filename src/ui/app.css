@@ -3805,6 +3805,72 @@ html.dark[data-appearance='auto'] .segmented::before {
   font-size: inherit;
 }
 
+/* Repos that declare a to-do folder: one quiet line over the list. */
+.offers {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  margin: 2px 0 8px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.offers-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.offers-sep,
+.offers .link-btn,
+.offers-dismiss {
+  flex: none;
+}
+
+.offers .link-btn:disabled {
+  text-decoration: none;
+  cursor: default;
+}
+
+.offers-dismiss {
+  padding: 0 4px;
+  border-radius: var(--radius);
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.offers-dismiss:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* Settings: a short text field, e.g. the default folder. */
+.setting-input {
+  flex: 0 1 150px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.setting-input::placeholder {
+  color: var(--text-3);
+}
+
+.setting-input:focus {
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
 /* A to-do's file, cut from the left so its name stays. */
 .file-edit {
   gap: 6px;
@@ -3826,6 +3892,32 @@ html.dark[data-appearance='auto'] .segmented::before {
 }
 
 .file-open {
+  flex: none;
+}
+
+/* A list item: path and Open on one line, Move to its own file under them. */
+.file-edit:has(.file-move) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.file-edit:has(.file-move) .file-path {
+  flex: 1 1 0;
+}
+
+.file-edit:has(.file-move)::after {
+  order: 1;
+  flex-basis: 100%;
+  content: '';
+}
+
+.file-move {
+  flex: none;
+  order: 2;
+  margin-left: -8px;
+}
+
+.convert-list {
   flex: none;
 }
 

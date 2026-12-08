@@ -45,6 +45,7 @@ import {
   connectResultLine,
   detailsFileHtml,
   folderHint,
+  offersBarHtml,
   projectsPageHtml,
   type ConnectView,
   projectStatusHtml,
@@ -622,7 +623,7 @@ test('manage projects: a row each with its mark, repo or a dash, open count and 
 })
 
 const suggestion = (path: string, files: number, todos: number, convert = 0) => ({ path, files, todos, kanso: 0, convert })
-const sync = (state: 'ok' | 'no-repo' | 'no-folder', problems: { file: string; error: string }[] = []) => ({ state, files: 9, problems, at: 0 })
+const sync = (state: 'ok' | 'no-repo' | 'no-folder', problems: { file: string; error: string; tasks?: number }[] = []) => ({ state, files: 9, problems, at: 0 })
 
 test('folder hints: what a suggested folder holds', () => {
   assert.equal(folderHint(suggestion('a', 12, 12)), '12 to-dos')
@@ -938,4 +939,61 @@ test('todo.txt import: one line per file with its count and Import; busy while r
   assert.match(projectStatusHtml({ ...base, sync: sync('ok') }, null, { busy: null, note: { text: 'Imported 3 to-dos', error: false, leaving: false } }), /role="status">Imported 3 to-dos</)
   assert.ok(!projectStatusHtml({ ...base, sync: sync('ok') }, null).includes('project-import'), 'hidden without imports')
   assert.match(projectStatusHtml({ ...web, sync: { ...web.sync, problems: [{ file: 'todo.md', error: 'holds 4 tasks; Todo Kanso reads one to-do per file' }] } }, null), /project-import[^]*proj-problems/)
+})
+
+test('offers bar: one quiet line naming the repo or the count and the folder, with Connect and dismiss', () => {
+  const web = { repo: '/Users/sam/acme/web', folder: 'agent/todos', project: 'Web', source: 'config' as const }
+  const api = { repo: '/Users/sam/acme/api', folder: 'agent/todos', project: 'api', source: 'default' as const }
+  assert.equal(offersBarHtml([]), '', 'nothing to offer, no bar')
+  const one = offersBarHtml([web])
+  assert.match(one, /<span class="offers-text"[^>]*>web keeps to-dos in agent\/todos<\/span>/)
+  assert.deepEqual(actions(one), ['offers-connect', 'offers-dismiss'])
+  assert.match(one, /data-action="offers-connect">Connect<\/button>/)
+  assert.match(one, /data-action="offers-dismiss" aria-label="Dismiss"[^>]*>×<\/button>/)
+  const two = offersBarHtml([web, api])
+  assert.match(two, />2 repos keep to-dos in agent\/todos</)
+  assert.match(two, /title="web\/agent\/todos → Web\napi\/agent\/todos → api"/, 'each repo, its folder and project on hover')
+  assert.match(offersBarHtml([web, { ...api, folder: '.kanso/todos' }]), />2 repos keep to-do folders</, 'different folders')
+  const busy = offersBarHtml([web, api], true)
+  assert.match(busy, /data-action="offers-connect" disabled>Connecting…</)
+  assert.match(busy, /data-action="offers-dismiss"[^>]* disabled>/)
+})
+
+test('settings: the default folder field shows the saved folder, or a placeholder', () => {
+  const html = settingsHtml({ notes: true, projects: 0, folder: 'agent/todos' }, '')
+  assert.match(html, /id="s-folder-name">Default folder<\/span><span class="setting-hint">Repos with this folder are offered for connecting\.<\/span>/)
+  assert.match(html, /<input id="s-folder" class="setting-input" value="agent\/todos" placeholder="agent\/todos"/)
+  assert.match(settingsHtml({ notes: true, projects: 0, folder: null }, ''), /id="s-folder" class="setting-input" value="" placeholder="agent\/todos"/)
+  assert.match(settingsHtml({ notes: true, projects: 0, folder: 'a"b' }, ''), /value="a&quot;b"/, 'escaped')
+})
+
+test('details: a list item’s File row names its list and address, with Open and Move to its own file', () => {
+  const t = todo({ id: 'a', project: 'Web', ref: 'GEN-4' })
+  const web = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: 'agent/todos', createdAt: 0 }
+  const html = detailsFileHtml(t, web, '/Users/sam/acme/web/agent/todos/todo-list.md', true)
+  assert.match(html, /<span class="file-path" title="agent\/todos\/todo-list\.md › GEN-4"><bdi>agent\/todos\/todo-list\.md › GEN-4<\/bdi><\/span>/)
+  assert.deepEqual(actions(html), ['file-open', 'file-move'])
+  assert.match(html, /data-action="file-move" data-id="a">Move to its own file<\/button>/)
+  const single = detailsFileHtml(t, web, '/Users/sam/acme/web/agent/todos/GEN-4.md')
+  assert.ok(!single.includes('›') && !single.includes('file-move'), 'a single file has neither')
+})
+
+test('convert block: Use as list only for a file read as several tasks', () => {
+  const problems = [
+    { file: 'plan.md', error: 'holds 4 tasks; add "kanso: list" to its front matter to read it as a list, or split it into files', tasks: 4 },
+    { file: 'notes.md', error: 'no title' }
+  ]
+  const web = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: 'agent/todos', createdAt: 0, open: 0, total: 0, sync: sync('ok', problems) }
+  const open = projectStatusHtml(web, { open: true, running: [], active: null, sending: false, copied: null, note: null })
+  const rows = [...open.matchAll(/<li class="convert-file">([^]*?)<\/li>/g)].map((m) => m[1])
+  assert.match(rows[0], /<button class="link-btn convert-list" type="button" data-action="make-list" data-tag="Web" data-value="plan\.md">Use as list<\/button>$/)
+  assert.ok(!rows[1].includes('make-list'), 'not for other problems')
+  assert.ok(!projectStatusHtml(web, null).includes('make-list'), 'closed: only the count')
+})
+
+test('folder hints: list files count their items', () => {
+  assert.equal(folderHint({ ...suggestion('a', 1, 12), lists: 1 }), '1 list · 12 to-dos')
+  assert.equal(folderHint({ ...suggestion('a', 5, 20), lists: 2 }), '2 lists · 20 to-dos')
+  assert.equal(folderHint({ ...suggestion('a', 3, 9, 1), lists: 1 }), '1 list · 9 to-dos · 1 needs converting')
+  assert.equal(folderHint({ ...suggestion('a', 3, 9), lists: 0 }), '9 to-dos', 'no lists, as before')
 })
