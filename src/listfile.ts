@@ -196,7 +196,7 @@ function read(text: string): Doc {
       if (width < 2) break
       const b = checkbox(lines[j])
       const cur = subs.length ? subs[subs.length - 1] : null
-      if (b && b.indent <= 4 && !(owner === 'sub' && cur && b.indent > cur.indent)) {
+      if (b && b.indent <= 4 && !(owner === 'sub' && cur && b.indent > cur.box.indent)) {
         subs.push({ start: j, end: j + 1, box: b })
         owner = 'sub'
       } else if (owner === 'top') topEnd = j + 1
@@ -256,11 +256,12 @@ export function listItemFile(item: ListTodo): string {
     doneAt: null,
     ...(item.extra ? { extra: item.extra } : {})
   })
+  // serializeTodo always writes id and dates; a list item has neither, Kanso keeps dates in its records.
   const close = text.indexOf('\n---\n')
   const front = text
     .slice(0, close)
     .split('\n')
-    .filter((l) => !/^(id: ""|created:|updated:|completed:)$/.test(l))
+    .filter((l) => !/^(id|created|updated|completed):/.test(l))
   return `${front.join('\n')}${text.slice(close)}`
 }
 
