@@ -1,5 +1,6 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import type { JsonValue } from 'orca'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { Todo } from './model'
 import type { Offer } from './offers'
@@ -102,7 +103,7 @@ test('a dismissed offer and the default folder persist; the linked project is of
 
   assert.deepEqual(await worker.request('folders.dismissOffer', { repo: 'web' }), { dismissed: ['web'] })
   assert.deepEqual(await worker.request('folders.dismissOffer', { repo: 'WEB' }), { dismissed: ['web'] })
-  const storage = worker.host.data().storage
+  const storage = worker.host.data().storage as Record<string, JsonValue>
   assert.deepEqual([storage['folders.dismissed'], storage['folders.default']], [['web'], 'agent/todos'])
 
   await worker.deactivate()
