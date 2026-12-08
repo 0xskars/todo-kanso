@@ -92,6 +92,9 @@ import {
   connectRepoFor,
   connectRepoItems,
   detailsFileHtml,
+  detailsProblemHtml,
+  conflictNoticeHtml,
+  problemsBarHtml,
   refreshOf,
   listHtml,
   parentItems,
@@ -129,6 +132,7 @@ import {
   type MenuItem,
   type Offer,
   type PastSession,
+  type ProblemEntry,
   type SubsMode,
   type RunningAgent,
   type SendNote,
@@ -154,6 +158,9 @@ type Ui = { filter: Filter; appearance: 'light' | 'auto'; scope: Scope; layout: 
 /** Menus that float under a typed field, which keeps focus and handles its own keys. */
 const fieldMenu = (name: string | undefined): boolean => name === 'project' || name === 'parent'
 const UI_KEY = 'ui'
+/** Kanso edits the write pass skipped because their file changed outside, by to-do id. */
+const CONFLICTS_KEY = 'folders.conflicts'
+type Conflicts = Record<string, { file: string; at: number }>
 
 const fieldsOf = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
@@ -167,6 +174,16 @@ function parseOffers(value: unknown): Offer[] {
     if (typeof o.repo !== 'string' || typeof o.folder !== 'string') return []
     return [{ repo: o.repo, folder: o.folder, project: typeof o.project === 'string' ? o.project : o.repo, source: o.source === 'default' ? 'default' : 'config' }]
   })
+}
+
+/** `folders.conflicts`, keeping the file and time of each well-formed record. */
+function parseConflicts(value: unknown): Conflicts {
+  return Object.fromEntries(
+    Object.entries(fieldsOf(value)).flatMap(([id, v]): [string, Conflicts[string]][] => {
+      const c = fieldsOf(v)
+      return typeof c.file === 'string' ? [[id, { file: c.file, at: typeof c.at === 'number' ? c.at : 0 }]] : []
+    })
+  )
 }
 
 /** A to-do's file: its path, and whether it is an item of a list file. */
@@ -342,6 +359,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let copiedTimer: ReturnType<typeof setTimeout> | undefined
   /** Each connected folder's last read, by lower-case project. */
   let statuses: FolderStatuses = {}
+  let conflicts: Conflicts = {}
+  /** The problems bar lists its lines. */
+  let problemsShown = false
   let refreshing = false
   /** The open to-do's file, asked once per id and ref (which name the file). */
   let todoFile: { id: string; ref: string; file: Promise<FileRef | null> } | null = null
@@ -498,11 +518,20 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       // A focused project not yet connected offers a folder when it has no to-dos.
       const focused = ui.scope.startsWith('project:') ? projects.find((p) => `project:${p.name}`.toLowerCase() === ui.scope.toLowerCase()) : undefined
       const offer = focused && !isConnected(focused) ? focused.name : null
-      paint(list, offersBarHtml(offers, offersBusy) + listHtml(inScope, ui.filter, query, priority, colors, showProject, leaving, marks, ui.subs === 'parent', todos, offer))
+      paint(list, offersBarHtml(offers, offersBusy) + problemsBarHtml(scopedProblems(), problemsShown) + listHtml(inScope, ui.filter, query, priority, colors, showProject, leaving, marks, ui.subs === 'parent', todos, offer))
       const footer = asBoard ? '' : footHtml(inScope.filter((t) => t.status === 'done').length, confirmingClear)
       paint(foot, footer)
       foot.hidden = footer === ''
     }
+  }
+
+  /** Problems of the connected projects in scope: all of them, the focused project, or those linked to the focused repo. */
+  function scopedProblems(): ProblemEntry[] {
+    const [kind, ...rest] = ui.scope.split(':')
+    const name = rest.join(':').toLowerCase()
+    return projects
+      .filter((p) => isConnected(p) && (ui.scope === 'all' || (kind === 'project' && p.name.toLowerCase() === name) || (kind === 'repo' && p.repo?.toLowerCase() === name)))
+      .flatMap((p) => (statuses[p.name.toLowerCase()]?.problems ?? []).map((q) => ({ ...q, project: p.name })))
   }
 
   /** Settings, the Guide and Connect change in place, so a switch slides and Copy crossfades; Manage projects and Connect keep a name being typed. */
@@ -641,6 +670,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const file = detailsFileHtml(todo, record, shown?.path ?? null, shown?.list ?? false)
     paint(element('#d-file', detailsView), file)
     element('#d-file-row', detailsView).hidden = file === ''
+    const problems = record && isConnected(record) ? (statuses[record.name.toLowerCase()]?.problems ?? []) : []
+    paint(element('#d-sync', detailsView), conflictNoticeHtml(todo.id, conflicts[todo.id] ?? null) + detailsProblemHtml(todo, problems))
     if (document.activeElement !== title && title.value !== todo.title) title.value = todo.title
     autosize(title)
     paint(element('#d-status', detailsView), detailsStatusHtml(todo))
@@ -1427,12 +1458,18 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     void orca.storage.set(UI_KEY, ui)
   }
 
-  /** The to-dos, the project records and their folder status, which change together. */
+  /** The to-dos, the project records, their folder status and skipped edits, which change together. */
   async function loadTodos(): Promise<void> {
-    const [stored, records, status] = await Promise.all([orca.storage.get(STORAGE_KEY), orca.storage.get(PROJECTS_KEY), orca.storage.get(FOLDER_STATUS_KEY)])
+    const [stored, records, status, skipped] = await Promise.all([
+      orca.storage.get(STORAGE_KEY),
+      orca.storage.get(PROJECTS_KEY),
+      orca.storage.get(FOLDER_STATUS_KEY),
+      orca.storage.get(CONFLICTS_KEY)
+    ])
     todos = parseTodos(stored)
     projects = parseProjects(records)
     statuses = parseFolderStatuses(status)
+    conflicts = parseConflicts(skipped)
     todoFile = null
     render()
   }
@@ -1917,6 +1954,21 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         break
       case 'file-open':
         if (todo) run(orca.plugin.request('todos.openFile', { id: todo.id }))
+        break
+      case 'problems-show':
+        problemsShown = !problemsShown
+        render()
+        break
+      case 'problem-open':
+        if (target.dataset.tag && value) run(orca.plugin.request('files.open', { project: target.dataset.tag, file: value }))
+        break
+      case 'conflict-mine':
+      case 'conflict-file':
+        if (!todo) break
+        // Gone at once; the storage echo brings the to-do as resolved.
+        delete conflicts[todo.id]
+        render()
+        run(orca.plugin.request('todos.resolveConflict', { id: todo.id, use: target.dataset.action === 'conflict-mine' ? 'mine' : 'file' }))
         break
       case 'file-move':
         if (todo) moveToFile(todo)
@@ -2433,7 +2485,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   // External changes wait for our in-flight writes (see `run`), so nothing flips back.
   orca.storage.onDidChange(({ key }) => {
-    if (key === STORAGE_KEY || key === PROJECTS_KEY || key === FOLDER_STATUS_KEY) {
+    if (key === STORAGE_KEY || key === PROJECTS_KEY || key === FOLDER_STATUS_KEY || key === CONFLICTS_KEY) {
       if (pending > 0) staleWhilePending = true
       else void loadTodos()
     }
