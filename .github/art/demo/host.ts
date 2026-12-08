@@ -3,7 +3,7 @@ import type { Note, NotesUi } from '../../../src/notes'
 import type { Project } from '../../../src/projects'
 import type { Todo } from '../../../src/model'
 
-type Seed = { theme?: 'light' | 'dark'; ui?: Record<string, unknown>; notesUi?: Partial<NotesUi>; offers?: boolean }
+type Seed = { theme?: 'light' | 'dark'; ui?: Record<string, unknown>; notesUi?: Partial<NotesUi>; offers?: boolean; live?: boolean }
 const seed: Seed = location.hash.length > 1 ? JSON.parse(decodeURIComponent(location.hash.slice(1))) : {}
 document.documentElement.classList.add(seed.theme === 'dark' ? 'dark' : 'light')
 
@@ -84,15 +84,29 @@ const storage: Record<string, unknown> = {
     web: {
       state: 'ok',
       files: 9,
-      problems: [
-        { file: 'TODO.md', error: 'holds 7 tasks; add "kanso: list" to its front matter to read it as a list, or split it into files', tasks: 7 },
-        { file: 'old-plan.md', error: 'missing frontmatter: add a --- block with a title' },
-        { file: 'notes/ideas.md', error: 'unknown status "someday": use backlog, ready, doing, review or done' }
-      ],
+      problems: seed.live
+        ? [
+            { file: 'todo-list.md', error: 'looks like a to-do but is not read; write `- [ ] ` (or `- [x] `) then the title', level: 'error', line: 12, ref: 'WEB-8' },
+            { file: 'todo-list.md', error: '`!urgent` is not a priority; priority is !high, !med or !low', level: 'warning', line: 7, ref: 'WEB-3' }
+          ]
+        : [
+            { file: 'TODO.md', error: 'holds 7 tasks; add "kanso: list" to its front matter to read it as a list, or split it into files', tasks: 7 },
+            { file: 'old-plan.md', error: 'missing frontmatter: add a --- block with a title' },
+            { file: 'notes/ideas.md', error: 'unknown status "someday": use backlog, ready, doing, review or done' }
+          ],
       at: now - 5 * min
     },
     api: { state: 'ok', files: 4, problems: [], at: now - 5 * min }
   },
+  ...(seed.live && {
+    'folders.conflicts': {
+      'web-3': {
+        file: '/Users/demo/code/web/agent/todos/todo-list.md#WEB-3',
+        mine: { id: 'web-3', ref: 'WEB-3', parent: null, title: 'Fix flaky integration tests', status: 'doing', priority: 'med', tags: ['ci'], links: [], description: '', notes: '', createdAt: now - 3 * day, updatedAt: now - min, doneAt: null },
+        at: now - min
+      }
+    }
+  }),
   ui: { filter: 'active', appearance: 'auto', scope: 'all', layout: 'list', tabLayout: 'board', agent: 'claude', ...seed.ui },
   notesUi: { split: 0.35, collapsed: false, selected: null, ...seed.notesUi }
 }
