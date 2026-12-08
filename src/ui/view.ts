@@ -726,7 +726,7 @@ export function settingsHtml(s: SettingsView, nav: string): string {
     <span class="segmented" role="radiogroup" aria-labelledby="s-theme" data-value="${appearance}">${themes}</span>
   </div>
   <div class="setting">
-    <span class="setting-text"><span class="setting-name" id="s-folder-name">Default folder</span><span class="setting-hint">Repos with this folder are offered for connecting.</span></span>
+    <span class="setting-text"><span class="setting-name" id="s-folder-name">Default folder</span><span class="setting-hint">Repos with this folder are offered to connect.</span></span>
     <input id="s-folder" class="setting-input" value="${esc(s.folder ?? '')}" placeholder="agent/todos" maxlength="200" autocomplete="off" spellcheck="false" aria-labelledby="s-folder-name" />
   </div>
   <button class="setting setting-link" type="button" data-action="open-projects">
@@ -769,6 +769,18 @@ export function folderHint(s: FolderSuggestion): string {
   if (s.lists) return [plural(s.lists, 'list'), plural(s.todos, 'to-do'), converting].filter(Boolean).join(' · ')
   if (converting) return `${plural(s.files, 'file')} · ${converting}`
   return plural(s.todos, 'to-do')
+}
+
+/** The `projects.folders` suggestions; malformed entries are dropped, missing counts are 0. */
+export function parseSuggestions(value: unknown): FolderSuggestion[] {
+  if (!Array.isArray(value)) return []
+  const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+  return value.flatMap((v: unknown): FolderSuggestion[] => {
+    const s: Record<string, unknown> = typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {}
+    if (typeof s.path !== 'string') return []
+    const [files, todos, kanso, convert] = [s.files, s.todos, s.kanso, s.convert].map((n) => (isNum(n) ? n : 0))
+    return [{ path: s.path, files, todos, kanso, convert, ...(isNum(s.lists) ? { lists: s.lists } : {}), ...(isNum(s.sampled) ? { sampled: s.sampled } : {}) }]
+  })
 }
 
 /** A repo whose declared (or default) folder can be connected in one click. */
@@ -958,14 +970,14 @@ export function connectPageHtml(v: ConnectView, nav: string): string {
 <div class="connect-actions">${go}${agent}</div>${note}`
 }
 
-/** A connected to-do's file, repo-relative, with Open; a list item names its list and address (`agent/todos/todo-list.md › GEN-4`) and offers Move to its own file; nothing for a to-do kept only in Kanso. */
+/** A connected to-do's file, repo-relative, with Open; a list item names its list and address (`agent/todos/todo-list.md › GEN-4`), with Open and Move to its own file on a line under it; nothing for a to-do kept only in Kanso. */
 export function detailsFileHtml(todo: Todo, project: Project | undefined, file: string | null, list = false): string {
   if (!project?.folder || !isConnected(project) || !file) return ''
   const path = `${project.folder}/${file.slice(file.lastIndexOf('/') + 1)}`
-  const shown = list && todo.ref ? `${path} › ${todo.ref}` : path
   const id = esc(todo.id)
-  const move = list ? `<button class="text-btn file-move" type="button" data-action="file-move" data-id="${id}">Move to its own file</button>` : ''
-  return `<span class="file-path" title="${esc(shown)}"><bdi>${esc(shown)}</bdi></span><button class="text-btn file-open" type="button" data-action="file-open" data-id="${id}">Open</button>${move}`
+  if (!list) return `<span class="file-path" title="${esc(path)}"><bdi>${esc(path)}</bdi></span><button class="text-btn file-open" type="button" data-action="file-open" data-id="${id}">Open</button>`
+  const shown = todo.ref ? `${path} › ${todo.ref}` : path
+  return `<span class="file-path" title="${esc(shown)}"><bdi>${esc(shown)}</bdi></span><span class="file-actions"><button class="link-btn file-open" type="button" data-action="file-open" data-id="${id}">Open</button><button class="link-btn file-move" type="button" data-action="file-move" data-id="${id}">Move to its own file</button></span>`
 }
 
 /** The convert block's state: whether it is open, the Send menu (running null while loading) and Copy brief. */
@@ -1009,7 +1021,13 @@ export function projectStatusHtml(p: ProjectInfo, c: ConvertView | null, imp: Im
   const imports = importLinesHtml(p, imp)
   if (s.problems.length === 0) return imports
   const open = c?.open ?? false
-  const line = `<button class="link-btn proj-problems" type="button" data-action="project-problems" data-tag="${tag}" aria-expanded="${open}">${plural(s.problems.length, 'file')} need${s.problems.length === 1 ? 's' : ''} converting</button>`
+  // Files that only need the list marker are counted apart from those to convert.
+  const listable = s.problems.filter((f) => f.tasks).length
+  const convert = s.problems.length - listable
+  const said = [convert ? `${plural(convert, 'file')} need${convert === 1 ? 's' : ''} converting` : '', listable ? `${listable} can be ${listable === 1 ? 'a list' : 'lists'}` : '']
+    .filter(Boolean)
+    .join(' · ')
+  const line = `<button class="link-btn proj-problems" type="button" data-action="project-problems" data-tag="${tag}" aria-expanded="${open}">${said}</button>`
   if (!open || !c) return `${imports}<div class="proj-status">${line}</div>`
   // A checklist file read as several tasks can opt in as a list instead.
   const files = s.problems

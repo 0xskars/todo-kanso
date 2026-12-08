@@ -118,6 +118,7 @@ import {
   refChipHtml,
   runningItems,
   offersBarHtml,
+  parseSuggestions,
   settingsHtml,
   subIssuesHtml,
   tabsHtml,
@@ -219,16 +220,6 @@ function parseRepos(value: unknown): string[] {
     return typeof project === 'string' && project ? [project] : []
   })
   return [...new Set(names)].sort((a, b) => a.localeCompare(b))
-}
-
-/** The `projects.folders` suggestions; malformed entries are dropped. */
-function parseSuggestions(value: unknown): FolderSuggestion[] {
-  if (!Array.isArray(value)) return []
-  const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
-  return value.flatMap((v) => {
-    const s = fieldsOf(v)
-    return typeof s.path === 'string' ? [{ path: s.path, files: num(s.files), todos: num(s.todos), kanso: num(s.kanso), convert: num(s.convert) }] : []
-  })
 }
 
 /** What a connect read, from its reply; missing counts are 0. */

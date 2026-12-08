@@ -46,6 +46,7 @@ import {
   detailsFileHtml,
   folderHint,
   offersBarHtml,
+  parseSuggestions,
   projectsPageHtml,
   type ConnectView,
   projectStatusHtml,
@@ -961,7 +962,7 @@ test('offers bar: one quiet line naming the repo or the count and the folder, wi
 
 test('settings: the default folder field shows the saved folder, or a placeholder', () => {
   const html = settingsHtml({ notes: true, projects: 0, folder: 'agent/todos' }, '')
-  assert.match(html, /id="s-folder-name">Default folder<\/span><span class="setting-hint">Repos with this folder are offered for connecting\.<\/span>/)
+  assert.match(html, /id="s-folder-name">Default folder<\/span><span class="setting-hint">Repos with this folder are offered to connect\.<\/span>/)
   assert.match(html, /<input id="s-folder" class="setting-input" value="agent\/todos" placeholder="agent\/todos"/)
   assert.match(settingsHtml({ notes: true, projects: 0, folder: null }, ''), /id="s-folder" class="setting-input" value="" placeholder="agent\/todos"/)
   assert.match(settingsHtml({ notes: true, projects: 0, folder: 'a"b' }, ''), /value="a&quot;b"/, 'escaped')
@@ -973,9 +974,9 @@ test('details: a list item’s File row names its list and address, with Open an
   const html = detailsFileHtml(t, web, '/Users/sam/acme/web/agent/todos/todo-list.md', true)
   assert.match(html, /<span class="file-path" title="agent\/todos\/todo-list\.md › GEN-4"><bdi>agent\/todos\/todo-list\.md › GEN-4<\/bdi><\/span>/)
   assert.deepEqual(actions(html), ['file-open', 'file-move'])
-  assert.match(html, /data-action="file-move" data-id="a">Move to its own file<\/button>/)
+  assert.match(html, /<\/span><span class="file-actions"><button class="link-btn file-open" type="button" data-action="file-open" data-id="a">Open<\/button><button class="link-btn file-move" type="button" data-action="file-move" data-id="a">Move to its own file<\/button><\/span>$/, 'both actions on one line under the path, alike')
   const single = detailsFileHtml(t, web, '/Users/sam/acme/web/agent/todos/GEN-4.md')
-  assert.ok(!single.includes('›') && !single.includes('file-move'), 'a single file has neither')
+  assert.ok(!single.includes('›') && !single.includes('file-move') && !single.includes('file-actions'), 'a single file has neither')
 })
 
 test('convert block: Use as list only for a file read as several tasks', () => {
@@ -989,6 +990,9 @@ test('convert block: Use as list only for a file read as several tasks', () => {
   assert.match(rows[0], /<button class="link-btn convert-list" type="button" data-action="make-list" data-tag="Web" data-value="plan\.md">Use as list<\/button>$/)
   assert.ok(!rows[1].includes('make-list'), 'not for other problems')
   assert.ok(!projectStatusHtml(web, null).includes('make-list'), 'closed: only the count')
+  assert.match(projectStatusHtml(web, null), />1 file needs converting · 1 can be a list<\/button>/, 'a file that only needs the marker is not counted as converting')
+  assert.match(projectStatusHtml({ ...web, sync: sync('ok', problems.slice(0, 1)) }, null), />1 can be a list<\/button>/)
+  assert.match(projectStatusHtml({ ...web, sync: sync('ok', [problems[0], { ...problems[0], file: 'b.md' }]) }, null), />2 can be lists<\/button>/)
 })
 
 test('folder hints: list files count their items', () => {
@@ -996,4 +1000,21 @@ test('folder hints: list files count their items', () => {
   assert.equal(folderHint({ ...suggestion('a', 5, 20), lists: 2 }), '2 lists · 20 to-dos')
   assert.equal(folderHint({ ...suggestion('a', 3, 9, 1), lists: 1 }), '1 list · 9 to-dos · 1 needs converting')
   assert.equal(folderHint({ ...suggestion('a', 3, 9), lists: 0 }), '9 to-dos', 'no lists, as before')
+})
+
+test('folder suggestions parse: lists and sampled survive, malformed entries go', () => {
+  const parsed = parseSuggestions([
+    { path: 'agent/todos', files: 1, todos: 12, kanso: 0, convert: 0, lists: 1 },
+    { path: 'docs', files: 19, todos: 10, kanso: 0, convert: 2, sampled: 12 },
+    { path: 'plain', files: 'x' },
+    { files: 3 },
+    null
+  ])
+  assert.deepEqual(parsed, [
+    { path: 'agent/todos', files: 1, todos: 12, kanso: 0, convert: 0, lists: 1 },
+    { path: 'docs', files: 19, todos: 10, kanso: 0, convert: 2, sampled: 12 },
+    { path: 'plain', files: 0, todos: 0, kanso: 0, convert: 0 }
+  ])
+  assert.deepEqual(parsed.map(folderHint), ['1 list · 12 to-dos', '19 files · some need converting', 'Empty — new folder'])
+  assert.deepEqual(parseSuggestions('nope'), [])
 })

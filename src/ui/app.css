@@ -3393,7 +3393,7 @@ html.dark[data-appearance='auto'] .segmented::before {
 /* A connected project's quiet status line; files to convert open into a list with Send and Copy. */
 .proj-status {
   min-width: 0;
-  margin: -4px 0 4px 28px;
+  margin: -4px 6px 4px 28px;
   overflow: hidden;
   color: var(--text-3);
   font-size: 12px;
@@ -3812,6 +3812,7 @@ html.dark[data-appearance='auto'] .segmented::before {
   gap: 6px;
   min-width: 0;
   margin: 2px 0 8px;
+  padding: 0 4px 0 8px;
   color: var(--text-3);
   font-size: 12px;
 }
@@ -3847,9 +3848,14 @@ html.dark[data-appearance='auto'] .segmented::before {
   color: var(--text);
 }
 
-/* Settings: a short text field, e.g. the default folder. */
+/* Settings: a text field, e.g. the default folder; it moves under its text when narrow, like the wide segmented control. */
+.setting:has(.setting-input) {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
 .setting-input {
-  flex: 0 1 150px;
+  flex: 0 1 220px;
   min-width: 0;
   height: 26px;
   padding: 0 8px;
@@ -3895,26 +3901,32 @@ html.dark[data-appearance='auto'] .segmented::before {
   flex: none;
 }
 
-/* A list item: path and Open on one line, Move to its own file under them. */
-.file-edit:has(.file-move) {
+/* A list item: the path line, then Open and Move to its own file under it; the label stays with the first line. */
+.prop:has(.file-actions) {
+  align-items: start;
+}
+
+.prop:has(.file-actions) .prop-name {
+  line-height: 32px;
+}
+
+.file-edit:has(.file-actions) {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+
+.file-edit:has(.file-actions) .file-path {
+  line-height: 32px;
+}
+
+.file-actions {
+  display: flex;
   flex-wrap: wrap;
-  row-gap: 0;
-}
-
-.file-edit:has(.file-move) .file-path {
-  flex: 1 1 0;
-}
-
-.file-edit:has(.file-move)::after {
-  order: 1;
-  flex-basis: 100%;
-  content: '';
-}
-
-.file-move {
-  flex: none;
-  order: 2;
-  margin-left: -8px;
+  gap: 2px 14px;
+  min-width: 0;
+  padding-bottom: 6px;
+  font-size: 12.5px;
 }
 
 .convert-list {
@@ -4173,5 +4185,6 @@ html.dark[data-appearance='auto'] .segmented::before {
 
 /* The done state's convert block lines up with the result line. */
 .connect-status .proj-status {
+  margin-right: 0;
   margin-left: 0;
 }
