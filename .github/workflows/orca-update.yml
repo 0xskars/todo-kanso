@@ -19,6 +19,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      actions: write
       issues: write
     env:
       GH_TOKEN: ${{ github.token }}
@@ -79,6 +80,8 @@ jobs:
           git push --force origin "$branch"
           gh pr create --head "$branch" --title "ci: check against Orca $VERSION" \
             --body "Every check passes against Orca $VERSION (was $CURRENT). Merging moves CI to it."
+          # A pull request opened with the workflow token starts no workflows, so CI is started on its branch.
+          gh workflow run ci.yml --ref "$branch"
 
       - name: Open an issue when checks fail
         if: steps.latest.outputs.changed == 'true' && steps.check.outcome == 'failure'
