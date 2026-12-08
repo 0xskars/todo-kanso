@@ -35,6 +35,17 @@ export async function ensureFile(path: string, text: string): Promise<void> {
 
 export const removeFile = (path: string): Promise<void> => rm(path, { force: true })
 
+/** `path`'s mtime and `mtime:size` stamp, or null when it does not exist: a different stamp is a change. */
+export async function fileStamp(path: string): Promise<{ sig: string; mtime: number } | null> {
+  try {
+    const s = await stat(path)
+    return { sig: `${s.mtimeMs}:${s.size}`, mtime: s.mtimeMs }
+  } catch (error) {
+    if (missing(error)) return null
+    throw error
+  }
+}
+
 /** The `.md` files in `dir`, or null when it does not exist. */
 export async function listMarkdown(dir: string): Promise<string[] | null> {
   try {

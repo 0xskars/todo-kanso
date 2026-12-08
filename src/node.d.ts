@@ -10,7 +10,7 @@ declare module 'node:fs/promises' {
   export function symlink(target: string, path: string): Promise<void>
   export function rename(from: string, to: string): Promise<void>
   export function rm(path: string, options?: { force?: boolean; recursive?: boolean }): Promise<void>
-  export function stat(path: string): Promise<{ isDirectory(): boolean; isFile(): boolean; size: number }>
+  export function stat(path: string): Promise<{ isDirectory(): boolean; isFile(): boolean; size: number; mtimeMs: number }>
 }
 
 declare module 'node:os' {
