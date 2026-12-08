@@ -87,8 +87,15 @@ export function parseFolderStatuses(value: unknown): FolderStatuses {
 /** Storage key of the Kanso edits a changed file kept from being written, by to-do id. */
 export const CONFLICTS_KEY = 'folders.conflicts'
 
-/** `file`: the file or list item path (`listPath`) that changed outside; `mine`: the edit not written. */
-export type Conflict = { file: string; mine: FileTodo; at: number }
+/** A file's fields, as `Conflict.fields` names them. */
+const FILE_FIELDS: readonly (keyof FileTodo)[] = ['id', 'ref', 'title', 'status', 'priority', 'tags', 'links', 'description', 'notes', 'createdAt', 'updatedAt', 'doneAt', 'parent', 'extra']
+const isFileField = (v: unknown): v is keyof FileTodo => FILE_FIELDS.includes(v as keyof FileTodo)
+
+/**
+ * `file`: the file or list item path (`listPath`) that changed outside; `mine`: the edit not written; `fields`: the
+ * fields that edit changed (absent: all of them).
+ */
+export type Conflict = { file: string; mine: FileTodo; at: number; fields?: (keyof FileTodo)[] }
 
 export function parseConflicts(value: unknown): Record<string, Conflict> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
@@ -105,23 +112,27 @@ export function parseConflicts(value: unknown): Record<string, Conflict> {
         ...(typeof m.parent === 'string' || m.parent === null ? { parent: m.parent } : {}),
         ...(typeof m.extra === 'string' && m.extra ? { extra: m.extra } : {})
       }
-      return [[id, { file: r.file, mine, at: r.at }]]
+      const changed = Array.isArray(r.fields) ? [...new Set(r.fields.filter(isFileField))] : undefined
+      return [[id, { file: r.file, mine, at: r.at, ...(changed ? { fields: changed } : {}) }]]
     })
   )
 }
 
-/** `todo` with the fields of `mine`, the edit a changed file kept from being written; its address, parent and place stay. */
-export function applyMine(todo: Todo, mine: FileTodo, now: number): Todo {
+/**
+ * `todo` with the fields of `mine`, the edit a changed file kept from being written: only `fields` (all when absent),
+ * so a change made in the file to another field stays; its address, parent and place stay.
+ */
+export function applyMine(todo: Todo, mine: FileTodo, now: number, fields?: readonly (keyof FileTodo)[]): Todo {
+  const takes = (field: keyof FileTodo): boolean => !fields || fields.includes(field)
   return {
     ...todo,
-    title: mine.title,
-    status: mine.status,
-    priority: mine.priority,
-    tags: mine.tags,
-    links: mine.links,
-    description: mine.description,
-    notes: mine.notes,
-    doneAt: mine.status === 'done' ? (mine.doneAt ?? todo.doneAt ?? now) : null,
+    ...(takes('title') ? { title: mine.title } : {}),
+    ...(takes('status') ? { status: mine.status, doneAt: mine.status === 'done' ? (mine.doneAt ?? todo.doneAt ?? now) : null } : {}),
+    ...(takes('priority') ? { priority: mine.priority } : {}),
+    ...(takes('tags') ? { tags: mine.tags } : {}),
+    ...(takes('links') ? { links: mine.links } : {}),
+    ...(takes('description') ? { description: mine.description } : {}),
+    ...(takes('notes') ? { notes: mine.notes } : {}),
     updatedAt: now
   }
 }

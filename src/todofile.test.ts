@@ -620,6 +620,13 @@ test('conflicts read back with the edit that was not written; malformed ones are
   assert.deepEqual(parseConflicts([]), {})
 })
 
+test('a conflict reads back with the fields its edit changed; unknown names are dropped', () => {
+  const mine = fileFields(todo({ id: 'a1', priority: 'low' }))
+  const read = parseConflicts({ a1: { file: 'x.md', mine, at: T0, fields: ['priority', 'owner', 'priority'] }, b2: { file: 'y.md', mine, at: T0, fields: 'all' } })
+  assert.deepEqual(read.a1.fields, ['priority'])
+  assert.equal('fields' in read.b2, false, 'not a list: every field')
+})
+
 test('applyMine takes the edit’s fields and keeps address, parent, place and sessions', () => {
   const local = todo({ id: 'a1', ref: 'WEB-1', title: 'File title', parentId: 'p', order: 3, notes: 'file notes' })
   const mine = fileFields(todo({ id: 'a1', ref: 'WEB-7', title: 'Mine', status: 'done', priority: 'high', tags: ['ui'], notes: 'my notes', doneAt: T0 + 5 }))
@@ -627,6 +634,14 @@ test('applyMine takes the edit’s fields and keeps address, parent, place and s
   assert.deepEqual(applied, { ...local, title: 'Mine', status: 'done', priority: 'high', tags: ['ui'], notes: 'my notes', doneAt: T0 + 5, updatedAt: T0 + 100 })
   assert.equal(applyMine(local, { ...mine, doneAt: null }, T0 + 100).doneAt, T0 + 100, 'done without a date is done now')
   assert.equal(applyMine({ ...local, status: 'done', doneAt: T0 }, { ...mine, status: 'ready', doneAt: null }, T0 + 100).doneAt, null)
+})
+
+test('applyMine with the edited fields keeps a change the file made to another field', () => {
+  const local = todo({ id: 'a1', ref: 'EEL-1', title: 'Fix login on Safari 17', priority: 'high' })
+  const mine = fileFields(todo({ id: 'a1', ref: 'EEL-1', title: 'Fix login on Safari', priority: 'low' }))
+  assert.deepEqual(applyMine(local, mine, T0 + 100, ['priority']), { ...local, priority: 'low', updatedAt: T0 + 100 })
+  const done = applyMine(local, { ...mine, status: 'done', doneAt: T0 + 5 }, T0 + 100, ['status'])
+  assert.deepEqual([done.title, done.priority, done.status, done.doneAt], ['Fix login on Safari 17', 'high', 'done', T0 + 5])
 })
 
 test('writeRefusal tells a changed file from one that does not parse or holds another to-do', () => {
