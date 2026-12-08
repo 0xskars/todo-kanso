@@ -17,7 +17,10 @@ export function isListFile(text: string): boolean {
   return false
 }
 
-/** One to-do of a list. `extra`: `key: value` lines, like `FileTodo.extra`; `parent`: the parent's address. */
+/**
+ * One to-do of a list. `extra`: `key: value` lines, like `FileTodo.extra`; `parent`: the parent's address.
+ * `done`/`created`: the `done:`/`created:` dates (YYYY-MM-DD); `created` undefined in a `set` keeps the line's own.
+ */
 export type ListTodo = {
   ref: string
   title: string
@@ -27,8 +30,14 @@ export type ListTodo = {
   links: string[]
   extra: string
   description: string
+  notes: string
   parent: string | null
+  done: string | null
+  created?: string | null
 }
+
+/** A line Kanso cannot read (`error`) or may read not as meant (`warning`); `line` 1-based, `ref`: the address on that line. */
+export type ListProblem = { line: number; level: 'error' | 'warning'; error: string; ref?: string }
 
 /** `key`: the address, or `new-<n>` for the n-th item without one (1-based, file order); `start`/`end`: its own lines (0-based, end exclusive), sub-issues excluded. */
 export type ListItem = ListTodo & { key: string; depth: 0 | 1; start: number; end: number }
@@ -106,28 +115,61 @@ function checkbox(line: string): Box | null {
   return m ? { indent: width, done: m[1] !== ' ', text: (m[2] ?? '').trim() } : null
 }
 
+/** The address a text starts with, if any. */
+function refOf(text: string): string | undefined {
+  const word = text.trim().split(/\s+/, 1)[0]
+  return REF_PATTERN.test(word) ? word : undefined
+}
+
+/** `- []`, `-[ ]`, `- [ x]`, `- [y]`, `- [ ]text`, or `[ ] text` without a bullet. */
+const BAD_BOX = /^[-*+][ \t]*\[[ \t]*[^\]\s]?[ \t]*\](?![(:[])|^\[[ \t]*[xX]?[ \t]*\](?=[ \t]+\S)/
+const BAD_BOX_HINT = 'looks like a to-do but is not read; write `- [ ] ` (or `- [x] `) then the title'
+
+/** A line that looks like a to-do but is no checkbox: the address on it, else null. */
+function badBox(line: string): { ref: string | undefined } | null {
+  if (checkbox(line)) return null
+  const rest = line.slice(indentOf(line).at)
+  const box = BAD_BOX.exec(rest)?.[0]
+  return box ? { ref: refOf(rest.slice(box.length)) } : null
+}
+
 const STATUS_WORD = /^@(backlog|ready|doing|review)$/i
 const FIELD_WORD = /^([a-z][a-z0-9_-]*):(\S+)$/
+const DATE = /^\d{4}-\d{2}-\d{2}$/
 /** Front-matter keys Kanso reads; such `key:value` words stay in the title. */
 const FRONT_KEYS = new Set(['id', 'ref', 'parent', 'title', 'status', 'priority', 'labels', 'links', 'created', 'updated', 'completed'])
 const isField = (key: string, value: string): boolean => !FRONT_KEYS.has(key) && !normalizeLink(value)
 
-/** An item's text after its checkbox: address, tokens and title. */
-function readWords(text: string): Omit<ListTodo, 'status' | 'description'> & { override: Status | null } {
+/** What an `@word` that is no status should be. */
+function statusHint(word: string): string {
+  const meant = SECTIONS.get(word.slice(1).toLowerCase().replace(/[-_]+/g, ' '))
+  const hint = meant === 'done' ? 'use [x] for done' : meant ? `write @${meant}` : 'status is @backlog, @ready, @doing or @review'
+  return `\`${word}\` is not a status; ${hint}`
+}
+
+/** An item's text after its checkbox: address, tokens and title; `warnings`: words read as title that look like tokens. */
+function readWords(
+  text: string
+): Omit<ListTodo, 'status' | 'description' | 'notes' | 'created'> & { created: string | null; override: Status | null; warnings: string[] } {
   const words = text.split(/\s+/).filter(Boolean)
   const ref = words.length && REF_PATTERN.test(words[0]) ? (words.shift() as string) : ''
   const title: string[] = []
   const tags: string[] = []
   const links: string[] = []
   const extra: string[] = []
+  const warnings: string[] = []
   let priority: Priority | null = null
   let parent: string | null = null
   let override: Status | null = null
+  let done: string | null = null
+  let created: string | null = null
   for (const word of words) {
     const quick = parseQuickAdd(word)
     const field = FIELD_WORD.exec(word)
     const state = STATUS_WORD.exec(word)?.[1]
-    if (quick.links.length) {
+    if (field && field[1] === 'done' && DATE.test(field[2])) done = field[2]
+    else if (field && field[1] === 'created' && DATE.test(field[2])) created = field[2]
+    else if (quick.links.length) {
       if (!links.includes(quick.links[0]) && links.length < LINKS_MAX) links.push(quick.links[0])
     } else if (field && isField(field[1], field[2])) extra.push(`${field[1]}: ${field[2]}`)
     else if (state) override = state.toLowerCase() as Status
@@ -135,9 +177,13 @@ function readWords(text: string): Omit<ListTodo, 'status' | 'description'> & { o
       if (!tags.includes(quick.tags[0])) tags.push(quick.tags[0])
     } else if (quick.parent) parent = quick.parent
     else if (quick.priority) priority = quick.priority
-    else title.push(word)
+    else {
+      if (/^!\p{L}/u.test(word)) warnings.push(`\`${word}\` is not a priority; priority is !high, !med or !low`)
+      else if (/^@\p{L}/u.test(word)) warnings.push(statusHint(word))
+      title.push(word)
+    }
   }
-  return { ref, title: title.join(' '), priority, tags, links, extra: extra.join('\n'), parent, override }
+  return { ref, title: title.join(' '), priority, tags, links, extra: extra.join('\n'), parent, done, created, override, warnings }
 }
 
 /** An item and its raw lines; `implicit`: its status comes from its section (no `[x]`, no `@status`). */
@@ -145,27 +191,34 @@ type Node = { item: ListItem; lines: string[]; implicit: boolean; valid: boolean
 /** A top-level item, then its sub-issues and the other indented lines among them. */
 type Group = { top: Node; rest: (string | Node)[] }
 type Part = string | Group
-type Doc = { head: string[]; parts: Part[]; trailing: boolean; cr: string; nodes: Node[]; errors: { line: number; error: string }[] }
+type Doc = { head: string[]; parts: Part[]; trailing: boolean; cr: string; nodes: Node[]; problems: ListProblem[] }
+
+/** Description lines dedented by the item's indent `pad`, as one block. */
+const block = (lines: readonly string[], pad: number): string => trimBlock(lines.map((l) => (blank(l) ? '' : dedent(l, pad))).join('\n'))
 
 function read(text: string): Doc {
   const trailing = text.endsWith('\n')
   const raw = text.split('\n')
   if (trailing) raw.pop()
   const lines = raw.map((l) => l.replace(/\r$/, ''))
-  const close = lines[0]?.trim() === '---' ? lines.findIndex((l, i) => i > 0 && l.trim() === '---') : -1
-  const doc: Doc = { head: raw.slice(0, close + 1), parts: [], trailing, cr: text.includes('\r\n') ? '\r' : '', nodes: [], errors: [] }
+  const opened = lines[0]?.trim() === '---'
+  const close = opened ? lines.findIndex((l, i) => i > 0 && l.trim() === '---') : -1
+  const doc: Doc = { head: raw.slice(0, close + 1), parts: [], trailing, cr: text.includes('\r\n') ? '\r' : '', nodes: [], problems: [] }
+  const problem = (at: number, level: ListProblem['level'], error: string, ref?: string): void => {
+    doc.problems.push({ line: at + 1, level, error, ...(ref ? { ref } : {}) })
+  }
   const make = (start: number, end: number, box: Box, depth: 0 | 1, section: Status, parent: string | null): Node => {
-    const { override, ...words } = readWords(box.text)
-    const description = trimBlock(
-      lines
-        .slice(start + 1, end)
-        .map((l) => (blank(l) ? '' : dedent(l, depth ? 4 : 2)))
-        .join('\n')
-    )
+    const { override, warnings, ...words } = readWords(box.text)
+    for (const w of warnings) problem(start, 'warning', w, words.ref)
+    // A `Notes:` line at the description's indent starts the notes.
+    const pad = depth ? 4 : 2
+    const own = lines.slice(start + 1, end)
+    const split = own.findIndex((l) => l.trim() === 'Notes:' && indentOf(l).width === pad)
     const item: ListItem = {
       ...words,
       status: box.done ? 'done' : (override ?? section),
-      description,
+      description: block(split === -1 ? own : own.slice(0, split), pad),
+      notes: split === -1 ? '' : block(own.slice(split + 1), pad),
       parent: depth ? parent : words.parent,
       key: '',
       depth,
@@ -181,6 +234,8 @@ function read(text: string): Doc {
   while (i < lines.length) {
     const box = checkbox(lines[i])
     if (!box || box.indent > 0) {
+      const bad = !box && indentOf(lines[i]).width === 0 ? badBox(lines[i]) : null
+      if (bad) problem(i, 'error', BAD_BOX_HINT, bad.ref)
       section = sectionOf(lines[i]) ?? section
       doc.parts.push(raw[i++])
       continue
@@ -193,12 +248,24 @@ function read(text: string): Doc {
     for (let j = i + 1; j < lines.length; j++) {
       if (blank(lines[j])) continue
       const { width } = indentOf(lines[j])
-      if (width < 2) break
       const b = checkbox(lines[j])
+      if (width < 2) {
+        // One space in: not part of the item above.
+        const stray = width === 1 ? (b ? { ref: refOf(b.text) } : badBox(lines[j])) : null
+        if (stray) problem(j, 'error', 'indented by 1 space, so not read; start an item at the line start, or a sub-issue 2 spaces in', stray.ref)
+        else if (width === 1) problem(j, 'warning', 'indented by 1 space, so not part of the item above; indent description lines by 2')
+        break
+      }
       const cur = subs.length ? subs[subs.length - 1] : null
-      if (b && b.indent <= 4 && !(owner === 'sub' && cur && b.indent > cur.box.indent)) {
+      const inSub = owner === 'sub' && cur !== null && width > cur.box.indent
+      const bad = !b && width <= 4 && !inSub ? badBox(lines[j]) : null
+      if (b && b.indent <= 4 && !inSub) {
         subs.push({ start: j, end: j + 1, box: b })
         owner = 'sub'
+      } else if (bad) {
+        // A broken sub-issue: kept as it is, and what follows it belongs to no item.
+        problem(j, 'error', BAD_BOX_HINT, bad.ref)
+        owner = null
       } else if (owner === 'top') topEnd = j + 1
       else if (owner === 'sub' && cur && (width >= 4 || b)) cur.end = j + 1
       else owner = null
@@ -216,6 +283,12 @@ function read(text: string): Doc {
     doc.parts.push({ top, rest })
     i = end
   }
+  if (opened && close === -1) {
+    // Without its closing line, no line of the file is read.
+    for (const node of doc.nodes) node.valid = false
+    doc.problems = [{ line: 1, level: 'error', error: 'the front matter is not closed; add a `---` line after `kanso: list`' }]
+    return doc
+  }
   const seen = new Set<string>()
   let fresh = 0
   for (const node of doc.nodes) {
@@ -223,23 +296,25 @@ function read(text: string): Doc {
     const error = !item.title ? 'the item has no title' : item.ref && seen.has(item.ref) ? `${item.ref} is listed twice` : null
     if (error) {
       node.valid = false
-      doc.errors.push({ line: item.start + 1, error })
+      problem(item.start, 'error', error, item.ref)
       continue
     }
     if (item.ref) seen.add(item.ref)
     item.key = item.ref || `new-${++fresh}`
   }
+  doc.problems.sort((a, b) => a.line - b.line)
   return doc
 }
 
-/** The file's items in file order, and lines that are not valid items (`line` 1-based). */
-export function parseList(text: string): { items: ListItem[]; errors: { line: number; error: string }[] } {
+/** The file's items in file order, and its problems in line order: an `error` line is not an item. */
+export function parseList(text: string): { items: ListItem[]; errors: ListProblem[] } {
   const doc = read(text)
-  return { items: doc.nodes.filter((n) => n.valid).map((n) => n.item), errors: doc.errors }
+  return { items: doc.nodes.filter((n) => n.valid).map((n) => n.item), errors: doc.problems }
 }
 
-/** The item as a single to-do file that `parseTodoFile` reads back: front matter and description, no id or dates. */
+/** The item as a single to-do file that `parseTodoFile` reads back: front matter, description and notes; dates only when the line has them. */
 export function listItemFile(item: ListTodo): string {
+  const done = item.status === 'done' ? item.done : null
   const text = serializeTodo({
     id: '',
     ref: item.ref,
@@ -250,18 +325,19 @@ export function listItemFile(item: ListTodo): string {
     tags: item.tags,
     links: item.links,
     description: item.description,
-    notes: '',
-    createdAt: 0,
+    notes: item.notes,
+    createdAt: item.created ? Date.parse(item.created) : 0,
     updatedAt: 0,
-    doneAt: null,
+    doneAt: done ? Date.parse(done) : null,
     ...(item.extra ? { extra: item.extra } : {})
   })
-  // serializeTodo always writes id and dates; a list item has neither, Kanso keeps dates in its records.
+  // serializeTodo always writes id and dates; a list item has no id, and only the dates its line holds.
+  const skip = new RegExp(`^(id|updated${item.created ? '' : '|created'}${done ? '' : '|completed'}):`)
   const close = text.indexOf('\n---\n')
   const front = text
     .slice(0, close)
     .split('\n')
-    .filter((l) => !/^(id|created|updated|completed):/.test(l))
+    .filter((l) => !skip.test(l))
   return `${front.join('\n')}${text.slice(close)}`
 }
 
@@ -298,11 +374,17 @@ function itemLines(todo: ListTodo, depth: 0 | 1, section: Status, cr: string): s
     ...todo.links.map(shortLink),
     depth === 0 && todo.parent ? `^${todo.parent}` : '',
     !done && todo.status !== section ? `@${todo.status}` : '',
-    ...fieldWords(todo.extra)
+    ...fieldWords(todo.extra),
+    todo.created ? `created:${todo.created}` : '',
+    done && todo.done ? `done:${todo.done}` : ''
   ].filter(Boolean)
-  const description = trimBlock(todo.description.replace(/\r\n?/g, '\n'))
   const pad = depth ? '    ' : '  '
-  const body = description ? description.split('\n').map((l) => (blank(l) ? '' : pad + (l === '---' ? '***' : l))) : []
+  const indented = (text: string): string[] => {
+    const lines = trimBlock(text.replace(/\r\n?/g, '\n'))
+    return lines ? lines.split('\n').map((l) => (blank(l) ? '' : pad + (l === '---' ? '***' : l))) : []
+  }
+  const notes = indented(todo.notes)
+  const body = [...indented(todo.description), ...(notes.length ? [`${pad}Notes:`, ...notes] : [])]
   return [`${depth ? '  ' : ''}- [${done ? 'x' : ' '}] ${words.join(' ')}`, ...body].map((l) => l + cr)
 }
 
@@ -315,7 +397,10 @@ const fields = (t: ListTodo): ListTodo => ({
   links: t.links,
   extra: t.extra,
   description: t.description,
-  parent: t.parent
+  notes: t.notes,
+  parent: t.parent,
+  done: t.done,
+  created: t.created ?? null
 })
 
 const isBlankPart = (p: Part | undefined): boolean => typeof p === 'string' && blank(p)
@@ -379,12 +464,16 @@ function find(doc: Doc, key: string): { index: number; group: Group; node: Node 
   return null
 }
 
-const newNode = (todo: ListTodo, depth: 0 | 1, section: Status, cr: string): Node => ({
-  item: { ...fields(todo), key: todo.ref, depth, start: -1, end: -1 },
-  lines: itemLines(todo, depth, section, cr),
-  implicit: todo.status !== 'done' && todo.status === section,
-  valid: true
-})
+/** A new item's node; it gets no `created:`, only a line that had one keeps it. */
+const newNode = (todo: ListTodo, depth: 0 | 1, section: Status, cr: string): Node => {
+  const own = { ...todo, created: null }
+  return {
+    item: { ...fields(own), key: todo.ref, depth, start: -1, end: -1 },
+    lines: itemLines(own, depth, section, cr),
+    implicit: todo.status !== 'done' && todo.status === section,
+    valid: true
+  }
+}
 
 /** Takes sub-issue `node` out of `group`, with blank lines it leaves at the end. */
 function dropSub(group: Group, node: Node): void {
@@ -429,7 +518,9 @@ function apply(doc: Doc, change: ListChange): void {
     for (const sub of group.rest) if (typeof sub !== 'string') promote(doc, sub, fields(sub.item))
     return
   }
-  const { todo } = change
+  // `created:` stays only on a line that has it; undefined keeps its date.
+  const had = node.item.created
+  const todo = { ...change.todo, created: had ? (change.todo.created === undefined ? had : change.todo.created) : null }
   if (nested) {
     // A new parent, or none: it leaves this one.
     if (todo.parent !== (group.top.item.ref || null)) {
