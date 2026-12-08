@@ -102,7 +102,8 @@ const storage: Record<string, unknown> = {
     'folders.conflicts': {
       'web-3': {
         file: '/Users/demo/code/web/agent/todos/todo-list.md#WEB-3',
-        mine: { id: 'web-3', ref: 'WEB-3', parent: null, title: 'Fix flaky integration tests', status: 'doing', priority: 'med', tags: ['ci'], links: [], description: '', notes: '', createdAt: now - 3 * day, updatedAt: now - min, doneAt: null },
+        mine: { id: 'web-3', ref: 'WEB-3', parent: null, title: 'Fix flaky integration tests', status: 'doing', priority: 'high', tags: ['ci'], links: [], description: '', notes: '', createdAt: now - 3 * day, updatedAt: now - min, doneAt: null },
+        fields: ['status', 'priority'],
         at: now - min
       }
     }
