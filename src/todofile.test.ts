@@ -1,4 +1,5 @@
 import { assert, test } from 'orca/testing'
+import { listPath } from './listfile'
 import type { Todo } from './model'
 import type { Project } from './projects'
 import {
@@ -7,12 +8,14 @@ import {
   ignoreList,
   isSkippedFile,
   migrateToFolders,
+  markList,
   mergeFiles,
   parseFolderStatuses,
   parseSynced,
   parseTodoFile,
   pathOf,
   pickFolder,
+  pickList,
   planWrites,
   renameSynced,
   resolveFolders,
@@ -454,9 +457,9 @@ test('migration: projects the old storage mode synced connect to .kanso/todos wi
   )
 })
 
-const msg = (n: number): string => `holds ${n} tasks; Todo Kanso reads one to-do per file`
+const msg = (n: number): string => `holds ${n} tasks; add "kanso: list" to its front matter to read it as a list, or split it into files`
 
-test('list files ask to be split', () => {
+test('files holding several tasks ask to become a list or be split', () => {
   const todoMd = '# Tasks\n\n## Doing\n- [ ] Migrate DB #infra\n  - [x] Dump staging\n  - [ ] Test restore\n\n## Later\n- [ ] Dark mode\n\n## Done\n- [x] Ship v1\n'
   assert.equal(parseTodoFile(todoMd, 'TODO.md'), msg(3))
   const work = '# Work\n\nSome notes.\n\n- [ ] Write report ⏫\n- [x] Pay invoice\n- [ ] Water plants\n'
@@ -484,4 +487,68 @@ test('ignoreList matches names, case, comments and prefixes', () => {
   assert.ok(!ignored('work.md'))
   assert.ok(!ignored('todo.md.bak'))
   assert.ok(!ignoreList(null)('todo.md'))
+})
+
+test('a file holding tasks is reported with their count, and the count survives storage', () => {
+  const dir = '/repo/web/todos'
+  const text = '# Tasks\n\n## Doing\n- [ ] Migrate DB\n\n## Later\n- [ ] Dark mode\n- [x] Ship v1\n'
+  const merged = mergeFiles([], [{ path: `${dir}/TODO.md`, project: 'web', text }], [dir], {}, T0, () => 'n')
+  assert.deepEqual(merged.summary.errors, [{ file: `${dir}/TODO.md`, error: msg(3), tasks: 3 }])
+  const broken = mergeFiles([], [{ path: `${dir}/b.md`, project: 'web', text: '---\ntitle: x\nstatus: whenever\n---\n' }], [dir], {}, T0, () => 'n')
+  assert.equal('tasks' in broken.summary.errors[0], false, 'only files holding tasks carry a count')
+  const stored = parseFolderStatuses({
+    web: { state: 'ok', files: 0, at: 1, problems: [{ file: 'TODO.md', error: msg(3), tasks: 3 }, { file: 'b.md', error: 'bad', tasks: 'many' }] }
+  })
+  assert.deepEqual(stored.web.problems, [{ file: 'TODO.md', error: msg(3), tasks: 3 }, { file: 'b.md', error: 'bad' }])
+})
+
+test('list files: opting in keeps the rest of the file, and new to-dos go to todo-list.md, else the first by name', () => {
+  assert.equal(markList('# Tasks\n- [ ] a\n'), '---\nkanso: list\n---\n\n# Tasks\n- [ ] a\n')
+  assert.equal(markList('---\nowner: sam\n---\n- [ ] a\n'), '---\nkanso: list\nowner: sam\n---\n- [ ] a\n')
+  assert.equal(markList('---\r\nowner: sam\r\n---\r\n'), '---\r\nkanso: list\r\nowner: sam\r\n---\r\n')
+  assert.equal(markList('---\nno closing line\n'), '---\nkanso: list\n---\n\n---\nno closing line\n')
+  assert.equal(pickList(['plan.md']), 'plan.md')
+  assert.equal(pickList(['b.md', 'TODO-LIST.md', 'a.md']), 'TODO-LIST.md')
+  assert.equal(pickList(['b.md', 'a.md']), 'a.md')
+  assert.equal(pickList([]), null)
+
+  const file = '/repo/web/todos/plan.md'
+  const a = todo({ id: 'a', ref: 'WEB-1' })
+  const b = todo({ id: 'b', ref: 'WEB-2' })
+  const synced = { '/repo/web/todos/WEB-1.md': { id: 'a', hash: 'old', project: 'web' } }
+  const plan = planWrites([a, b], folders, synced, new Set(), new Map([['/repo/web/todos', file]]))
+  assert.deepEqual(plan.write.map((w) => [w.path, w.text === '']), [['/repo/web/todos/WEB-1.md', false], [listPath(file, 'WEB-2'), true]])
+})
+
+test('list items: the list wins where it changed, keeps notes and dates, and an item without a record finds its to-do by address', () => {
+  const dir = '/repo/web/todos'
+  const file = `${dir}/todo-list.md`
+  const item = (title: string): string => `---\nref: WEB-1\ntitle: ${title}\nstatus: ready\n---\n`
+  const local = todo({ id: 'a1', notes: 'from Kanso', createdAt: T0, updatedAt: T0 + 5 })
+  const at = { path: listPath(file, 'WEB-1'), project: 'web' }
+  const first = mergeFiles([local], [{ ...at, text: item('Fix login on Safari') }], [dir], {}, T0 + 10, () => 'new')
+  assert.deepEqual(first.summary, { added: 0, updated: 1, removed: 0, errors: [] })
+  assert.deepEqual(
+    first.todos.map((t) => [t.id, t.title, t.notes, t.createdAt, t.updatedAt]),
+    [['a1', 'Fix login on Safari', 'from Kanso', T0, T0 + 10]]
+  )
+  const again = mergeFiles(first.todos, [{ ...at, text: item('Fix login on Safari') }], [dir], first.synced, T0 + 20, () => 'new')
+  assert.equal(again.summary.updated, 0)
+  // Notes and dates are not in a list: changing them writes nothing.
+  assert.deepEqual(planWrites([{ ...again.todos[0], notes: 'more', updatedAt: T0 + 30 }], folders, again.synced, new Set()).write, [])
+  const edited = planWrites([{ ...again.todos[0], title: 'Kanso title' }], folders, again.synced, new Set()).write
+  assert.deepEqual(edited.map((w) => [w.path, w.text]), [[at.path, '']])
+
+  // Both changed: a list has no `updated`, so the list wins.
+  const both = mergeFiles([{ ...again.todos[0], title: 'Kanso title', updatedAt: T0 + 40 }], [{ ...at, text: item('List title') }], [dir], again.synced, T0 + 50, () => 'new')
+  assert.equal(both.todos[0].title, 'List title')
+
+  // A list with lines that do not read keeps its missing items; otherwise a missing item is a removed to-do.
+  assert.equal(mergeFiles(again.todos, [], [dir], again.synced, T0, () => 'new', new Set(), new Set([file])).summary.removed, 0)
+  assert.equal(mergeFiles(again.todos, [], [dir], again.synced, T0, () => 'new').summary.removed, 1)
+
+  const orphan = { path: listPath(file, 'WEB-2'), project: 'web', text: '---\nref: WEB-2\ntitle: Child\nparent: WEB-99\nstatus: ready\n---\n' }
+  assert.deepEqual(mergeFiles([], [orphan], [dir], {}, T0, () => 'c').summary.errors, [
+    { file, error: 'WEB-2: parent WEB-99: no to-do has that address' }
+  ])
 })
