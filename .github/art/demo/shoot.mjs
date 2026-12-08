@@ -73,6 +73,38 @@ const SCENES = {
   'cn-settings': { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => tab.click('[data-action="settings"]', '.settings') },
   'cn-header': { page: 'panel', size: [420, 360], notesUi: { collapsed: true } },
   'cn-header-300': { page: 'panel', size: [300, 360], notesUi: { collapsed: true } },
+  'l-offers': { page: 'panel', offers: true, notesUi: { collapsed: true }, ready: '.offers' },
+  'l-offers-300': { page: 'panel', offers: true, size: [300, 800], notesUi: { collapsed: true }, ready: '.offers' },
+  'l-settings': {
+    page: 'panel',
+    notesUi: { collapsed: true },
+    steps: async (tab) => {
+      await tab.click('[data-action="settings"]', '#s-folder')
+      await tab.waitFor(() => document.querySelector('#s-folder').value === 'agent/todos')
+      await tab.fit('#s-folder')
+    }
+  },
+  'l-file': { page: 'panel', notesUi: { collapsed: true }, steps: openListItem },
+  'l-file-300': { page: 'panel', size: [300, 800], notesUi: { collapsed: true }, steps: openListItem },
+  'l-convert': {
+    page: 'panel',
+    notesUi: { collapsed: true },
+    steps: async (tab) => {
+      await openConvert(tab)
+      await tab.fit('.convert-list')
+    }
+  },
+  // Opening the menu scans again; the scene waits for its folders, so cn-folder-scanning keeps the scan's 1.5 s delay.
+  'l-connect-folder': {
+    page: 'panel',
+    ui: { scope: 'project:Web' },
+    notesUi: { collapsed: true },
+    steps: async (tab) => {
+      await connectMenu(tab, 'connect-folder')
+      await tab.waitFor(() => !document.querySelector('[data-menu="connect-folder"] .menu-list').textContent.includes('Scanning'))
+      await tab.fit('[data-menu="connect-folder"] .menu-list')
+    }
+  },
   board: { page: 'board', size: [1280, 800] },
   list: { page: 'panel', size: TALL, notesUi: { split: 0.35 } },
   details: {
@@ -221,6 +253,13 @@ async function openFolder(tab, loaded) {
   await tab.click('.proj-more [data-action="menu-pick"][data-value="folder"]', '.proj-more .menu-list')
   if (loaded) await tab.waitFor(() => document.querySelector('.proj-more [data-value="folder-other"]') && document.querySelectorAll('.proj-more .menu-item').length > 3)
   await tab.fit('.proj-more .menu-list')
+}
+
+/** WEB-3, an item of Web's list file, with its File row shown. */
+async function openListItem(tab) {
+  await openTodo(tab, 'web-3')
+  await tab.waitFor(() => document.querySelector('#d-file-row .file-move'))
+  await tab.fit('#d-file-row')
 }
 
 async function openConvert(tab) {
@@ -391,7 +430,7 @@ async function captures(bundles, out, only = []) {
     for (const [name, scene] of Object.entries(SCENES)) {
       if (only.length && !only.includes(name)) continue
       for (const theme of THEMES) {
-        const seed = encodeURIComponent(JSON.stringify({ theme, ui: scene.ui, notesUi: scene.notesUi }))
+        const seed = encodeURIComponent(JSON.stringify({ theme, ui: scene.ui, notesUi: scene.notesUi, offers: scene.offers }))
         await tab.open(`${pages[scene.page]}#${seed}`, scene.size ?? PANEL, scene.scale)
         if (!scene.ready) await tab.waitFor(() => document.querySelector('[data-action="open"]'))
         else await tab.waitFor((s) => document.querySelector(s), scene.ready)

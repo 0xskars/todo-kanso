@@ -3,7 +3,7 @@ import type { Note, NotesUi } from '../../../src/notes'
 import type { Project } from '../../../src/projects'
 import type { Todo } from '../../../src/model'
 
-type Seed = { theme?: 'light' | 'dark'; ui?: Record<string, unknown>; notesUi?: Partial<NotesUi> }
+type Seed = { theme?: 'light' | 'dark'; ui?: Record<string, unknown>; notesUi?: Partial<NotesUi>; offers?: boolean }
 const seed: Seed = location.hash.length > 1 ? JSON.parse(decodeURIComponent(location.hash.slice(1))) : {}
 document.documentElement.classList.add(seed.theme === 'dark' ? 'dark' : 'light')
 
@@ -85,6 +85,7 @@ const storage: Record<string, unknown> = {
       state: 'ok',
       files: 9,
       problems: [
+        { file: 'TODO.md', error: 'holds 7 tasks; add "kanso: list" to its front matter to read it as a list, or split it into files', tasks: 7 },
         { file: 'old-plan.md', error: 'missing frontmatter: add a --- block with a title' },
         { file: 'notes/ideas.md', error: 'unknown status "someday": use backlog, ready, doing, review or done' }
       ],
@@ -117,8 +118,22 @@ const info = (name: string) => {
   const p = projects.find((r) => r.name.toLowerCase() === name.toLowerCase())
   return p && { ...p, open: 0, total: 0, sync: null }
 }
-// What connecting Web reads: 12 to-dos and 3 list files to convert.
-const read = { added: 12, updated: 0, removed: 0, errors: ['TODO.md', 'docs/plan.md', 'notes/ideas.md'].map((file) => ({ file, error: 'missing frontmatter: add a --- block with a title' })) }
+// What connecting Web reads: 12 to-dos, a checklist that can be read as a list, and 2 files to convert.
+const read = {
+  added: 12,
+  updated: 0,
+  removed: 0,
+  errors: [
+    { file: 'TODO.md', error: 'holds 7 tasks; add "kanso: list" to its front matter to read it as a list, or split it into files', tasks: 7 },
+    ...['docs/plan.md', 'notes/ideas.md'].map((file) => ({ file, error: 'missing frontmatter: add a --- block with a title' }))
+  ]
+}
+// Repos declaring their folder in .kanso/config.json, until connected or dismissed; only scenes that ask show them.
+let offers = seed.offers === true ? [
+  { repo: 'acme/api', folder: 'agent/todos', project: 'API', source: 'config' },
+  { repo: 'acme/docs', folder: 'agent/todos', project: 'Docs', source: 'config' }
+] : []
+let defaultFolder: string | null = 'agent/todos'
 const replies: Record<string, (input: Record<string, unknown>) => unknown> = {
   'projects.folders': async () => {
     await new Promise((r) => setTimeout(r, 1500))
@@ -126,7 +141,8 @@ const replies: Record<string, (input: Record<string, unknown>) => unknown> = {
       repo: 'acme/web',
       root: '/Users/demo/code/web',
       suggestions: [
-        { path: 'agent/todos', files: 12, todos: 12, kanso: 9, convert: 0 },
+        { path: 'agent/todos', files: 4, todos: 12, kanso: 12, convert: 0, lists: 1 },
+        { path: 'todo', files: 1, todos: 12, kanso: 0, convert: 0, lists: 1 },
         { path: 'docs/tasks', files: 8, todos: 5, kanso: 0, convert: 3 },
         { path: '.kanso/todos', files: 0, todos: 0, kanso: 0, convert: 0 }
       ],
@@ -136,15 +152,25 @@ const replies: Record<string, (input: Record<string, unknown>) => unknown> = {
   'projects.connect': ({ name }) => ({ project: info(String(name)), read, written: 0 }),
   'projects.setup': ({ name }) => ({ project: info(String(name)), read, written: 0, sent: true }),
   'todos.openFile': () => ({ opened: true }),
-  // To-dos in Web live in its folder, named after their titles.
+  // To-dos in Web live in its folder, named after their titles; WEB-3 is an item of its list file.
   'todos.get': ({ id }) => {
     const t = todos.find((x) => x.id === id)
     if (!t) return null
+    if (t.id === 'web-3') return { ...t, file: '/Users/demo/code/web/agent/todos/todo-list.md', list: true }
     const slug = t.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
     return t.project === 'Web' ? { ...t, file: `/Users/demo/code/web/agent/todos/${slug}.md` } : t
   },
   'projects.disconnect': ({ name }) => info(String(name)),
-  'projects.convert': () => ({ sent: true, files: 2 })
+  'projects.convert': () => ({ sent: true, files: 2 }),
+  'folders.offers': () => ({ offers }),
+  'folders.connectOffers': ({ repos }) => {
+    const picked = offers.filter((o) => !Array.isArray(repos) || repos.includes(o.repo))
+    offers = offers.filter((o) => !picked.includes(o))
+    return { connected: picked.map((o) => info(o.project)) }
+  },
+  'folders.dismissOffer': ({ repo }) => void (offers = offers.filter((o) => o.repo !== repo)),
+  'folders.default': () => ({ folder: defaultFolder }),
+  'folders.setDefault': ({ folder }) => ({ folder: (defaultFolder = typeof folder === 'string' ? folder : null) })
 }
 
 const quiet = { dispose: () => undefined }
