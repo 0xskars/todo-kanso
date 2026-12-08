@@ -113,7 +113,7 @@ test('Kanso edits change only their item: an outside edit to another item surviv
 
   await worker!.request('todos.move', { id: token.id, status: 'done' })
   const moved = await settledText(file, (t) => t.includes('- [x] GEN-9'))
-  assert.match(moved, /## Done\n+- \[x\] GEN-9 Rotate the token !low #security\n/)
+  assert.match(moved, /## Done\n+- \[x\] GEN-9 Rotate the token !low #security done:\d{4}-\d{2}-\d{2}\n/)
   assert.ok(moved.indexOf('## Ready') < moved.indexOf('## Done') && moved.indexOf('## Done') < moved.indexOf('GEN-9'), 'the line left Ready for the new Done section')
 
   await worker!.request('todos.remove', { id: (await byRef('GEN-10')).id })
@@ -159,7 +159,7 @@ test('Use as list opts a file reported as holding tasks in, and reads its items'
   const tasks = '# Tasks\n\n## Doing\n- [ ] Migrate the database #infra\n\n## Later\n- [ ] Dark mode\n'
   const { folder, project } = await connected({ 'TODO.md': tasks })
   assert.deepEqual(project.sync?.problems, [
-    { file: 'TODO.md', error: 'holds 2 tasks; add "kanso: list" to its front matter to read it as a list, or split it into files', tasks: 2 }
+    { file: 'TODO.md', error: 'holds 2 tasks; add "kanso: list" to its front matter to read it as a list, or split it into files', level: 'error', tasks: 2 }
   ])
   await assert.rejects(worker!.request('projects.makeList', { name: 'gen', file: 'other.md' }), invalid)
   const made = (await worker!.request('projects.makeList', { name: 'gen', file: 'TODO.md' })) as Connected
