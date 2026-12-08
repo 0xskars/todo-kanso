@@ -60,14 +60,18 @@ import {
 import { readdir } from 'node:fs/promises'
 import { ensureFile, isMainCheckout, listMarkdown, readText, removeFile, scanTree, writeAtomic } from './filesync'
 import { rankFolders } from './folders'
+import { isListFile, itemHash, listItemFile, listPath, parseList, patchList, splitListPath, type ListChange, type ListItem, type ListTodo } from './listfile'
 import { convertBrief, setupBrief } from './convert'
 import {
   dropSynced,
   FILES_KEY,
+  fileHash,
+  fileView,
   FOLDER_STATUS_KEY,
   ignoreList,
   isSkippedFile,
   KANSO_IGNORE,
+  markList,
   mergeFiles,
   MIGRATED_KEY,
   migrateToFolders,
@@ -75,6 +79,7 @@ import {
   parseSynced,
   parseTodoFile,
   pathOf,
+  pickList,
   planWrites,
   renameSynced,
   resolveFolders,
@@ -83,11 +88,13 @@ import {
   TODO_DIR,
   todoPath,
   type Checkout,
+  type FileWrite,
   type FolderStatus,
   type FolderStatuses,
   type Folders,
   type RefreshSummary,
-  type Synced
+  type Synced,
+  type SyncRecord
 } from './todofile'
 import { kebabName, parseTodoTxt } from './todotxt'
 
@@ -803,11 +810,76 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   type Problems = FolderStatus['problems']
+  /** A list file as read: its project, text and items. */
+  type ListRead = { project: string; text: string; items: ListItem[] }
+
+  /** A to-do as its list item holds it; `extra`: its `key:value` tokens. */
+  const listTodo = (todo: Todo & { parent: string | null }, extra: string | undefined): ListTodo => ({
+    ref: todo.ref,
+    title: todo.title,
+    status: todo.status,
+    priority: todo.priority,
+    tags: todo.tags,
+    links: todo.links,
+    extra: extra ?? '',
+    description: todo.description,
+    parent: todo.parent
+  })
+
+  /** After `file` went from `before` to `after`: records of its items whose lines were current take the new ones; one changed outside keeps the old, so a write to it still waits for Refresh. */
+  const relines = (records: Synced, file: string, before: string, after: string): void => {
+    for (const [path, rec] of Object.entries(records)) {
+      const at = splitListPath(path)
+      if (at?.file !== file || rec.lines === undefined || itemHash(before, at.key) !== rec.lines) continue
+      const lines = itemHash(after, at.key)
+      if (lines !== null) records[path] = { ...rec, lines }
+    }
+  }
+
+  /**
+   * Patches one list file with its items' writes and removals in a single write. An item changed outside since last
+   * read or written, or gone from it, waits for Refresh; so do all when the file is gone or no longer a list. Records go
+   * into `next`; returns the items written.
+   */
+  const writeList = async (file: string, writes: readonly FileWrite[], removes: readonly string[], synced: Synced, next: Synced): Promise<number> => {
+    const text = await readText(file)
+    if (text === null || !isListFile(text)) return 0
+    const changes: ListChange[] = []
+    const done: { from: string; key: string; record: SyncRecord }[] = []
+    for (const w of writes) {
+      const { key } = splitListPath(w.path)!
+      const todo = listTodo(w.todo, w.record.extra)
+      const rec = synced[w.path]
+      if (rec?.id === w.todo.id) {
+        const lines = itemHash(text, key)
+        if (lines === null || (rec.lines !== undefined && lines !== rec.lines)) continue
+        changes.push({ kind: 'set', key, todo })
+      } else changes.push({ kind: 'add', todo })
+      done.push({ from: w.path, key: todo.ref, record: w.record })
+    }
+    for (const path of removes) {
+      const { key } = splitListPath(path)!
+      if (itemHash(text, key) !== null) changes.push({ kind: 'remove', key })
+    }
+    if (changes.length) {
+      const patched = patchList(text, changes)
+      await writeAtomic(file, patched)
+      relines(next, file, text, patched)
+      for (const d of done) {
+        delete next[d.from]
+        const lines = itemHash(patched, d.key)
+        next[listPath(file, d.key)] = lines === null ? d.record : { ...d.record, lines }
+      }
+    }
+    for (const path of removes) delete next[path]
+    return done.length
+  }
 
   /**
    * Writes changed files and deletes stale ones, then each connected folder's status. A file changed outside and newer
-   * waits for Refresh; a file that does not parse is never overwritten. `read`: problems a read just found, by lower-case
-   * project (else the last ones stay); `only`: one project. Returns the files written.
+   * waits for Refresh; a file that does not parse is never overwritten. List items are patched into their list, one
+   * write per list; a to-do without a file goes into its folder's list file when it has one. `read`: problems a read just
+   * found, by lower-case project (else the last ones stay); `only`: one project. Returns the files and items written.
    */
   const writeFiles = async (
     todos: readonly Todo[],
@@ -819,6 +891,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const live = new Set<string>()
     const taken = new Set<string>()
     const gone = new Set<string>()
+    const listed = new Map<string, string[]>()
     for (const [key, folder] of map) {
       if (only !== undefined && key !== only) continue
       try {
@@ -827,15 +900,42 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (names === null && Object.entries(synced).some(([path, rec]) => rec.project === key && inDir(path, folder.dir))) gone.add(key)
         else live.add(key)
         for (const name of names ?? []) taken.add(`${folder.dir}/${name}`)
+        listed.set(key, names ?? [])
       } catch (error) {
         orca.log(`Could not list ${folder.dir}: ${message(error)}`)
       }
     }
-    const plan = planWrites(todos, new Map([...map].filter(([key]) => live.has(key))), synced, taken)
+    // Read only when a to-do has no file yet: the list file it goes into.
+    const lists = new Map<string, string>()
+    for (const key of live) {
+      const folder = map.get(key)!
+      if (!todos.some((t) => t.ref && t.project?.toLowerCase() === key && !pathOf(synced, t.id, folder.dir))) continue
+      const found: string[] = []
+      for (const name of listed.get(key) ?? []) {
+        if (isSkippedFile(name)) continue
+        const text = await readText(`${folder.dir}/${name}`).catch(() => null)
+        if (text !== null && isListFile(text)) found.push(name)
+      }
+      const pick = pickList(found)
+      if (pick) lists.set(folder.dir, `${folder.dir}/${pick}`)
+    }
+    const plan = planWrites(todos, new Map([...map].filter(([key]) => live.has(key))), synced, taken, lists)
     const next = { ...synced }
     const refused = new Map<string, Problems>()
     let written = 0
+    /** List items to write and remove, by list file. */
+    const items = new Map<string, { writes: FileWrite[]; removes: string[] }>()
+    const itemsOf = (file: string): { writes: FileWrite[]; removes: string[] } => {
+      const group = items.get(file) ?? { writes: [], removes: [] }
+      items.set(file, group)
+      return group
+    }
     for (const w of plan.write) {
+      const at = splitListPath(w.path)
+      if (at) {
+        itemsOf(at.file).writes.push(w)
+        continue
+      }
       try {
         const existing = await readText(w.path)
         if (!shouldWrite(existing, w.todo, synced[w.path])) {
@@ -851,11 +951,23 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     for (const path of plan.remove) {
+      const at = splitListPath(path)
+      if (at) {
+        itemsOf(at.file).removes.push(path)
+        continue
+      }
       try {
         await removeFile(path)
         delete next[path]
       } catch (error) {
         orca.log(`Could not delete ${path}: ${message(error)}`)
+      }
+    }
+    for (const [file, group] of items) {
+      try {
+        written += await writeList(file, group.writes, group.removes, synced, next)
+      } catch (error) {
+        orca.log(`Could not write ${file}: ${message(error)}`)
       }
     }
     await orca.storage.set(FILES_KEY, next)
@@ -888,11 +1000,49 @@ export default function activate(orca: OrcaWorkerApi): void {
     return written
   }
 
-  /** Reads the connected folders in `map` (or `only` one) into the list, the files winning where they changed, then writes back; `created`: files Kanso just wrote. */
+  /**
+   * Writes the address Kanso gave each list item read without one into its line (the only write to a list without an
+   * edit) and keys its record by it. A list changed since it was read waits for the next Refresh. True when any changed.
+   */
+  const addressLists = async (lists: Map<string, ListRead>, todos: readonly Todo[], synced: Synced): Promise<boolean> => {
+    let changed = false
+    for (const [file, list] of lists) {
+      const changes = list.items.flatMap((item) => {
+        const rec = item.ref ? undefined : synced[listPath(file, item.key)]
+        const ref = rec && todos.find((t) => t.id === rec.id)?.ref
+        return ref ? [{ kind: 'address' as const, key: item.key, ref }] : []
+      })
+      if (!changes.length) continue
+      try {
+        if ((await readText(file)) !== list.text) continue
+        const text = patchList(list.text, changes)
+        await writeAtomic(file, text)
+        for (const c of changes) {
+          synced[listPath(file, c.ref)] = synced[listPath(file, c.key)]
+          delete synced[listPath(file, c.key)]
+        }
+        lists.set(file, { ...list, text, items: parseList(text).items })
+        changed = true
+      } catch (error) {
+        orca.log(`Could not write the addresses into ${file}: ${message(error)}`)
+      }
+    }
+    return changed
+  }
+
+  /**
+   * Reads the connected folders in `map` (or `only` one) into the list, the files winning where they changed, then
+   * writes back; `created`: files Kanso just wrote. A list file's items are read as files at `listPath`; those without an
+   * address get theirs written in, then the lists are read again so sub-issues find their parents.
+   */
   const readFolders = async (map: Folders, only?: string, created?: ReadonlySet<string>): Promise<{ summary: RefreshSummary; written: number }> => {
-    const files: { path: string; project: string; text: string }[] = []
+    const plain: { path: string; project: string; text: string }[] = []
+    const lists = new Map<string, ListRead>()
+    /** List files with lines that do not read: their missing items stay. */
+    const held = new Set<string>()
     const dirs: string[] = []
     const errors: RefreshSummary['errors'] = []
+    const listErrors: RefreshSummary['errors'] = []
     for (const [key, folder] of map) {
       if (only !== undefined && key !== only) continue
       try {
@@ -903,24 +1053,54 @@ export default function activate(orca: OrcaWorkerApi): void {
           if (isSkippedFile(name)) continue
           const path = `${folder.dir}/${name}`
           const text = await readText(path)
-          if (text !== null) files.push({ path, project: folder.name, text })
+          if (text === null) continue
+          if (!isListFile(text)) {
+            plain.push({ path, project: folder.name, text })
+            continue
+          }
+          const parsed = parseList(text)
+          lists.set(path, { project: folder.name, text, items: parsed.items })
+          for (const e of parsed.errors) listErrors.push({ file: path, error: `line ${e.line}: ${e.error}` })
+          if (parsed.errors.length) held.add(path)
         }
         dirs.push(folder.dir)
       } catch (error) {
         errors.push({ file: folder.dir, error: message(error) })
       }
     }
-    const merged = mergeFiles(await load(), files, dirs, await loadSynced(), Date.now(), newId, created)
+    const files = (): { path: string; project: string; text: string }[] => [
+      ...plain,
+      ...[...lists].flatMap(([file, list]) => list.items.map((item) => ({ path: listPath(file, item.key), project: list.project, text: listItemFile(item) })))
+    ]
+    const now = Date.now()
+    const merged = mergeFiles(await load(), files(), dirs, await loadSynced(), now, newId, created, held)
+    let todos = await save(merged.todos)
+    let synced = merged.synced
+    let found = merged.summary.errors
+    if (await addressLists(lists, todos, synced)) {
+      const again = mergeFiles(todos, files(), dirs, synced, now, newId, created, held)
+      todos = await save(again.todos)
+      synced = again.synced
+      found = again.summary.errors
+    }
+    for (const [file, list] of lists) {
+      for (const item of list.items) {
+        const path = listPath(file, item.key)
+        const lines = itemHash(list.text, item.key)
+        if (synced[path] && lines !== null) synced[path] = { ...synced[path], lines }
+      }
+    }
+    found = [...listErrors, ...found]
     const problems = new Map<string, Problems>()
     for (const [key, folder] of map) {
       if (!dirs.includes(folder.dir)) continue
       problems.set(
         key,
-        merged.summary.errors.filter((e) => inDir(e.file, folder.dir)).map((e) => ({ file: baseName(e.file), error: e.error }))
+        found.filter((e) => inDir(e.file, folder.dir)).map(({ file, error, tasks }) => ({ file: baseName(file), error, ...(tasks ? { tasks } : {}) }))
       )
     }
-    const written = await writeFiles(await save(merged.todos), merged.synced, map, problems, only)
-    return { summary: { ...merged.summary, errors: [...errors, ...merged.summary.errors] }, written }
+    const written = await writeFiles(todos, synced, map, problems, only)
+    return { summary: { ...merged.summary, errors: [...errors, ...found] }, written }
   }
 
   /** One write pass over every connected folder; runs inside `serial`. */
@@ -956,12 +1136,18 @@ export default function activate(orca: OrcaWorkerApi): void {
     await writePass().catch((error: unknown) => orca.log(`Could not write the to-do files: ${message(error)}`))
   }
 
-  /** Its file when its project is connected: the one it was synced as, else the `<REF>.md` it gets. */
-  const fileOf = async (todo: Todo): Promise<string | undefined> => {
+  /** Its synced path when its project is connected: the one it was synced as (a list item's `file#key`), else the `<REF>.md` it gets. */
+  const syncedPathOf = async (todo: Todo): Promise<string | undefined> => {
     const project = todo.project && todo.ref ? findProject(await loadProjects(), todo.project) : undefined
     if (!project || !isConnected(project)) return undefined
     const folder = resolveFolders([project], await checkouts().catch(() => [])).get(project.name.toLowerCase())
     return folder ? (pathOf(await loadSynced(), todo.id, folder.dir) ?? todoPath(folder.dir, todo.ref)) : undefined
+  }
+
+  /** Its file: a list item's is its list file. */
+  const fileOf = async (todo: Todo): Promise<string | undefined> => {
+    const path = await syncedPathOf(todo)
+    return path && (splitListPath(path)?.file ?? path)
   }
 
   /** Reads every connected folder, or only `project`'s, into the list. */
@@ -1046,20 +1232,85 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   )
 
-  // `ref` such as "WEB-12" (any case) or `id`; `file` is its path when its project is connected to a folder.
+  // Takes a to-do out of its list file into `<REF>.md` with the same fields; refused for a to-do not in a list.
+  orca.panels.handle('todos.moveToFile', (input) => {
+    const id = idOf(input)
+    return serial(async () => {
+      await flush()
+      const todos = await load()
+      const todo = todos.find((t) => t.id === id)
+      if (!todo) throw invalid(`no to-do with id ${id}`)
+      const synced = await loadSynced()
+      const path = Object.keys(synced).find((p) => synced[p].id === id && splitListPath(p) !== null)
+      const at = path === undefined ? null : splitListPath(path)
+      if (path === undefined || !at) throw invalid(`${todo.ref} is not in a list file`)
+      const rec = synced[path]
+      const text = await readText(at.file)
+      const lines = text === null ? null : itemHash(text, at.key)
+      if (text === null || lines === null || (rec.lines !== undefined && lines !== rec.lines)) {
+        throw invalid(`${todo.ref} changed in ${baseName(at.file)} since it was read; Refresh first`)
+      }
+      const dir = at.file.slice(0, at.file.lastIndexOf('/'))
+      const taken = new Set(((await listMarkdown(dir)) ?? []).map((name) => `${dir}/${name}`))
+      const base = todoPath(dir, todo.ref).slice(0, -3)
+      let file = `${base}.md`
+      for (let n = 2; taken.has(file) || file in synced; n++) file = `${base}-${n}.md`
+      const view = fileView(todos, todo)
+      await writeAtomic(file, serializeTodo({ ...view, extra: rec.extra }))
+      const patched = patchList(text, [{ kind: 'remove', key: at.key }])
+      await writeAtomic(at.file, patched)
+      const next = { ...synced }
+      delete next[path]
+      relines(next, at.file, text, patched)
+      const { lines: _lines, kept: _kept, ...record } = rec
+      next[file] = { ...record, hash: fileHash(view) }
+      await orca.storage.set(FILES_KEY, next)
+      return { file }
+    })
+  })
+
+  // Opts a file the project status reports as holding tasks in as a list file (`kanso: list` in its front matter), then reads the folder.
+  orca.panels.handle('projects.makeList', (input) =>
+    serial(async () => {
+      await migrate()
+      const projects = await loadProjects()
+      const project = projectIn(projects, input)
+      if (!isConnected(project)) throw invalid(`${project.name} is not connected to a folder`)
+      const { file } = fields(input)
+      if (typeof file !== 'string' || !file.trim()) throw invalid('file must be a file the project status reports as holding tasks')
+      const name = file.trim()
+      const key = project.name.toLowerCase()
+      if (!(await loadStatus())[key]?.problems.some((p) => p.file === name && p.tasks)) {
+        throw invalid(`${name} is not a file holding tasks; see projects.list`)
+      }
+      const map = resolveFolders(projects, await checkouts())
+      const folder = map.get(key)
+      if (!folder) throw invalid(`${project.repo} is not open on this computer in Orca`)
+      await flush()
+      const path = `${folder.dir}/${name}`
+      const text = await readText(path)
+      if (text === null) throw invalid(`${name} is gone from ${project.folder}; Refresh first`)
+      if (!isListFile(text)) await writeAtomic(path, markList(text))
+      const { summary, written } = await readFolders(map, key)
+      return { project: (await infos([project], await load()))[0], read: summary, written }
+    })
+  )
+
+  // `ref` such as "WEB-12" (any case) or `id`; `file` is its path when its project is connected to a folder, a list item's list file with `list: true`.
   orca.panels.handle('todos.get', async (input) => {
     const { ref, id } = fields(input)
     if (typeof ref !== 'string' && typeof id !== 'string') throw invalid('pass ref (such as "WEB-12") or id')
     const todos = await load()
     const todo = typeof ref === 'string' ? findByRef(todos, ref) : todos.find((t) => t.id === id)
     if (!todo) throw invalid(typeof ref === 'string' ? `no to-do with ref ${ref}` : `no to-do with id ${id}`)
-    const file = await fileOf(todo)
+    const path = await syncedPathOf(todo)
+    const list = path === undefined ? null : splitListPath(path)
     const parent = parentOf(todos, todo)
     const family = {
       parent: parent ? { id: parent.id, ref: parent.ref, title: parent.title } : null,
       children: childrenOf(todos, todo.id).map((c) => ({ id: c.id, ref: c.ref, title: c.title, status: c.status }))
     }
-    return file ? { ...todo, ...family, file } : { ...todo, ...family }
+    return path ? { ...todo, ...family, file: list?.file ?? path, ...(list ? { list: true } : {}) } : { ...todo, ...family }
   })
 
   type Running = {
