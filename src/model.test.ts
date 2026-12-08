@@ -273,12 +273,17 @@ test('following a workspace focuses its repo’s project, else the repo when a t
 })
 
 test('the followed workspace changes with its id, not with its terminals', () => {
+  // Payloads carry terminals too; the key ignores them.
   const context = { workspaceId: 'ws-1', branch: 'main', displayName: 'web', terminals: [{ id: 't1' }] }
-  assert.equal(workspaceKey({ ...context, terminals: [{ id: 't1', title: 'renamed' }, { id: 't2' }] }), workspaceKey(context))
-  assert.equal(workspaceKey({ ...context, terminals: [] }), workspaceKey(context))
+  const renamed = { ...context, terminals: [{ id: 't1', title: 'renamed' }, { id: 't2' }] }
+  const closed = { ...context, terminals: [] }
+  assert.equal(workspaceKey(renamed), workspaceKey(context))
+  assert.equal(workspaceKey(closed), workspaceKey(context))
   assert.notEqual(workspaceKey({ ...context, workspaceId: 'ws-2' }), workspaceKey(context))
   assert.equal(workspaceKey(null), null)
-  assert.notEqual(workspaceKey({ branch: 'main', displayName: 'web', terminals: [] }), workspaceKey({ branch: 'dev', displayName: 'web', terminals: [] }), 'without an id, name and branch')
+  const main = { branch: 'main', displayName: 'web', terminals: [] }
+  const dev = { ...main, branch: 'dev' }
+  assert.notEqual(workspaceKey(main), workspaceKey(dev), 'without an id, name and branch')
 })
 
 test('project records list empty projects; a linked repo is a repo focus that holds its project', () => {
