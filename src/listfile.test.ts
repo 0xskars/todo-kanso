@@ -231,11 +231,11 @@ test('a status change moves the item to the end of its section, created in canon
   const doing = patchList(EXAMPLE, [{ kind: 'set', key: 'GEN-9', todo: { ...item(EXAMPLE, 'GEN-9'), status: 'doing' } }])
   assert.deepEqual(doing.split('\n'), [...HEAD, '## Doing', ...GEN2, GEN5, GEN7, GEN9, '', '## Ready', ''])
   const backlog = patchList(EXAMPLE, [{ kind: 'set', key: 'GEN-2', todo: { ...item(EXAMPLE, 'GEN-2'), status: 'backlog' } }])
-  assert.deepEqual(backlog.split('\n'), [...HEAD, '## Backlog', '', ...GEN2, GEN5, GEN7, '', '## Doing', '', '## Ready', GEN9, ''])
+  assert.deepEqual(backlog.split('\n'), [...HEAD, '## Backlog', ...GEN2, GEN5, GEN7, '', '## Doing', '', '## Ready', GEN9, ''])
   const text = ['## Doing', '- [ ] GEN-2 Ship it', '  - [ ] GEN-3 Part one', ''].join('\n')
   assert.equal(
     patchList(text, [{ kind: 'set', key: 'GEN-2', todo: { ...item(text, 'GEN-2'), status: 'done' } }]),
-    ['## Doing', '', '## Done', '', '- [x] GEN-2 Ship it', '  - [ ] GEN-3 Part one @doing', ''].join('\n')
+    ['## Doing', '', '## Done', '- [x] GEN-2 Ship it', '  - [ ] GEN-3 Part one @doing', ''].join('\n')
   )
 })
 
@@ -258,7 +258,6 @@ test('add appends to its section, or nests under its parent', () => {
     '- [ ] GEN-12 Write release notes #docs',
     '',
     '## Review',
-    '',
     '- [ ] Ask sam ^GEN-40',
     ''
   ])
@@ -274,14 +273,43 @@ test('remove deletes the item; sub-issues of a removed parent become top-level i
     GEN9,
     '',
     '## Review',
-    '',
-    '- [ ] GEN-7 Details drawer !med',
+    '- [ ] GEN-7 Details drawer !med ^GEN-2',
     '',
     '## Done',
-    '',
-    '- [x] GEN-5 Theme tokens #ui',
+    '- [x] GEN-5 Theme tokens #ui ^GEN-2',
     ''
   ])
+})
+
+test('an item keeps its parent when the parent lives elsewhere', () => {
+  const text = [...HEAD, '## Doing', '- [ ] KS-1 Lists', '  - [ ] KS-2 Parse', '  - [x] KS-3 Patch', '', '## Ready', '- [ ] KS-4 Docs', ''].join('\n')
+  // KS-1 moved to its own file: its sub-issues still name it.
+  const moved = patchList(text, [{ kind: 'remove', key: 'KS-1' }])
+  assert.deepEqual(moved.split('\n'), [...HEAD, '## Doing', '- [ ] KS-2 Parse ^KS-1', '', '## Ready', '- [ ] KS-4 Docs', '', '## Done', '- [x] KS-3 Patch ^KS-1', ''])
+  assert.deepEqual(
+    parseList(moved).items.map((i) => [i.key, i.parent, i.depth]),
+    [
+      ['KS-2', 'KS-1', 0],
+      ['KS-4', null, 0],
+      ['KS-3', 'KS-1', 0]
+    ]
+  )
+  // Kanso cleared the parent: the token goes.
+  const cleared = patchList(moved, [{ kind: 'set', key: 'KS-2', todo: { ...item(moved, 'KS-2'), parent: null } }])
+  assert.deepEqual(cleared.split('\n'), [...HEAD, '## Doing', '- [ ] KS-2 Parse', '', '## Ready', '- [ ] KS-4 Docs', '', '## Done', '- [x] KS-3 Patch ^KS-1', ''])
+  // A parent not in this file is written as a token; a sub-issue given another parent leaves its nest.
+  const elsewhere = patchList(EXAMPLE, [
+    { kind: 'set', key: 'GEN-9', todo: { ...item(EXAMPLE, 'GEN-9'), parent: 'GEN-40' } },
+    { kind: 'set', key: 'GEN-7', todo: { ...item(EXAMPLE, 'GEN-7'), parent: 'GEN-41' } }
+  ])
+  assert.deepEqual(elsewhere.split('\n'), [...HEAD, '## Doing', ...GEN2, GEN5, '', '## Ready', `${GEN9} ^GEN-40`, '', '## Review', '- [ ] GEN-7 Details drawer !med ^GEN-41', ''])
+  assert.equal(item(elsewhere, 'GEN-7').parent, 'GEN-41')
+  // Sub-issues nested under their parent never carry the token.
+  const nested = patchList(EXAMPLE, [
+    { kind: 'set', key: 'GEN-5', todo: { ...item(EXAMPLE, 'GEN-5'), title: 'Theme colors' } },
+    { kind: 'add', todo: todo({ ref: 'GEN-13', title: 'Contrast check', status: 'doing', parent: 'GEN-2' }) }
+  ])
+  assert.deepEqual(nested.split('\n'), [...HEAD, '## Doing', ...GEN2, '  - [x] GEN-5 Theme colors #ui', GEN7, '  - [ ] GEN-13 Contrast check', '', '## Ready', GEN9, ''])
 })
 
 test('address inserts the ref after the checkbox and changes nothing else', () => {

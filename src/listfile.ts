@@ -352,11 +352,8 @@ function place(doc: Doc, group: Group, status: Status): void {
     const h = heads[own].i
     const last = lastGroup(h + 1, heads[own + 1]?.i ?? parts.length)
     if (last !== -1) return void parts.splice(last + 1, 0, group)
-    let at = h + 1
-    if (isBlankPart(parts[at])) at++
-    else parts.splice(at++, 0, cr)
-    parts.splice(at, 0, group)
-    if (at + 1 < parts.length && !isBlankPart(parts[at + 1])) parts.splice(at + 1, 0, cr)
+    parts.splice(h + 1, 0, group)
+    if (h + 2 < parts.length && !isBlankPart(parts[h + 2])) parts.splice(h + 2, 0, cr)
     return
   }
   // Items before any section are Ready.
@@ -366,10 +363,10 @@ function place(doc: Doc, group: Group, status: Status): void {
   }
   const name = `## ${SECTION_NAME[status]}${cr}`
   const next = heads.find((h) => STATUSES.indexOf(h.s) > STATUSES.indexOf(status))
-  if (next) return void parts.splice(next.i, 0, name, cr, group, cr)
+  if (next) return void parts.splice(next.i, 0, name, group, cr)
   const tail = parts.length ? parts[parts.length - 1] : doc.head[doc.head.length - 1]
   if (tail !== undefined && !isBlankPart(tail)) parts.push(cr)
-  parts.push(name, cr, group)
+  parts.push(name, group)
 }
 
 function find(doc: Doc, key: string): { index: number; group: Group; node: Node } | null {
@@ -388,6 +385,21 @@ const newNode = (todo: ListTodo, depth: 0 | 1, section: Status, cr: string): Nod
   implicit: todo.status !== 'done' && todo.status === section,
   valid: true
 })
+
+/** Takes sub-issue `node` out of `group`, with blank lines it leaves at the end. */
+function dropSub(group: Group, node: Node): void {
+  const { rest } = group
+  rest.splice(rest.indexOf(node), 1)
+  while (typeof rest[rest.length - 1] === 'string' && blank(rest[rest.length - 1] as string)) rest.pop()
+}
+
+/** `node` as a top-level item at the end of `todo`'s section; its line carries `^parent` when it has one. */
+function promote(doc: Doc, node: Node, todo: ListTodo): void {
+  node.item = { ...node.item, ...fields(todo), depth: 0 }
+  node.lines = itemLines(todo, 0, todo.status, doc.cr)
+  node.implicit = todo.status !== 'done'
+  place(doc, { top: node, rest: [] }, todo.status)
+}
 
 function apply(doc: Doc, change: ListChange): void {
   const { parts, cr } = doc
@@ -411,28 +423,23 @@ function apply(doc: Doc, change: ListChange): void {
     return
   }
   if (change.kind === 'remove') {
-    if (nested) {
-      group.rest.splice(group.rest.indexOf(node), 1)
-      const { rest } = group
-      while (typeof rest[rest.length - 1] === 'string' && blank(rest[rest.length - 1] as string)) rest.pop()
-      return
-    }
+    if (nested) return dropSub(group, node)
     cut(parts, index)
-    // Its sub-issues become top-level items in their own sections.
-    for (const sub of group.rest) {
-      if (typeof sub === 'string') continue
-      const todo = { ...fields(sub.item), parent: null }
-      const top: Node = { item: { ...sub.item, parent: null, depth: 0 }, lines: itemLines(todo, 0, todo.status, cr), implicit: todo.status !== 'done', valid: true }
-      place(doc, { top, rest: [] }, todo.status)
-    }
+    // Its sub-issues become top-level items in their own sections, still naming it as their parent.
+    for (const sub of group.rest) if (typeof sub !== 'string') promote(doc, sub, fields(sub.item))
     return
   }
   const { todo } = change
   if (nested) {
+    // A new parent, or none: it leaves this one.
+    if (todo.parent !== (group.top.item.ref || null)) {
+      dropSub(group, node)
+      return promote(doc, node, todo)
+    }
     const section = sectionAt(parts, index)
     node.lines = itemLines(todo, 1, section, cr)
     node.implicit = todo.status !== 'done' && todo.status === section
-    node.item = { ...node.item, ...fields(todo), parent: node.item.parent }
+    node.item = { ...node.item, ...fields(todo) }
     return
   }
   const from = sectionAt(parts, index)
