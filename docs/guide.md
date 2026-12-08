@@ -32,11 +32,12 @@ orca plugin dev request $K todos.claim --data "{\"id\":\"<id>\",\"workspace\":\"
 
 | Area | Requests |
 | --- | --- |
-| To-dos | `todos.list` (`filter?`, `priority?`, `query?`, `project?`, `repo?`), `todos.get` (`ref` or `id`), `todos.add` (`text`, `project?`, `status?`, `parent?`), `todos.update` (`id` plus any of `title`, `status`, `priority`, `tags`, `description`, `notes`, `project`, `links`, `parent`), `todos.move` (`id`, `status?`, `beforeId?`), `todos.remove` (`id`), `todos.clearDone` (`ids?`), `todos.projects`, `todos.refresh` (`project?`) |
+| To-dos | `todos.list` (`filter?`, `priority?`, `query?`, `project?`, `repo?`), `todos.get` (`ref` or `id`), `todos.add` (`text`, `project?`, `status?`, `parent?`), `todos.update` (`id` plus any of `title`, `status`, `priority`, `tags`, `description`, `notes`, `project`, `links`, `parent`), `todos.move` (`id`, `status?`, `beforeId?`), `todos.remove` (`id`), `todos.clearDone` (`ids?`), `todos.projects`, `todos.refresh` (`project?`), `todos.moveToFile` (`id`) |
 | Agents | `todos.start` (`id`, `workspaceId`, `agent`), `todos.claim` (`id`, `workspace`, `terminal`, `agent?`), `todos.send` (`id`, `terminalId`), `todos.linkSession` (`id`, `sessionId`), `todos.unlinkSession` (`id`, `key`), `sessions.open` (`id`, `key`), `sessions.recent` (`workspaceId?`), `agents.running`, `workspaces.list` |
 | Notes | `notes.list`, `notes.add` (`body`, `title?`, `source?`), `notes.update` (`id`, `title?`, `body?`), `notes.remove` (`id`) |
 | Labels | `tags.colors`, `tags.setColor` (`tag`, `color`) |
-| Projects | `projects.list`, `projects.add` (`name`, `color?`, `repo?`), `projects.update` (`name` plus any of `rename`, `color`, `repo`; `repo: null` unlinks), `projects.remove` (`name`), `projects.folders` (`name`, `repo?`), `projects.connect` (`name`, `repo?`, `folder?`), `projects.setup` (`name`, `repo?`, `folder?`, `terminalId`), `projects.disconnect` (`name`), `projects.convert` (`name`, `terminalId`), `projects.importTodoTxt` (`name`, `file`) |
+| Projects | `projects.list`, `projects.add` (`name`, `color?`, `repo?`), `projects.update` (`name` plus any of `rename`, `color`, `repo`; `repo: null` unlinks), `projects.remove` (`name`), `projects.folders` (`name`, `repo?`), `projects.connect` (`name`, `repo?`, `folder?`), `projects.setup` (`name`, `repo?`, `folder?`, `terminalId`), `projects.disconnect` (`name`), `projects.convert` (`name`, `terminalId`), `projects.importTodoTxt` (`name`, `file`), `projects.makeList` (`name`, `file`) |
+| Folders | `folders.offers`, `folders.connectOffers` (`repos?`), `folders.dismissOffer` (`repo`), `folders.default`, `folders.setDefault` (`folder`; `null` clears it) |
 | Views | `board.open` (the large view, in the focused workspace) |
 
 `parent` is a to-do's id or address, or `null` to clear it. Sub-issues go one level deep: a sub-issue cannot have its own, and a to-do with sub-issues cannot become one. `todos.get` adds `parent` and `children`; removing a parent keeps its sub-issues as plain to-dos.
@@ -58,13 +59,14 @@ Statuses are `backlog`, `ready`, `doing`, `review`, `done`.
 
 A project lives in Todo Kanso only, or is connected to a folder in its repo and syncs both ways with it: each `.md` file in the folder is one to-do. Open the **Connect a folder** page from the folder button in the header, **Connect folder** in Settings › Projects, a project's `⋯` › **Folder**, or the line in an empty project. Pick the project, its repo and the folder, then **Connect**, or **Let an agent set it up**: a running agent (or **Copy prompt**) looks through the repo for existing to-do lists and turns each task into a file in the folder (request `projects.setup`: `name`, `repo?`, `folder?`, `terminalId`). The Guide's **To-dos as files** section explains it in short. Todo Kanso scans the repo and suggests folders that hold to-dos: files with front matter, or files in folders named like `todos` or `tasks` (`12 to-dos`, `8 files · 3 to convert`), plus `.kanso/todos` as a new folder. **Other folder…** takes any path inside the repo. Connecting reads the folder's files and writes the project's to-dos there; **In Kanso** disconnects. Neither deletes a file, and Todo Kanso never commits.
 
+- A file whose front matter has `kanso: list` holds many to-dos, one checkbox line each; see [List files](#list-files).
 - Files keep their names. Only to-dos created in Todo Kanso get `<ADDRESS>.md` (`<ADDRESS>-2.md` on a clash).
 - Front-matter keys Todo Kanso does not know are kept when it writes the file.
 - A file without front matter still reads: the title comes from its first `# heading`, else from the file name, and common keys such as `state`, `tags` or `url` are understood.
 - `README`, `INDEX`, `CHANGELOG`, `LICENSE`, `CONTRIBUTING`, `AGENTS` and `CLAUDE` files, and names starting with `_` or `.`, are not to-dos.
 - A file Todo Kanso cannot read is never overwritten. Manage projects shows `3 files need converting` under the project; click it for the files and their reasons, then **Send to agent** (a running agent) or **Copy brief**. The brief asks the agent to convert those files in place. Press Refresh afterwards; the list shrinks until it is gone.
-- A file without front matter that holds several tasks (at least two `- [ ]` lines at the start of a line, and no `# heading` on top, a list name such as `todo.md` or `backlog.md`, or tasks under two or more `## ` headings) is a list file: it shows to convert as `holds 5 tasks; Todo Kanso reads one to-do per file`. A `# Title` file whose checklist is its steps stays one to-do.
-- `.kansoignore` in the folder lists files Todo Kanso never reads, one name per line (`#` comments; a trailing `*` matches a prefix). The brief asks agents to leave a list file untouched, write one file per task, and add its name there. Todo Kanso never writes it.
+- A file without front matter that holds several tasks (at least two `- [ ]` lines at the start of a line, and no `# heading` on top, a list name such as `todo.md` or `backlog.md`, or tasks under two or more `## ` headings) shows to convert as `holds 5 tasks; add "kanso: list" to its front matter to read it as a list, or split it into files`. **Use as list** (`projects.makeList`: `name`, `file`) adds the marker and reads it as a [list file](#list-files). A `# Title` file whose checklist is its steps stays one to-do.
+- `.kansoignore` in the folder lists files Todo Kanso never reads, one name per line (`#` comments; a trailing `*` matches a prefix). The brief asks agents to make a checklist a list file in place; a file they split instead stays untouched, with its name added there. Todo Kanso never writes it.
 - A `todo.txt` in the folder or at the repo root (with `done.txt` next to it) shows under the project as `todo.txt · 3 tasks` with **Import**: one new `.md` per task, named from its title, with a `Source:` line in its notes. Priorities, dates, `+project` and `@context` labels, `key:value` pairs and links carry over; the `.txt` is never changed. Once imported it is not offered again until it changes. The request is `projects.importTodoTxt` (`name`, `file`, repo-relative).
 - The details of a to-do in a connected project show its **File** (repo-relative) with **Open**, which opens it in the editor (`todos.openFile`, `id`).
 - Under a connected project Manage projects also says when the folder is missing (**Reconnect**) or its repo is not open in Orca.
@@ -96,6 +98,57 @@ Notes in markdown.
 
 Files are read back only on the header's Refresh button (shown when a project is connected), **Todo Kanso: Reload to-dos from files** or `todos.refresh`: new files become to-dos (a `title` is enough), changed files update theirs, deleted files remove theirs. When both sides changed, the newer `updated` wins. `parent` (only on sub-issues) is the parent's address; an address Refresh cannot find is reported and the to-do is kept as a plain one.
 
+### List files
+
+Many small to-dos can share one markdown checklist. A file in the folder whose front matter has the line `kanso: list` is read as one (its other front-matter lines are kept):
+
+```md
+---
+kanso: list
+---
+
+## Doing
+- [ ] GEN-2 Ship dark mode !high #ui acme/web#42 due:2026-12-20
+  Follow the Orca theme in every view.
+  - [x] GEN-5 Theme tokens #ui
+  - [ ] GEN-7 Details drawer !med @review
+
+## Ready
+- [ ] GEN-9 Rotate the GitHub token !high #security
+```
+
+- **Sections** set the status of the items under them, in any case: `## Backlog` (also Later, Someday), `## Ready` (To do, Todo, Open, Next), `## Doing` (In progress, WIP), `## Review` (In review), `## Done` (Closed, Shipped). Items before any section are Ready. Other headings and text are kept as they are and change no status.
+- **Items** are `- [ ]` or `- [x]` lines (`* ` too) at the start of a line; `[x]` is done whatever the section. An optional address comes first, then the title and any of these tokens:
+
+| Token | Means |
+| --- | --- |
+| `!high` `!med` `!low` | priority |
+| `#tag` | label |
+| `^GEN-2` | parent |
+| URLs, `owner/repo#123` | links |
+| `@backlog` `@ready` `@doing` `@review` | status, over the section's |
+| `key:value` | another field, such as `due:2026-12-20`, kept as written |
+
+- **Description**: lines under an item indented at least two spaces (four under a sub-issue) that are not checkboxes. A description line that is exactly `---` is written back as `***`.
+- **Sub-issues**: a checkbox indented two to four spaces under an item. Its status is `[x]`, else its `@status`, else its parent's section. Deeper checkboxes are part of its description.
+- Notes, dates, agent sessions and step checklists do not fit on a line: they stay in Todo Kanso, or the to-do needs its own file.
+- On Refresh, items without an address get one, written after the checkbox. That is the only change Todo Kanso makes to a list file without an edit in Todo Kanso.
+- Editing a to-do rewrites only its own lines; a new status moves it to the end of that section (added when missing). New to-dos go to the end of their section, or under their parent. Todo Kanso re-reads the file right before writing and leaves an item that changed outside since the last Refresh.
+- A to-do created in Todo Kanso goes into the folder's list file when there is one (with several, the one named `todo-list.md` in any case, else the first by name); otherwise into `<ADDRESS>.md`.
+- The details show its file as `agent/todos/todo-list.md › GEN-4` with **Open** and **Move to its own file** (`todos.moveToFile`, `id`): the line leaves the list and `<ADDRESS>.md` takes its fields. `todos.get` gives the list file as `file`, with `list: true`.
+- Folder suggestions count list items as to-dos: `1 list · 12 to-dos`.
+- Prefer separate files for bigger work and for agents working in parallel: two branches adding to the end of one section conflict when merged, and separate files never do.
+
+### Repo-declared folders
+
+A repo can declare its to-do folder in a committed `.kanso/config.json`, so everyone who opens it gets the same setup:
+
+```json
+{ "todos": "agent/todos" }
+```
+
+When an open repo's declared folder exists and no project is connected to that repo, a bar at the top of the list offers it: `2 repos keep to-dos in agent/todos · Connect · ×`. **Connect** connects each to the project linked to the repo or named like it, else to a new one named after the repo, without rewriting a file. **×** dismisses the offer. **Default folder** on Todo Kanso's Settings page does the same for repos that have that folder but no config file.
+
 ## Large view
 
 The expand button in the panel's header opens Todo Kanso in a tab of the focused workspace, with the list or the board; the tab keeps its own choice, so the panel's stays as it was. Close the tab to go back.
@@ -109,6 +162,8 @@ Change them in Orca's Settings or on Todo Kanso's own Settings page, behind the 
 | Setting | Default | |
 | --- | --- | --- |
 | **Notes pane** (`notes.enabled`) | on | Show the Notes pane under the to-dos. |
+
+**Default folder** on Todo Kanso's own Settings page: repos with this folder and no `.kanso/config.json` are offered for connecting (see [Repo-declared folders](#repo-declared-folders)).
 
 ## Moving from the Storage setting
 
