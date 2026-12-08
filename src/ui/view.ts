@@ -691,7 +691,7 @@ export function pageNavHtml(mode: 'panel' | 'board', from: 'Settings' | 'Project
 
 /** Where sub-issues show in the list: their own status group, or under their parent. */
 export type SubsMode = 'status' | 'parent'
-export type SettingsView = { notes: boolean; projects: number; subs?: SubsMode; appearance?: 'light' | 'auto' }
+export type SettingsView = { notes: boolean; projects: number; subs?: SubsMode; appearance?: 'light' | 'auto'; folder?: string | null }
 
 /** One row per setting: its name, a one-line hint and its control. */
 export function settingsHtml(s: SettingsView, nav: string): string {
@@ -725,6 +725,10 @@ export function settingsHtml(s: SettingsView, nav: string): string {
     <span class="setting-text"><span class="setting-name" id="s-theme">Theme</span><span class="setting-hint">Light or dark for this panel.</span></span>
     <span class="segmented" role="radiogroup" aria-labelledby="s-theme" data-value="${appearance}">${themes}</span>
   </div>
+  <div class="setting">
+    <span class="setting-text"><span class="setting-name" id="s-folder-name">Default folder</span><span class="setting-hint">Repos with this folder are offered for connecting.</span></span>
+    <input id="s-folder" class="setting-input" value="${esc(s.folder ?? '')}" placeholder="agent/todos" maxlength="200" autocomplete="off" spellcheck="false" aria-labelledby="s-folder-name" />
+  </div>
   <button class="setting setting-link" type="button" data-action="open-projects">
     <span class="setting-text"><span class="setting-name">Projects</span><span class="setting-hint">Names, colours, repos and folders.</span></span>
     <span class="setting-value">${s.projects}${NEXT_ICON}</span>
@@ -757,12 +761,27 @@ const UNLINK_ICON = icon16('<path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
 
-/** What a suggested folder holds: `12 to-dos`, `8 files · 3 need converting`, `19 files` when only some were read, or `Empty — new folder`. */
+/** What a suggested folder holds: `12 to-dos`, `1 list · 12 to-dos`, `8 files · 3 need converting`, `19 files` when only some were read, or `Empty — new folder`. */
 export function folderHint(s: FolderSuggestion): string {
   if (s.files === 0) return 'Empty — new folder'
   if (s.sampled !== undefined) return s.convert > 0 ? `${plural(s.files, 'file')} · some need converting` : plural(s.files, 'file')
-  if (s.convert > 0) return `${plural(s.files, 'file')} · ${s.convert} need${s.convert === 1 ? 's' : ''} converting`
+  const converting = s.convert > 0 ? `${s.convert} need${s.convert === 1 ? 's' : ''} converting` : ''
+  if (s.lists) return [plural(s.lists, 'list'), plural(s.todos, 'to-do'), converting].filter(Boolean).join(' · ')
+  if (converting) return `${plural(s.files, 'file')} · ${converting}`
   return plural(s.todos, 'to-do')
+}
+
+/** A repo whose declared (or default) folder can be connected in one click. */
+export type Offer = { repo: string; folder: string; project: string; source: 'config' | 'default' }
+
+/** One quiet line over the list: `2 repos keep to-dos in agent/todos · Connect · ×`; nothing without offers. */
+export function offersBarHtml(offers: readonly Offer[], busy = false): string {
+  if (offers.length === 0) return ''
+  const folders = new Set(offers.map((o) => o.folder))
+  const where = folders.size === 1 ? `to-dos in ${offers[0].folder}` : 'to-do folders'
+  const text = offers.length === 1 ? `${repoLabel(offers[0].repo)} keeps ${where}` : `${offers.length} repos keep ${where}`
+  const title = offers.map((o) => `${repoLabel(o.repo)}/${o.folder} → ${o.project}`).join('\n')
+  return `<div class="offers" role="status"><span class="offers-text" title="${esc(title)}">${esc(text)}</span><span class="offers-sep" aria-hidden="true">·</span><button class="link-btn offers-connect" type="button" data-action="offers-connect"${busy ? ' disabled' : ''}>${busy ? 'Connecting…' : 'Connect'}</button><span class="offers-sep" aria-hidden="true">·</span><button class="offers-dismiss" type="button" data-action="offers-dismiss" aria-label="Dismiss" title="Don't offer ${offers.length === 1 ? 'it' : 'these'} again"${busy ? ' disabled' : ''}>×</button></div>`
 }
 
 /** The Connect page's menus, and the picks that are not a project, repo or folder. */
@@ -939,11 +958,14 @@ export function connectPageHtml(v: ConnectView, nav: string): string {
 <div class="connect-actions">${go}${agent}</div>${note}`
 }
 
-/** A connected to-do's file, repo-relative, with Open; nothing for a to-do kept only in Kanso. */
-export function detailsFileHtml(todo: Todo, project: Project | undefined, file: string | null): string {
+/** A connected to-do's file, repo-relative, with Open; a list item names its list and address (`agent/todos/todo-list.md › GEN-4`) and offers Move to its own file; nothing for a to-do kept only in Kanso. */
+export function detailsFileHtml(todo: Todo, project: Project | undefined, file: string | null, list = false): string {
   if (!project?.folder || !isConnected(project) || !file) return ''
   const path = `${project.folder}/${file.slice(file.lastIndexOf('/') + 1)}`
-  return `<span class="file-path" title="${esc(path)}"><bdi>${esc(path)}</bdi></span><button class="text-btn file-open" type="button" data-action="file-open" data-id="${esc(todo.id)}">Open</button>`
+  const shown = list && todo.ref ? `${path} › ${todo.ref}` : path
+  const id = esc(todo.id)
+  const move = list ? `<button class="text-btn file-move" type="button" data-action="file-move" data-id="${id}">Move to its own file</button>` : ''
+  return `<span class="file-path" title="${esc(shown)}"><bdi>${esc(shown)}</bdi></span><button class="text-btn file-open" type="button" data-action="file-open" data-id="${id}">Open</button>${move}`
 }
 
 /** The convert block's state: whether it is open, the Send menu (running null while loading) and Copy brief. */
@@ -989,8 +1011,12 @@ export function projectStatusHtml(p: ProjectInfo, c: ConvertView | null, imp: Im
   const open = c?.open ?? false
   const line = `<button class="link-btn proj-problems" type="button" data-action="project-problems" data-tag="${tag}" aria-expanded="${open}">${plural(s.problems.length, 'file')} need${s.problems.length === 1 ? 's' : ''} converting</button>`
   if (!open || !c) return `${imports}<div class="proj-status">${line}</div>`
+  // A checklist file read as several tasks can opt in as a list instead.
   const files = s.problems
-    .map((f) => `<li class="convert-file"><span class="convert-name" title="${esc(f.file)}">${esc(f.file)}</span><span class="convert-error" title="${esc(f.error)}">${esc(f.error)}</span></li>`)
+    .map((f) => {
+      const list = f.tasks ? `<button class="link-btn convert-list" type="button" data-action="make-list" data-tag="${tag}" data-value="${esc(f.file)}">Use as list</button>` : ''
+      return `<li class="convert-file"><span class="convert-name" title="${esc(f.file)}">${esc(f.file)}</span><span class="convert-error" title="${esc(f.error)}">${esc(f.error)}</span>${list}</li>`
+    })
     .join('')
   const send = menuHtml(
     CONVERT_MENU,

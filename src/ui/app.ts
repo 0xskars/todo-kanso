@@ -117,6 +117,7 @@ import {
   recentItems,
   refChipHtml,
   runningItems,
+  offersBarHtml,
   settingsHtml,
   subIssuesHtml,
   tabsHtml,
@@ -125,6 +126,7 @@ import {
   type Copied,
   type Layout,
   type MenuItem,
+  type Offer,
   type PastSession,
   type SubsMode,
   type RunningAgent,
@@ -154,6 +156,20 @@ const UI_KEY = 'ui'
 
 const fieldsOf = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
+
+/** `folders.offers`' answer, keeping only well-formed offers. */
+function parseOffers(value: unknown): Offer[] {
+  const list = fieldsOf(value).offers
+  if (!Array.isArray(list)) return []
+  return list.flatMap((item): Offer[] => {
+    const o = fieldsOf(item)
+    if (typeof o.repo !== 'string' || typeof o.folder !== 'string') return []
+    return [{ repo: o.repo, folder: o.folder, project: typeof o.project === 'string' ? o.project : o.repo, source: o.source === 'default' ? 'default' : 'config' }]
+  })
+}
+
+/** A to-do's file: its path, and whether it is an item of a list file. */
+type FileRef = { path: string; list: boolean }
 
 function parseUi(value: unknown): Ui {
   const r = fieldsOf(value)
@@ -336,8 +352,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** Each connected folder's last read, by lower-case project. */
   let statuses: FolderStatuses = {}
   let refreshing = false
-  /** The open to-do's .md path, asked once per id and ref (which name the file). */
-  let todoFile: { id: string; ref: string; file: Promise<string | null> } | null = null
+  /** The open to-do's file, asked once per id and ref (which name the file). */
+  let todoFile: { id: string; ref: string; file: Promise<FileRef | null> } | null = null
   /** `notes.enabled`, shown on the Settings page. */
   let notesEnabled = true
   /** Project records: colours, linked repos, and the projects without to-dos. */
@@ -363,7 +379,14 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** The Guide section to scroll to once it shows. */
   let guideSection: string | null = null
   /** The open to-do's file, once known; null for one kept only in Kanso. */
-  let shownFile: { id: string; path: string | null } | null = null
+  let shownFile: { id: string; file: FileRef | null } | null = null
+  /** Repos whose declared or default folder can be connected; the panel's offers bar. */
+  let offers: Offer[] = []
+  let offersBusy = false
+  /** Drops offers answers older than the last ask. */
+  let offerLoads = 0
+  /** `folders.default`, shown on the Settings page. */
+  let defaultFolder: string | null = null
   /** The lower-case project showing its files to convert. */
   let problemsOpen: string | null = null
   let convertSending = false
@@ -484,7 +507,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       // A focused project not yet connected offers a folder when it has no to-dos.
       const focused = ui.scope.startsWith('project:') ? projects.find((p) => `project:${p.name}`.toLowerCase() === ui.scope.toLowerCase()) : undefined
       const offer = focused && !isConnected(focused) ? focused.name : null
-      paint(list, listHtml(inScope, ui.filter, query, priority, colors, showProject, leaving, marks, ui.subs === 'parent', todos, offer))
+      paint(list, offersBarHtml(offers, offersBusy) + listHtml(inScope, ui.filter, query, priority, colors, showProject, leaving, marks, ui.subs === 'parent', todos, offer))
       const footer = asBoard ? '' : footHtml(inScope.filter((t) => t.status === 'done').length, confirmingClear)
       paint(foot, footer)
       foot.hidden = footer === ''
@@ -500,14 +523,14 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const fresh = detailsView.dataset.id !== key
     if (fresh) detailsView.dataset.id = key
     if (kind === 'settings' || kind === 'guide' || kind === 'connect') {
-      const typing = detailsView.querySelector('#c-new, #c-folder')
+      const typing = detailsView.querySelector('#c-new, #c-folder, #s-folder')
       if (!fresh && typing && document.activeElement === typing) return
       const html =
         kind === 'guide'
           ? guideHtml(nav, copied?.what === 'brief' ? copied.result : null)
           : kind === 'connect'
             ? connectHtml(nav)
-            : settingsHtml({ notes: notesEnabled, projects: projects.length, subs: ui.subs, appearance: ui.appearance }, nav)
+            : settingsHtml({ notes: notesEnabled, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder }, nav)
       if (fresh) {
         detailsView.innerHTML = html
         // A long page starts at its top, wherever the view before was scrolled.
@@ -617,13 +640,14 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const title = element<HTMLTextAreaElement>('#d-title', detailsView)
     paint(element('#d-ref', detailsView), refChipHtml(todo.ref, copied?.what === 'ref' ? copied.result : null))
     // Ready before a click on Copy for agent; the File row shows once it is known.
-    void fileFor(todo).then((path) => {
-      if (selectedId !== todo.id || (shownFile?.id === todo.id && shownFile.path === path)) return
-      shownFile = { id: todo.id, path }
+    void fileFor(todo).then((file) => {
+      if (selectedId !== todo.id || (shownFile?.id === todo.id && shownFile.file?.path === file?.path && shownFile.file?.list === file?.list)) return
+      shownFile = { id: todo.id, file }
       render()
     })
     const record = todo.project ? projects.find((r) => r.name.toLowerCase() === todo.project?.toLowerCase()) : undefined
-    const file = detailsFileHtml(todo, record, shownFile?.id === todo.id ? shownFile.path : null)
+    const shown = shownFile?.id === todo.id ? shownFile.file : null
+    const file = detailsFileHtml(todo, record, shown?.path ?? null, shown?.list ?? false)
     paint(element('#d-file', detailsView), file)
     element('#d-file-row', detailsView).hidden = file === ''
     if (document.activeElement !== title && title.value !== todo.title) title.value = todo.title
@@ -828,21 +852,89 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     }, COPIED_MS)
   }
 
-  /** The to-do's .md path when its project is connected to a folder, else null. */
-  function fileFor(todo: Todo): Promise<string | null> {
+  /** The to-do's .md path (a list item's is its list file) when its project is connected to a folder, else null. */
+  function fileFor(todo: Todo): Promise<FileRef | null> {
     const p = todo.project ? projects.find((r) => r.name.toLowerCase() === todo.project?.toLowerCase()) : undefined
     if (!p || !isConnected(p)) return Promise.resolve(null)
     if (todoFile?.id !== todo.id || todoFile.ref !== todo.ref) {
       const file = orca.plugin.request('todos.get', { id: todo.id }).then(
         (result) => {
-          const path = fieldsOf(result).file
-          return typeof path === 'string' ? path : null
+          const r = fieldsOf(result)
+          return typeof r.file === 'string' ? { path: r.file, list: r.list === true } : null
         },
         () => null
       )
       todoFile = { id: todo.id, ref: todo.ref, file }
     }
     return todoFile.file
+  }
+
+  /** Takes a list item out of its list into `<REF>.md`; the storage echo reloads the File row. */
+  function moveToFile(todo: Todo): void {
+    todoFile = null
+    run(orca.plugin.request('todos.moveToFile', { id: todo.id }))
+  }
+
+  /** Asks which repos can be connected from their declared or default folder; the panel only. */
+  function loadOffers(): void {
+    if (mode !== 'panel') return
+    const ask = ++offerLoads
+    orca.plugin.request('folders.offers').then(
+      (result) => {
+        if (ask !== offerLoads) return
+        offers = parseOffers(result)
+        render()
+      },
+      () => undefined
+    )
+  }
+
+  /** Connects every offered repo; the bar asks again once they are in. */
+  function connectOffers(): void {
+    if (offersBusy || offers.length === 0) return
+    offersBusy = true
+    render()
+    const request = orca.plugin.request('folders.connectOffers', { repos: offers.map((o) => o.repo) }).finally(() => {
+      offersBusy = false
+      render()
+      loadOffers()
+    })
+    run(request)
+  }
+
+  /** Dismisses every offered repo; they are not offered again. */
+  function dismissOffers(): void {
+    const repos = offers.map((o) => o.repo)
+    if (offersBusy || repos.length === 0) return
+    offers = []
+    render()
+    run(Promise.all(repos.map((repo) => orca.plugin.request('folders.dismissOffer', { repo }))), loadOffers)
+  }
+
+  async function loadDefaultFolder(): Promise<void> {
+    const folder = fieldsOf(await orca.plugin.request('folders.default').catch(() => null)).folder
+    defaultFolder = typeof folder === 'string' ? folder : null
+    render()
+  }
+
+  /** Saves the Default folder field (empty clears it); the field shows the folder as the worker kept it. */
+  function saveDefaultFolder(field: HTMLInputElement): void {
+    const folder = field.value.trim() || null
+    if (folder === defaultFolder) return
+    orca.plugin.request('folders.setDefault', { folder }).then(
+      (result) => {
+        const saved = fieldsOf(result).folder
+        defaultFolder = typeof saved === 'string' ? saved : null
+        if (document.activeElement !== field) field.value = defaultFolder ?? ''
+        showError(null)
+        render()
+        loadOffers()
+      },
+      (error: unknown) => {
+        showError(error instanceof Error ? error.message : 'The default folder could not be saved.')
+        field.value = defaultFolder ?? ''
+      }
+    )
   }
 
   async function readSettings(): Promise<void> {
@@ -1562,6 +1654,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       // A new focus starts unfiltered.
       priority = 'any'
       saveUi({ scope: parseScope(value) })
+      loadOffers()
     } else if (name === 'priority') {
       priority = parsePriority(value)
     } else if (name === 'agent') {
@@ -1834,6 +1927,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       case 'file-open':
         if (todo) run(orca.plugin.request('todos.openFile', { id: todo.id }))
         break
+      case 'file-move':
+        if (todo) moveToFile(todo)
+        break
+      case 'offers-connect':
+        connectOffers()
+        break
+      case 'offers-dismiss':
+        dismissOffers()
+        break
       case 'page-back':
         go('back')
         break
@@ -1851,6 +1953,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       }
       case 'project-import':
         if (target.dataset.tag && target.dataset.value) importTodoTxt(target.dataset.tag, target.dataset.value)
+        break
+      case 'make-list':
+        if (target.dataset.tag && target.dataset.value) run(orca.plugin.request('projects.makeList', { name: target.dataset.tag, file: target.dataset.value }))
         break
       case 'copy-convert':
         copyConvert()
@@ -1884,7 +1989,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       case 'copy-handoff':
         if (current) {
           void fileFor(current)
-            .then((file) => copyText(handoffText(current, file, todos)))
+            .then((file) => copyText(handoffText(current, file?.path ?? null, todos)))
             .then((ok) => flashCopied('handoff', ok))
         }
         break
@@ -1914,6 +2019,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   detailsView.addEventListener('change', (event) => {
     if (event.target instanceof HTMLInputElement && event.target.id === 'd-project') saveProject(event.target)
+    if (event.target instanceof HTMLInputElement && event.target.id === 's-folder') saveDefaultFolder(event.target)
   })
   detailsView.addEventListener('focusin', (event) => {
     if (event.target instanceof HTMLInputElement && (event.target.id === 'd-project' || event.target.id === 'd-parent-find')) {
@@ -1924,6 +2030,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   detailsView.addEventListener('keydown', (event) => {
     const field = event.target
+    // Enter saves the Default folder, through its change on blur.
+    if (field instanceof HTMLInputElement && field.id === 's-folder') {
+      if (event.key === 'Enter' && !event.isComposing) field.blur()
+      return
+    }
     if (field instanceof HTMLInputElement && (field.id === 'c-new' || field.id === 'c-folder')) {
       if (event.isComposing) return
       if (event.key === 'Enter') {
@@ -2335,6 +2446,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       if (pending > 0) staleWhilePending = true
       else void loadTodos()
     }
+    // A project connected elsewhere is no longer offered.
+    if (key === PROJECTS_KEY) loadOffers()
     if (key === TAG_COLORS_KEY) void loadColors()
   })
   orca.settings.onDidChange(({ key }) => {
@@ -2346,6 +2459,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     colors = parseTagColors(await orca.storage.get(TAG_COLORS_KEY))
     notesEnabled = (await orca.settings.get(NOTES_SETTING)) !== false
     await loadTodos()
+    loadOffers()
+    void loadDefaultFolder()
     // A fresh install opens the Guide once; the worker decides and keeps the flag.
     if (mode === 'panel' && fieldsOf(await orca.plugin.request('guide.firstRun').catch(() => null)).show === true) openPage('guide')
   }
