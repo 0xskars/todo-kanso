@@ -32,12 +32,12 @@ orca plugin dev request $K todos.claim --data "{\"id\":\"<id>\",\"workspace\":\"
 
 | Area | Requests |
 | --- | --- |
-| To-dos | `todos.list` (`filter?`, `priority?`, `query?`, `project?`, `repo?`), `todos.get` (`ref` or `id`), `todos.add` (`text`, `project?`, `status?`, `parent?`), `todos.update` (`id` plus any of `title`, `status`, `priority`, `tags`, `description`, `notes`, `project`, `links`, `parent`), `todos.move` (`id`, `status?`, `beforeId?`), `todos.remove` (`id`), `todos.clearDone` (`ids?`), `todos.projects`, `todos.refresh` (`project?`), `todos.moveToFile` (`id`) |
+| To-dos | `todos.list` (`filter?`, `priority?`, `query?`, `project?`, `repo?`), `todos.get` (`ref` or `id`), `todos.add` (`text`, `project?`, `status?`, `parent?`), `todos.update` (`id` plus any of `title`, `status`, `priority`, `tags`, `description`, `notes`, `project`, `links`, `parent`), `todos.move` (`id`, `status?`, `beforeId?`), `todos.remove` (`id`), `todos.clearDone` (`ids?`), `todos.projects`, `todos.refresh` (`project?`), `todos.moveToFile` (`id`), `todos.resolveConflict` (`id`, `use`: `mine` or `file`) |
 | Agents | `todos.start` (`id`, `workspaceId`, `agent`), `todos.claim` (`id`, `workspace`, `terminal`, `agent?`), `todos.send` (`id`, `terminalId`), `todos.linkSession` (`id`, `sessionId`), `todos.unlinkSession` (`id`, `key`), `sessions.open` (`id`, `key`), `sessions.recent` (`workspaceId?`), `agents.running`, `workspaces.list` |
 | Notes | `notes.list`, `notes.add` (`body`, `title?`, `source?`), `notes.update` (`id`, `title?`, `body?`), `notes.remove` (`id`) |
 | Labels | `tags.colors`, `tags.setColor` (`tag`, `color`) |
 | Projects | `projects.list`, `projects.add` (`name`, `color?`, `repo?`), `projects.update` (`name` plus any of `rename`, `color`, `repo`; `repo: null` unlinks), `projects.remove` (`name`), `projects.folders` (`name`, `repo?`), `projects.connect` (`name`, `repo?`, `folder?`), `projects.setup` (`name`, `repo?`, `folder?`, `terminalId`), `projects.disconnect` (`name`), `projects.convert` (`name`, `terminalId`), `projects.importTodoTxt` (`name`, `file`), `projects.makeList` (`name`, `file`) |
-| Folders | `folders.offers`, `folders.connectOffers` (`repos?`), `folders.dismissOffer` (`repo`), `folders.default`, `folders.setDefault` (`folder`; `null` clears it) |
+| Folders | `folders.offers`, `folders.connectOffers` (`repos?`), `folders.dismissOffer` (`repo`), `folders.default`, `folders.setDefault` (`folder`; `null` clears it), `files.open` (`project`, `file` relative to its folder) |
 | Views | `board.open` (the large view, in the focused workspace) |
 
 `parent` is a to-do's id or address, or `null` to clear it. Sub-issues go one level deep: a sub-issue cannot have its own, and a to-do with sub-issues cannot become one. `todos.get` adds `parent` and `children`; removing a parent keeps its sub-issues as plain to-dos.
@@ -64,7 +64,7 @@ A project lives in Todo Kanso only, or is connected to a folder in its repo and 
 - Front-matter keys Todo Kanso does not know are kept when it writes the file.
 - A file without front matter still reads: the title comes from its first `# heading`, else from the file name, and common keys such as `state`, `tags` or `url` are understood.
 - `README`, `INDEX`, `CHANGELOG`, `LICENSE`, `CONTRIBUTING`, `AGENTS` and `CLAUDE` files, and names starting with `_` or `.`, are not to-dos.
-- A file Todo Kanso cannot read is never overwritten. Manage projects shows `3 files need converting` under the project; click it for the files and their reasons, then **Send to agent** (a running agent) or **Copy brief**. The brief asks the agent to convert those files in place. Press Refresh afterwards; the list shrinks until it is gone.
+- A file Todo Kanso cannot read is never overwritten. Manage projects shows `3 files need converting` under the project; click it for the files and their reasons, then **Send to agent** (a running agent) or **Copy brief**. The brief asks the agent to convert those files in place. Todo Kanso reads them as they change; the list shrinks until it is gone.
 - A file without front matter that holds several tasks (at least two `- [ ]` lines at the start of a line, and no `# heading` on top, a list name such as `todo.md` or `backlog.md`, or tasks under two or more `## ` headings) shows to convert as `holds 5 tasks; add "kanso: list" to its front matter to read it as a list, or split it into files`. **Use as list** (`projects.makeList`: `name`, `file`) adds the marker and reads it as a [list file](#list-files). A `# Title` file whose checklist is its steps stays one to-do.
 - `.kansoignore` in the folder lists files Todo Kanso never reads, one name per line (`#` comments; a trailing `*` matches a prefix). The brief asks agents to make a checklist a list file in place; a file they split instead stays untouched, with its name added there. Todo Kanso never writes it.
 - A `todo.txt` in the folder or at the repo root (with `done.txt` next to it) shows under the project as `todo.txt · 3 tasks` with **Import**: one new `.md` per task, named from its title, with a `Source:` line in its notes. Priorities, dates, `+project` and `@context` labels, `key:value` pairs and links carry over; the `.txt` is never changed. Once imported it is not offered again until it changes. The request is `projects.importTodoTxt` (`name`, `file`, repo-relative).
@@ -96,7 +96,9 @@ Description in markdown.
 Notes in markdown.
 ```
 
-Files are read back only on the header's Refresh button (shown when a project is connected), **Todo Kanso: Reload to-dos from files** or `todos.refresh`: new files become to-dos (a `title` is enough), changed files update theirs, deleted files remove theirs. When both sides changed, the newer `updated` wins. `parent` (only on sub-issues) is the parent's address; an address Refresh cannot find is reported and the to-do is kept as a plain one.
+Todo Kanso checks connected folders every 2 seconds and reads a file once it has stopped changing for half a second, so edits from an agent or an editor show by themselves; its own writes are not read back. The header's Refresh button (shown when a project is connected), **Todo Kanso: Reload to-dos from files** and `todos.refresh` read at once. New files become to-dos (a `title` is enough), changed files update theirs, deleted files remove theirs. When both sides changed, the newer `updated` wins. `parent` (only on sub-issues) is the parent's address; an address it cannot find is reported and the to-do is kept as a plain one.
+
+When a file or list item changed outside while you edited its to-do in Todo Kanso, the file wins and your edit is kept aside: the to-do's details say "Changed in the file while you were editing; your edit was not saved." **Use mine** writes your edit over it, **Keep file** drops it.
 
 ### List files
 
@@ -110,7 +112,9 @@ kanso: list
 ## Doing
 - [ ] GEN-2 Ship dark mode !high #ui acme/web#42 due:2026-12-20
   Follow the Orca theme in every view.
-  - [x] GEN-5 Theme tokens #ui
+  Notes:
+  Safari still flashes white on load.
+  - [x] GEN-5 Theme tokens #ui done:2026-12-06
   - [ ] GEN-7 Details drawer !med @review
 
 ## Ready
@@ -128,16 +132,29 @@ kanso: list
 | URLs, `owner/repo#123` | links |
 | `@backlog` `@ready` `@doing` `@review` | status, over the section's |
 | `key:value` | another field, such as `due:2026-12-20`, kept as written |
+| `done:2026-12-06` | the day it was done; written when it is done |
+| `created:2026-12-01` | the day it was made; kept when the line has it |
 
 - **Description**: lines under an item indented at least two spaces (four under a sub-issue) that are not checkboxes. A description line that is exactly `---` is written back as `***`.
 - **Sub-issues**: a checkbox indented two to four spaces under an item. Its status is `[x]`, else its `@status`, else its parent's section. Deeper checkboxes are part of its description.
-- Notes, dates, agent sessions and step checklists do not fit on a line: they stay in Todo Kanso, or the to-do needs its own file.
-- On Refresh, items without an address get one, written after the checkbox. That is the only change Todo Kanso makes to a list file without an edit in Todo Kanso.
-- Editing a to-do rewrites only its own lines; a new status moves it to the end of that section (added when missing). New to-dos go to the end of their section, or under their parent. Todo Kanso re-reads the file right before writing and leaves an item that changed outside since the last Refresh.
+- **Notes**: a line that is exactly `Notes:`, indented like the description, starts the notes; the lines after it, indented at least as deep, are the notes until the next item. Todo Kanso writes them after the description.
+- Other dates, agent sessions and step checklists do not fit on a line: they stay in Todo Kanso, or the to-do needs its own file.
+- When Todo Kanso reads the file, items without an address get one, written after the checkbox. That is the only change Todo Kanso makes to a list file without an edit in Todo Kanso.
+- Editing a to-do rewrites only its own lines; a new status moves it to the end of that section (added when missing). New to-dos go to the end of their section, or under their parent. Todo Kanso re-reads the file right before writing; an item that changed outside since it was last read is not overwritten, and its to-do shows the conflict.
 - A to-do created in Todo Kanso goes into the folder's list file when there is one (with several, the one named `todo-list.md` in any case, else the first by name); otherwise into `<ADDRESS>.md`.
 - The details show its file as `agent/todos/todo-list.md › GEN-4` with **Open** and **Move to its own file** (`todos.moveToFile`, `id`): the line leaves the list and `<ADDRESS>.md` takes its fields. `todos.get` gives the list file as `file`, with `list: true`.
 - Folder suggestions count list items as to-dos: `1 list · 12 to-dos`.
 - Prefer separate files for bigger work and for agents working in parallel: two branches adding to the end of one section conflict when merged, and separate files never do.
+
+**Problems** show in a bar at the top of the list, such as `todo-list.md: 2 lines not read · 1 warning · Show`; **Show** lists each as `file:line — message` with **Open**. A line not read (a malformed checkbox, a duplicate address, an item without a title) never removes its to-do: it stays as it was until the line reads again. A warning is a line read, maybe not as meant (`!urgent`, `@done`, a parent address no to-do has). The bar goes away once the file is fixed.
+
+**Common mistakes** agents make in a list file:
+
+- `- [] `, `-[ ]` or `- [ x]` instead of `- [ ] ` or `- [x] `.
+- `!urgent` instead of `!high`, `!med` or `!low`.
+- `@done` instead of `[x]`.
+- Renumbering addresses; an address never changes.
+- Deleting a finished line instead of checking it: a deleted line deletes its to-do.
 
 ### Repo-declared folders
 

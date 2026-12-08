@@ -12,7 +12,9 @@ export const LIST_EXAMPLE = [
   '## Doing',
   '- [ ] GEN-2 Ship dark mode !high #ui acme/web#42 due:2026-12-20',
   '  Follow the Orca theme in every view.',
-  '  - [x] GEN-5 Theme tokens #ui',
+  '  Notes:',
+  '  Safari still flashes white on load.',
+  '  - [x] GEN-5 Theme tokens #ui done:2026-12-06',
   '  - [ ] GEN-7 Details drawer !med @review',
   '',
   '## Ready',
@@ -51,11 +53,21 @@ ${LIST_EXAMPLE.join('\n')}
 - The \`## Backlog\`, \`## Ready\`, \`## Doing\`, \`## Review\` or \`## Done\` section above a line is its status; \`[x]\` is done.
 - A line is \`- [ ] <ADDRESS> <title>\`, then any of \`!high\` \`!med\` \`!low\`, \`#label\`, links and \`key:value\` fields.
 - Lines indented two spaces under it are its description; an indented checkbox is a sub-issue.
+- A line \`Notes:\` under the description starts its notes: the lines after it, indented the same.
+- A done line carries \`done:YYYY-MM-DD\`, the day it was done; keep a \`created:\` date as written.
 - To add a to-do, add one line at the end of its section, without an address; Todo Kanso gives it one.
 - To update a to-do, change only its own lines. Keep every address as written; never renumber or reuse one.
 - When you finish one, move its lines under \`## Review\`; for a sub-issue, add \`@review\`.
 
-The user presses Refresh in Todo Kanso to load file changes.
+Common mistakes in a list file:
+
+- \`- [] \` or \`-[ ]\`: write \`- [ ] \`, with a space in the brackets and after the dash.
+- \`!urgent\`: the priorities are \`!high\`, \`!med\` and \`!low\` only.
+- \`@done\`: mark a line done with \`[x]\`.
+- Renumbering addresses: an address never changes, even out of order.
+- Deleting a finished line: check it with \`[x]\` instead; a deleted line deletes its to-do.
+
+Todo Kanso reads file changes within a few seconds. A line it cannot read is shown to the user, and its to-do stays as it was until the line reads again.
 
 Optional, on development loads only: \`orca plugin dev request local.todo-kanso todos.list --json\`
 `
@@ -145,8 +157,12 @@ export const GUIDE_SECTIONS: readonly Section[] = [
     items: [
       'Sections set the status: `## Backlog`, `## Ready`, `## Doing`, `## Review`, `## Done`. `[x]` is done; other headings and text stay as they are.',
       'On a line, after the address and title: `!high` `!med` `!low` priority · `#label` · links · `@review` status · `key:value` kept as written.',
-      'Indented lines are the description; an indented checkbox is a sub-issue.',
-      'Editing a to-do rewrites only its lines; a new one goes to the end of its section. Notes, dates and agents stay in Todo Kanso.',
+      'Indented lines are the description; an indented checkbox is a sub-issue. A `Notes:` line under the description starts the notes, indented the same.',
+      '`done:2026-12-06` is written when a to-do is done; `created:` is kept when a line has it.',
+      'Editing a to-do rewrites only its lines; a new one goes to the end of its section. Agents and other dates stay in Todo Kanso.',
+      'Todo Kanso reads a changed file within a few seconds; Refresh reads at once.',
+      'Lines it cannot read show in a bar at the top of the list, with **Open**; their to-dos stay as they were until the line reads again. A warning is a line read, maybe not as meant.',
+      'Common mistakes: `- [] ` for `- [ ] `; `!urgent` (only `!high` `!med` `!low`); `@done` for `[x]`; renumbering addresses; deleting a finished line instead of checking it, which deletes its to-do.',
       'When a to-do outgrows its line, **Move to its own file** under **File** in its details.',
       'Prefer separate files for work agents do in parallel: two branches adding to one section conflict when merged.'
     ]
@@ -158,7 +174,7 @@ export const GUIDE_SECTIONS: readonly Section[] = [
       'One to-do per agent task, with the outcome in its description: the hand-off is all the agent gets.',
       'Use the address when you talk to an agent about a to-do.',
       'Notes for scratch, to-dos for work.',
-      'Connect a project to a folder (the folder button in the header, or Settings › Projects › Connect folder) when its to-dos belong in the repo; press Refresh after agents edit them.',
+      'Connect a project to a folder (the folder button in the header, or Settings › Projects › Connect folder) when its to-dos belong in the repo; edits agents make there show within seconds.',
       'Look over In review before you mark it Done.'
     ]
   },
