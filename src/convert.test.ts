@@ -53,6 +53,9 @@ test('the format examples in the brief parse: two single files and a list file',
       ['Update the readme', 'ready', 0]
     ])
     assert.ok(items.every((i) => i.key.startsWith('new-')), 'the example has no addresses')
+    assert.equal(items[0].description, '100 req/min per token.')
+    assert.equal(items[0].notes, 'Assignee: sam')
+    assert.equal(items[1].done, '2024-05-28')
   }
 })
 
@@ -66,6 +69,19 @@ test('both briefs carry the list file rules', () => {
       'No address: Todo Kanso adds one on Refresh.',
       'a checkbox indented two spaces is a sub-issue',
       'A list file has `kanso: list` in its front matter'
+    ])
+      assert.ok(brief.includes(part), part)
+  }
+})
+
+test('both briefs explain notes and dates in a list file, and the common mistakes', () => {
+  for (const brief of [convertBrief(input), setupBrief({ repo: '/work/acme', folder: 'agent/todos', project: 'Web' })]) {
+    for (const part of [
+      "A line `Notes:` under the description starts the item's notes",
+      '`done:YYYY-MM-DD` on a done item',
+      '`created:YYYY-MM-DD`',
+      'Write `- [ ] ` exactly (not `- []`)',
+      '(not `@done`)'
     ])
       assert.ok(brief.includes(part), part)
   }
@@ -159,7 +175,7 @@ test('the setup brief names the place, what to look for, and the rules', () => {
   assert.ok(brief.includes('`agent/todos/.kansoignore`'))
   assert.ok(brief.includes('Do not commit, stage, delete or move files.'))
   assert.ok(brief.includes('Never change, move or delete any file outside it'))
-  assert.ok(brief.includes('presses Refresh in Todo Kanso'))
+  assert.ok(brief.includes('Todo Kanso reads the files within a few seconds.'))
   assert.ok(brief.includes('## Target format') && brief.includes('## Mapping') && brief.includes('## Self-check'))
 })
 

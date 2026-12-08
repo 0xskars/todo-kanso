@@ -11,12 +11,20 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Use as list** on a file reported as holding several tasks adds the `kanso: list` marker and reads it as a list file. Request: `projects.makeList`.
 - **Repo-declared folders**: a committed `.kanso/config.json` (`{ "todos": "agent/todos" }`) names a repo's to-do folder; open repos that have it and no connected project are offered in a bar at the top of the list, with **Connect** and dismiss. Requests: `folders.offers`, `folders.connectOffers`, `folders.dismissOffer`.
 - Settings › **Default folder**: repos with this folder and no config file are offered too. Requests: `folders.default`, `folders.setDefault`.
-- Guide: a **List files** section; the instructions for agents explain adding and updating a line in a list file.
+- Guide: a **List files** section; the instructions for agents explain adding and updating a line in a list file, and list the common mistakes.
+- **Auto-reload**: Todo Kanso reads a connected folder's changed, new and deleted files within a few seconds, once a file stops changing. Refresh still reads at once.
+- **Problems bar** at the top of the list: list-file lines Todo Kanso cannot read, and warnings for lines read maybe not as meant, with the file, line and **Open**. A to-do whose line cannot be read stays as it was. Request: `files.open`.
+- **Conflicts**: when a file changed outside while you edited its to-do, the details say so, with **Use mine** and **Keep file**. Request: `todos.resolveConflict`.
+- **Notes and dates in list files**: a `Notes:` line under an item's description starts its notes; `done:YYYY-MM-DD` is written when an item is done, and `created:` is kept.
 
 ### Changed
 
 - A file holding several tasks says how to read it as a list: `holds N tasks; add "kanso: list" to its front matter to read it as a list, or split it into files`.
 - The conversion brief makes a checklist a list file in place and splits only other files; the setup brief writes small tasks into `todo-list.md` and bigger ones as their own files.
+
+### Fixed
+
+- A Todo Kanso edit skipped because its file changed outside is no longer lost silently; it shows as a conflict.
 
 ## [0.4.2] - 2026-12-08
 

@@ -40,7 +40,9 @@ kanso: list
 ## Doing
 - [ ] Rate-limit the public API !high #api due:2024-06-01
   100 req/min per token.
-  - [x] Pick the limiter
+  Notes:
+  Assignee: sam
+  - [x] Pick the limiter done:2024-05-28
 
 ## Ready
 - [ ] Update the readme #docs
@@ -79,7 +81,10 @@ Rules of a list file:
 - \`kanso: list\` in the front matter at the very top; keep its other front-matter lines.
 - Sections \`## Backlog\`, \`## Ready\`, \`## Doing\`, \`## Review\`, \`## Done\` set the status; \`[x]\` is done. Items before any section are ready.
 - An item is one \`- [ ] title\` line, then \`!high\`/\`!med\`/\`!low\`, \`#label\`, links, and \`key:value\` for any other value (no spaces in it, e.g. \`due:2024-06-01\`). No address: Todo Kanso adds one on Refresh.
-- Lines indented two spaces under an item are its description; a checkbox indented two spaces is a sub-issue.`
+- Lines indented two spaces under an item are its description; a checkbox indented two spaces is a sub-issue.
+- A line \`Notes:\` under the description starts the item's notes: the lines after it, indented the same.
+- \`done:YYYY-MM-DD\` on a done item is the day it was done, \`created:YYYY-MM-DD\` the day it was made; only when the source has them.
+- Write \`- [ ] \` exactly (not \`- []\`), priorities only as \`!high\`/\`!med\`/\`!low\`, and done as \`[x]\` (not \`@done\`).`
 
 // Mapping rules after the brief's own intro line; each brief says where the to-dos go.
 const MAPPING_RULES = `- Invalid values: \`state: open|todo\` → ready, \`in-progress|wip|started\` → doing, \`blocked|waiting|later|someday\` → backlog, \`closed|done|fixed\` → done.
@@ -113,7 +118,7 @@ const selfCheck = (scope: string[]): string =>
     .map((line, i) => `${i + 1}. ${line}`)
     .join('\n')
 
-const TABLE = 'Then reply with a table: file, title, status, and any item you were unsure of. The user presses Refresh in Todo Kanso to load the files.'
+const TABLE = 'Then reply with a table: file, title, status, and any item you were unsure of. Todo Kanso reads the files within a few seconds.'
 
 /** The self-contained brief an agent follows to make every file in a connected folder parse. */
 export function convertBrief({ repo, folder, project, files }: ConvertInput): string {
