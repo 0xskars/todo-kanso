@@ -28,7 +28,7 @@ import {
 } from '../model'
 import type { FolderSuggestion } from '../folders'
 import { folderOwner, isConnected, projectColors, type Project, type ProjectInfo } from '../projects'
-import { TODO_DIR, type RefreshSummary } from '../todofile'
+import { TODO_DIR, type FolderStatus, type RefreshSummary } from '../todofile'
 import { linkIcon, linkChip } from './links'
 import { esc, renderMarkdown } from './markdown'
 
@@ -561,6 +561,7 @@ export function detailsHtml(todo: Todo, mode: 'panel' | 'board'): string {
       : '<button class="icon-btn close" type="button" data-action="close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>'
   return `<div class="d-nav">${nav}<span id="d-ref" class="d-ref"></span></div>
 <textarea id="d-title" class="d-title" aria-label="Title" maxlength="300" rows="1" spellcheck="false">${esc(todo.title)}</textarea>
+<div id="d-sync" class="d-sync"></div>
 <div id="d-description" class="md-field" data-field="description"></div>
 <section id="d-subs-wrap" class="d-subs"><div id="d-subs"></div><label class="sub-add">${PLUS_ICON}<input id="d-sub-add" class="tag-add" placeholder="Add sub-issue" maxlength="300" autocomplete="off" aria-label="Add a sub-issue" /></label></section>
 <div class="props">
@@ -796,6 +797,59 @@ export function offersBarHtml(offers: readonly Offer[], busy = false): string {
   return `<div class="offers" role="status"><span class="offers-text" title="${esc(title)}">${esc(text)}</span><span class="offers-sep" aria-hidden="true">·</span><button class="link-btn offers-connect" type="button" data-action="offers-connect"${busy ? ' disabled' : ''}>${busy ? 'Connecting…' : 'Connect'}</button><span class="offers-sep" aria-hidden="true">·</span><button class="offers-dismiss" type="button" data-action="offers-dismiss" aria-label="Dismiss" title="Don't offer ${offers.length === 1 ? 'it' : 'these'} again"${busy ? ' disabled' : ''}>×</button></div>`
 }
 
+/** A connected folder's problem, with the project it belongs to. */
+export type ProblemEntry = FolderStatus['problems'][number] & { project: string }
+
+const problemWhere = (p: { file: string; line?: number }): string => (p.line ? `${p.file}:${p.line}` : p.file)
+const isWarning = (p: { level?: 'error' | 'warning' }): boolean => p.level === 'warning'
+
+/** What problems say in a few words: `2 lines not read · 1 file not read · 1 warning`; an error without a line counts its file. */
+function problemCounts(problems: readonly { file: string; level?: 'error' | 'warning'; line?: number }[]): string[] {
+  const errors = problems.filter((p) => !isWarning(p))
+  const lines = errors.filter((p) => p.line).length
+  const files = new Set(errors.filter((p) => !p.line).map((p) => p.file)).size
+  const warnings = problems.length - errors.length
+  return [lines ? `${plural(lines, 'line')} not read` : '', files ? `${plural(files, 'file')} not read` : '', warnings ? plural(warnings, 'warning') : ''].filter(Boolean)
+}
+
+/** One quiet line under the offers bar: `todo-list.md: 2 lines not read · 1 warning · Show`; Show lists `file:line — message` with Open. Nothing without problems. */
+export function problemsBarHtml(problems: readonly ProblemEntry[], open = false): string {
+  if (problems.length === 0) return ''
+  const files = new Set(problems.map((p) => `${p.project.toLowerCase()}\n${p.file}`))
+  const text = `${files.size === 1 ? `${problems[0].file}: ` : ''}${problemCounts(problems).join(' · ')}`
+  const rows = problems.map((p) => `${problemWhere(p)} — ${p.error}`)
+  const toggle = `<button class="link-btn problems-show" type="button" data-action="problems-show" aria-expanded="${open}">${open ? 'Hide' : 'Show'}</button>`
+  const head = `<div class="problems-head"><span class="problems-text" title="${esc(rows.join('\n'))}">${esc(text)}</span><span class="offers-sep" aria-hidden="true">·</span>${toggle}</div>`
+  if (!open) return `<div class="problems" role="status">${head}</div>`
+  const list = problems
+    .map((p) => {
+      const where = problemWhere(p)
+      return `<li class="problem-row${isWarning(p) ? ' is-warning' : ''}"><span class="problem-where" title="${esc(`${p.project}: ${where}`)}">${esc(where)}</span><span class="problem-msg" title="${esc(p.error)}">— ${esc(p.error)}</span><button class="link-btn problem-open" type="button" data-action="problem-open" data-tag="${esc(p.project)}" data-value="${esc(p.file)}">Open</button></li>`
+    })
+    .join('')
+  return `<div class="problems is-open" role="status">${head}<ul class="problem-list">${list}</ul></div>`
+}
+
+/** A small line per problem naming the to-do's address: `Line 12 in todo-list.md: parent WEB-99 not found`. */
+export function detailsProblemHtml(todo: Todo, problems: readonly FolderStatus['problems'][number][]): string {
+  if (!todo.ref) return ''
+  const ref = todo.ref.toUpperCase()
+  return problems
+    .filter((p) => p.ref?.toUpperCase() === ref)
+    .map((p) => {
+      const text = `${p.line ? `Line ${p.line} in ${p.file}` : `In ${p.file}`}: ${p.error}`
+      return `<p class="d-problem${isWarning(p) ? ' is-warning' : ''}" title="${esc(text)}">${esc(text)}</p>`
+    })
+    .join('')
+}
+
+/** The edit the write pass skipped because the file changed: Use mine writes it, Keep file drops it. */
+export function conflictNoticeHtml(id: string, conflict: { file: string } | null): string {
+  if (!conflict) return ''
+  const i = esc(id)
+  return `<div class="d-conflict" role="alert"><span class="conflict-text" title="${esc(conflict.file)}">Changed in the file while you were editing; your edit was not saved.</span><span class="conflict-actions"><button class="link-btn" type="button" data-action="conflict-mine" data-id="${i}">Use mine</button><button class="link-btn" type="button" data-action="conflict-file" data-id="${i}">Keep file</button></span></div>`
+}
+
 /** The Connect page's menus, and the picks that are not a project, repo or folder. */
 export const CONNECT_PROJECT = 'connect-project'
 export const CONNECT_REPO = 'connect-repo'
@@ -908,8 +962,9 @@ export function connectPageHtml(v: ConnectView, nav: string): string {
   const note = v.note ? `<p class="send-note${v.note.error ? ' is-error' : ''}${v.note.leaving ? ' is-leaving' : ''}" role="status">${esc(v.note.text)}</p>` : ''
   const head = `${nav}\n<h1 class="page-title">Connect a folder</h1>\n${lead}`
   if (v.result) {
-    // The block counts what this connect read, like the line above it.
-    const read = v.project ? { ...v.project, sync: { state: 'ok' as const, files: 0, problems: v.result.read.errors, at: 0 } } : null
+    // The block counts what this connect read, like the line above it; read errors are whole files.
+    const problems = v.result.read.errors.map((e) => ({ level: 'error' as const, ...e }))
+    const read = v.project ? { ...v.project, sync: { state: 'ok' as const, files: 0, problems, at: 0 } } : null
     const status = read ? `<div class="connect-status">${projectStatusHtml(read, v.convert, null, false)}</div>` : ''
     return `${head}\n<p class="connect-result" role="status">${esc(connectResultLine(v.result.read, v.result.written))}</p>${status}${note}\n<div class="connect-actions"><button class="start-btn" type="button" data-action="connect-done">Done</button></div>`
   }
@@ -1009,7 +1064,7 @@ export function importLinesHtml(p: ProjectInfo, imp: ImportView | null): string 
   return lines + note
 }
 
-/** A connected project's quiet status: todo.txt files to import, then files to convert (expanding to the list and its two actions), a missing folder, or a closed repo. */
+/** A connected project's quiet status: todo.txt files to import, then its problems (expanding to the list and its two actions), a missing folder, or a closed repo. */
 /** `toggle`: false on the Connect page, whose result line already names the count, so the list shows without its toggle. */
 export function projectStatusHtml(p: ProjectInfo, c: ConvertView | null, imp: ImportView | null = null, toggle = true): string {
   const s = p.sync
@@ -1021,10 +1076,11 @@ export function projectStatusHtml(p: ProjectInfo, c: ConvertView | null, imp: Im
   const imports = importLinesHtml(p, imp)
   if (s.problems.length === 0) return imports
   const open = c?.open ?? false
-  // Files that only need the list marker are counted apart from those to convert.
-  const listable = s.problems.filter((f) => f.tasks).length
-  const convert = s.problems.length - listable
-  const said = [convert ? `${plural(convert, 'file')} need${convert === 1 ? 's' : ''} converting` : '', listable ? `${listable} can be ${listable === 1 ? 'a list' : 'lists'}` : '']
+  // Whole files that could not be read need converting, apart from those that only need the list marker; line problems count as lines.
+  const listable = new Set(s.problems.filter((f) => f.tasks).map((f) => f.file)).size
+  const convert = new Set(s.problems.filter((f) => !f.tasks && !f.line && !isWarning(f)).map((f) => f.file)).size
+  const rest = problemCounts(s.problems.filter((f) => f.line || isWarning(f)))
+  const said = [convert ? `${plural(convert, 'file')} need${convert === 1 ? 's' : ''} converting` : '', ...rest, listable ? `${listable} can be ${listable === 1 ? 'a list' : 'lists'}` : '']
     .filter(Boolean)
     .join(' · ')
   const line = `<button class="link-btn proj-problems" type="button" data-action="project-problems" data-tag="${tag}" aria-expanded="${open}">${said}</button>`
@@ -1033,7 +1089,8 @@ export function projectStatusHtml(p: ProjectInfo, c: ConvertView | null, imp: Im
   const files = s.problems
     .map((f) => {
       const list = f.tasks ? `<button class="link-btn convert-list" type="button" data-action="make-list" data-tag="${tag}" data-value="${esc(f.file)}">Use as list</button>` : ''
-      return `<li class="convert-file"><span class="convert-name" title="${esc(f.file)}">${esc(f.file)}</span><span class="convert-error" title="${esc(f.error)}">${esc(f.error)}</span>${list}</li>`
+      const where = problemWhere(f)
+      return `<li class="convert-file"><span class="convert-name" title="${esc(where)}">${esc(where)}</span><span class="convert-error" title="${esc(f.error)}">${esc(f.error)}</span>${list}</li>`
     })
     .join('')
   const send = menuHtml(

@@ -3848,6 +3848,121 @@ html.dark[data-appearance='auto'] .segmented::before {
   color: var(--text);
 }
 
+/* Lines a connected folder could not read, or read with a warning: one quiet line, Show lists them. */
+.problems {
+  min-width: 0;
+  margin: 2px 0 8px;
+  padding: 0 4px 0 8px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.problems-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.problems-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.problems-head .link-btn {
+  flex: none;
+}
+
+.problem-list {
+  display: grid;
+  gap: 2px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.problem-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.problem-where {
+  flex: 0 1 auto;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--danger);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.problem-row.is-warning .problem-where {
+  color: var(--text-2);
+}
+
+.problem-msg {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.problem-open {
+  flex: none;
+}
+
+/* A to-do's skipped edit and the problems naming its address, under the title. */
+.d-sync {
+  display: grid;
+  gap: 4px;
+  margin: -4px 0 8px;
+  font-size: 12px;
+}
+
+.d-sync:empty {
+  display: none;
+}
+
+.d-problem {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--danger);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.d-problem.is-warning {
+  color: var(--text-3);
+}
+
+.d-conflict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+  color: var(--text-2);
+}
+
+.conflict-text {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.conflict-actions {
+  display: flex;
+  flex: none;
+  gap: 12px;
+}
+
 /* Settings: a text field, e.g. the default folder; it moves under its text when narrow, like the wide segmented control. */
 .setting:has(.setting-input) {
   flex-wrap: wrap;

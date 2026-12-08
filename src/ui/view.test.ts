@@ -44,6 +44,9 @@ import {
   connectRepoItems,
   connectResultLine,
   detailsFileHtml,
+  detailsProblemHtml,
+  conflictNoticeHtml,
+  problemsBarHtml,
   folderHint,
   offersBarHtml,
   parseSuggestions,
@@ -624,7 +627,8 @@ test('manage projects: a row each with its mark, repo or a dash, open count and 
 })
 
 const suggestion = (path: string, files: number, todos: number, convert = 0) => ({ path, files, todos, kanso: 0, convert })
-const sync = (state: 'ok' | 'no-repo' | 'no-folder', problems: { file: string; error: string; tasks?: number }[] = []) => ({ state, files: 9, problems, at: 0 })
+type Problem = { file: string; error: string; level?: 'error' | 'warning'; line?: number; ref?: string; tasks?: number }
+const sync = (state: 'ok' | 'no-repo' | 'no-folder', problems: Problem[] = []) => ({ state, files: 9, problems: problems.map((p) => ({ level: 'error' as const, ...p })), at: 0 })
 
 test('folder hints: what a suggested folder holds', () => {
   assert.equal(folderHint(suggestion('a', 12, 12)), '12 to-dos')
@@ -939,7 +943,7 @@ test('todo.txt import: one line per file with its count and Import; busy while r
   assert.match(busy, /data-value="agent\/todos\/done.txt" disabled>Import</)
   assert.match(projectStatusHtml({ ...base, sync: sync('ok') }, null, { busy: null, note: { text: 'Imported 3 to-dos', error: false, leaving: false } }), /role="status">Imported 3 to-dos</)
   assert.ok(!projectStatusHtml({ ...base, sync: sync('ok') }, null).includes('project-import'), 'hidden without imports')
-  assert.match(projectStatusHtml({ ...web, sync: { ...web.sync, problems: [{ file: 'todo.md', error: 'holds 4 tasks; Todo Kanso reads one to-do per file' }] } }, null), /project-import[^]*proj-problems/)
+  assert.match(projectStatusHtml({ ...web, sync: { ...web.sync, problems: [{ file: 'todo.md', error: 'holds 4 tasks; Todo Kanso reads one to-do per file', level: 'error' as const }] } }, null), /project-import[^]*proj-problems/)
 })
 
 test('offers bar: one quiet line naming the repo or the count and the folder, with Connect and dismiss', () => {
@@ -958,6 +962,80 @@ test('offers bar: one quiet line naming the repo or the count and the folder, wi
   const busy = offersBarHtml([web, api], true)
   assert.match(busy, /data-action="offers-connect" disabled>Connecting…</)
   assert.match(busy, /data-action="offers-dismiss"[^>]* disabled>/)
+})
+
+test('problems bar: lines not read and warnings with Show; hidden without problems', () => {
+  const bad = { project: 'Web', file: 'todo-list.md', level: 'error' as const }
+  const errors = [
+    { ...bad, line: 4, error: 'write `- [ ] ` for a to-do', ref: 'WEB-3' },
+    { ...bad, line: 9, error: 'duplicate address WEB-5', ref: 'WEB-5' }
+  ]
+  const warning = { ...bad, level: 'warning' as const, line: 12, error: 'parent WEB-99 not found', ref: 'WEB-12' }
+  const text = (html: string): string => html.match(/<span class="problems-text"[^>]*>([^<]*)<\/span>/)?.[1] ?? ''
+  assert.equal(problemsBarHtml([]), '', 'nothing to say, no bar')
+  assert.equal(text(problemsBarHtml(errors)), 'todo-list.md: 2 lines not read')
+  assert.equal(text(problemsBarHtml([warning])), 'todo-list.md: 1 warning')
+  assert.equal(text(problemsBarHtml([...errors, warning])), 'todo-list.md: 2 lines not read · 1 warning')
+  assert.equal(text(problemsBarHtml([{ project: 'Web', file: 'plan.md', level: 'error', error: 'title is missing' }, { ...warning, project: 'api' }])), '1 file not read · 1 warning', 'several files: no file name')
+  const closed = problemsBarHtml([...errors, warning])
+  assert.deepEqual(actions(closed), ['problems-show'])
+  assert.match(closed, /aria-expanded="false">Show<\/button>/)
+  assert.ok(!closed.includes('problem-list'), 'the lines wait for Show')
+})
+
+test('problems bar: Show lists file:line — message, each with Open', () => {
+  const html = problemsBarHtml(
+    [
+      { project: 'Web', file: 'todo-list.md', level: 'error', line: 4, error: 'write `- [ ] ` for a to-do' },
+      { project: 'Web', file: 'plan.md', level: 'error', error: 'title is missing' },
+      { project: 'Web', file: 'todo-list.md', level: 'warning', line: 12, error: 'priority is !high, !med or !low' }
+    ],
+    true
+  )
+  assert.match(html, /aria-expanded="true">Hide<\/button>/)
+  const rows = [...html.matchAll(/<li class="problem-row([^"]*)"><span class="problem-where"[^>]*>([^<]+)<\/span><span class="problem-msg"[^>]*>([^<]+)<\/span><button[^>]*data-action="problem-open" data-tag="Web" data-value="([^"]+)">Open<\/button><\/li>/g)].map((m) => [m[1], m[2], m[3], m[4]])
+  assert.deepEqual(rows, [
+    ['', 'todo-list.md:4', '— write `- [ ] ` for a to-do', 'todo-list.md'],
+    ['', 'plan.md', '— title is missing', 'plan.md'],
+    [' is-warning', 'todo-list.md:12', '— priority is !high, !med or !low', 'todo-list.md']
+  ])
+})
+
+test('details: a problem line when a problem names the to-do address', () => {
+  const t = todo({ id: 'a', ref: 'WEB-12' })
+  const problems = [
+    { file: 'todo-list.md', level: 'warning' as const, line: 12, ref: 'WEB-12', error: 'parent WEB-99 not found' },
+    { file: 'todo-list.md', level: 'error' as const, line: 4, ref: 'WEB-3', error: 'write `- [ ] ` for a to-do' },
+    { file: 'todo-list.md', level: 'error' as const, line: 20, error: 'item without a title' }
+  ]
+  assert.equal(detailsProblemHtml(t, problems), '<p class="d-problem is-warning" title="Line 12 in todo-list.md: parent WEB-99 not found">Line 12 in todo-list.md: parent WEB-99 not found</p>')
+  assert.match(detailsProblemHtml(todo({ ref: 'web-3' }), problems), />Line 4 in todo-list\.md: write `- \[ \] ` for a to-do</)
+  assert.equal(detailsProblemHtml(todo({ ref: 'WEB-7' }), problems), '', 'no problem names it')
+  assert.equal(detailsProblemHtml(todo({ ref: '' }), problems), '', 'no address')
+  assert.match(detailsHtml(t, 'panel'), /<\/textarea>\n<div id="d-sync" class="d-sync"><\/div>/)
+})
+
+test('details: a conflict notice with Use mine and Keep file', () => {
+  const html = conflictNoticeHtml('a', { file: 'todo-list.md' })
+  assert.match(html, /<div class="d-conflict" role="alert">/)
+  assert.match(html, />Changed in the file while you were editing; your edit was not saved\.</)
+  assert.match(html, /data-action="conflict-mine" data-id="a">Use mine<\/button>/)
+  assert.match(html, /data-action="conflict-file" data-id="a">Keep file<\/button>/)
+  assert.deepEqual(actions(html), ['conflict-mine', 'conflict-file'])
+  assert.equal(conflictNoticeHtml('a', null), '', 'no conflict, no notice')
+})
+
+test('manage projects: line problems count as lines and warnings, apart from files to convert', () => {
+  const problems = [
+    { file: 'plan.md', error: 'no title' },
+    { file: 'todo-list.md', error: 'write `- [ ] ` for a to-do', line: 4 },
+    { file: 'todo-list.md', error: 'use [x] for done', line: 7, level: 'warning' as const }
+  ]
+  const web = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: 'agent/todos', createdAt: 0, open: 0, total: 0, sync: sync('ok', problems) }
+  assert.match(projectStatusHtml(web, null), />1 file needs converting · 1 line not read · 1 warning<\/button>/)
+  const open = projectStatusHtml(web, { open: true, running: [], active: null, sending: false, copied: null, note: null })
+  const names = [...open.matchAll(/<span class="convert-name"[^>]*>([^<]+)<\/span>/g)].map((m) => m[1])
+  assert.deepEqual(names, ['plan.md', 'todo-list.md:4', 'todo-list.md:7'])
 })
 
 test('settings: the default folder field shows the saved folder, or a placeholder', () => {
