@@ -38,6 +38,7 @@ import {
   type Todo
 } from './model'
 import { makeNote, NOTE_MAX, NOTES_KEY, parseNotes, updateNote, type Note } from './notes'
+import { CONFIG_FILE, decideOffers, declaredFolder, DEFAULT_FOLDER_KEY, DISMISSED_KEY, parseDefaultFolder, parseDismissed, type RepoFolder } from './offers'
 import { findByRef, parseRefState, REFS_KEY, renamePrefix, retirePrefix, withRefs, type RefState } from './refs'
 import {
   checkProjectName,
@@ -423,6 +424,80 @@ export default function activate(orca: OrcaWorkerApi): void {
       return (await infos([updated], await load()))[0]
     })
   )
+
+  // Repo-declared folders: open repos whose `.kanso/config.json`, or the default folder, names a folder that exists are offered for connecting.
+  const loadDefaultFolder = async (): Promise<string | null> => parseDefaultFolder(await orca.storage.get(DEFAULT_FOLDER_KEY))
+  const loadDismissed = async (): Promise<string[]> => parseDismissed(await orca.storage.get(DISMISSED_KEY))
+
+  /** Each open local repo's declared or default folder, once per repo, read from the checkout its folder would sync with. */
+  const repoFolders = async (): Promise<RepoFolder[]> => {
+    const list = await checkouts()
+    const fallback = await loadDefaultFolder()
+    const found: RepoFolder[] = []
+    for (const repo of new Map(list.map((c) => [c.project.toLowerCase(), c.project])).values()) {
+      const place = resolveFolders([{ name: repo, color: 'gray', repo, folder: TODO_DIR, createdAt: 0 }], list).get(repo.toLowerCase())
+      if (!place) continue
+      const root = place.root.replace(/[\\/]+$/, '')
+      const declared = declaredFolder(await readText(`${root}/${CONFIG_FILE}`).catch(() => null), fallback)
+      if (!declared) continue
+      const exists = await listMarkdown(`${root}/${declared.folder}`).then(
+        (names) => names !== null,
+        () => false
+      )
+      found.push({ repo, ...declared, exists })
+    }
+    return found
+  }
+  const offers = async () => decideOffers(await repoFolders(), await loadProjects(), await loadDismissed())
+
+  orca.panels.handle('folders.offers', async () => ({ offers: await offers() }))
+
+  // Connects every offer, or those of `repos`, as projects.connect does: the folder is read, its files are not rewritten; a missing project is created.
+  orca.panels.handle('folders.connectOffers', async (input) => {
+    const { repos } = fields(input)
+    if (repos !== undefined && (!Array.isArray(repos) || repos.some((r) => typeof r !== 'string' || !r.trim()))) {
+      throw invalid('repos must be repo names from folders.offers')
+    }
+    const all = await offers()
+    const names = repos === undefined ? null : new Set((repos as string[]).map((r) => r.trim().toLowerCase()))
+    for (const name of names ?? []) if (!all.some((o) => o.repo.toLowerCase() === name)) throw invalid(`${name} has no folder to connect; see folders.offers`)
+    const connected: ProjectInfo[] = []
+    for (const offer of all.filter((o) => !names || names.has(o.repo.toLowerCase()))) {
+      await serial(async () => {
+        const projects = await loadProjects()
+        if (findProject(projects, offer.project)) return
+        const project: Project = { name: offer.project, color: randomProjectColor(), repo: offer.repo, folder: null, createdAt: Date.now() }
+        await orca.storage.set(PROJECTS_KEY, [...projects, project])
+      })
+      connected.push((await connect({ name: offer.project, repo: offer.repo, folder: offer.folder })).project)
+    }
+    return { connected }
+  })
+
+  orca.panels.handle('folders.dismissOffer', (input) => {
+    const repo = textOf(input, 'repo', 'a repo name from folders.offers')
+    return serial(async () => {
+      const dismissed = await loadDismissed()
+      if (dismissed.some((r) => r.toLowerCase() === repo.toLowerCase())) return { dismissed }
+      const next = [...dismissed, repo]
+      await orca.storage.set(DISMISSED_KEY, next)
+      return { dismissed: next }
+    })
+  })
+
+  // An empty folder clears it.
+  orca.panels.handle('folders.setDefault', (input) => {
+    const { folder } = fields(input)
+    if (folder !== null && typeof folder !== 'string') throw invalid('folder must be a folder inside the repo, such as agent/todos, or null')
+    const cleaned = typeof folder === 'string' && folder.trim() ? cleanFolder(folder) : null
+    if (cleaned !== null && typeof cleaned !== 'string') throw invalid(cleaned.error)
+    return serial(async () => {
+      await orca.storage.set(DEFAULT_FOLDER_KEY, cleaned)
+      return { folder: cleaned }
+    })
+  })
+
+  orca.panels.handle('folders.default', async () => ({ folder: await loadDefaultFolder() }))
 
   /** The to-do an id or address (any case) names. */
   const byIdOrRef = (todos: readonly Todo[], key: string): Todo | undefined =>
