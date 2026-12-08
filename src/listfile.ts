@@ -1,0 +1,462 @@
+// List files, pure side: many to-dos as one checklist file, read into items and patched line by line.
+import { LINKS_MAX, normalizeLink, parseQuickAdd, REF_PATTERN, STATUSES, type Priority, type Status } from './model'
+import { serializeTodo } from './todofile'
+
+/** The front-matter line that makes a file a list. */
+export const LIST_MARKER = 'kanso: list'
+
+/** Whether the file's leading front matter holds the `kanso: list` line. */
+export function isListFile(text: string): boolean {
+  const lines = text.split('\n')
+  if (lines[0]?.trim() !== '---') return false
+  for (let i = 1; i < lines.length; i++) {
+    const l = lines[i].trim()
+    if (l === '---') return false
+    if (/^kanso\s*:\s*list$/i.test(l)) return true
+  }
+  return false
+}
+
+/** One to-do of a list. `extra`: `key: value` lines, like `FileTodo.extra`; `parent`: the parent's address. */
+export type ListTodo = {
+  ref: string
+  title: string
+  status: Status
+  priority: Priority | null
+  tags: string[]
+  links: string[]
+  extra: string
+  description: string
+  parent: string | null
+}
+
+/** `key`: the address, or `new-<n>` for the n-th item without one (1-based, file order); `start`/`end`: its own lines (0-based, end exclusive), sub-issues excluded. */
+export type ListItem = ListTodo & { key: string; depth: 0 | 1; start: number; end: number }
+
+export const listPath = (file: string, key: string): string => `${file}#${key}`
+
+/** `dir/todo-list.md#GEN-2` → its file and key; null for a plain path. */
+export function splitListPath(path: string): { file: string; key: string } | null {
+  const at = path.lastIndexOf('#')
+  const file = path.slice(0, at)
+  const key = path.slice(at + 1)
+  return at > 0 && /\.md$/i.test(file) && (REF_PATTERN.test(key) || /^new-[1-9]\d*$/.test(key)) ? { file, key } : null
+}
+
+export type ListChange =
+  | { kind: 'set'; key: string; todo: ListTodo }
+  | { kind: 'remove'; key: string }
+  | { kind: 'add'; todo: ListTodo }
+  | { kind: 'address'; key: string; ref: string }
+
+const SECTIONS = new Map<string, Status>([
+  ['backlog', 'backlog'],
+  ['later', 'backlog'],
+  ['someday', 'backlog'],
+  ['ready', 'ready'],
+  ['to do', 'ready'],
+  ['todo', 'ready'],
+  ['open', 'ready'],
+  ['next', 'ready'],
+  ['doing', 'doing'],
+  ['in progress', 'doing'],
+  ['wip', 'doing'],
+  ['review', 'review'],
+  ['in review', 'review'],
+  ['done', 'done'],
+  ['closed', 'done'],
+  ['shipped', 'done']
+])
+const SECTION_NAME: Record<Status, string> = { backlog: 'Backlog', ready: 'Ready', doing: 'Doing', review: 'Review', done: 'Done' }
+
+/** The status a `## <name>` line sets, else null. */
+function sectionOf(line: string): Status | null {
+  const name = /^##[ \t]+(.+?)[ \t#:]*\r?$/.exec(line)?.[1]
+  return name ? (SECTIONS.get(name.toLowerCase().replace(/[\s-]+/g, ' ')) ?? null) : null
+}
+
+const blank = (l: string): boolean => l.trim() === ''
+const trimBlock = (s: string): string => s.replace(/^(?:[ \t]*\n)+/, '').trimEnd()
+
+/** Leading whitespace in columns (a tab counts 4). */
+function indentOf(line: string): { width: number; at: number } {
+  let width = 0
+  let at = 0
+  for (; at < line.length; at++) {
+    if (line[at] === ' ') width++
+    else if (line[at] === '\t') width += 4
+    else break
+  }
+  return { width, at }
+}
+
+/** `line` without up to `n` columns of leading whitespace. */
+function dedent(line: string, n: number): string {
+  let width = 0
+  let at = 0
+  while (at < line.length && width < n && (line[at] === ' ' || line[at] === '\t')) width += line[at++] === '\t' ? 4 : 1
+  return line.slice(at)
+}
+
+type Box = { indent: number; done: boolean; text: string }
+
+function checkbox(line: string): Box | null {
+  const { width, at } = indentOf(line)
+  const m = /^[-*] \[([ xX])\](?:[ \t]+(.*))?$/.exec(line.slice(at))
+  return m ? { indent: width, done: m[1] !== ' ', text: (m[2] ?? '').trim() } : null
+}
+
+const STATUS_WORD = /^@(backlog|ready|doing|review)$/i
+const FIELD_WORD = /^([a-z][a-z0-9_-]*):(\S+)$/
+/** Front-matter keys Kanso reads; such `key:value` words stay in the title. */
+const FRONT_KEYS = new Set(['id', 'ref', 'parent', 'title', 'status', 'priority', 'labels', 'links', 'created', 'updated', 'completed'])
+const isField = (key: string, value: string): boolean => !FRONT_KEYS.has(key) && !normalizeLink(value)
+
+/** An item's text after its checkbox: address, tokens and title. */
+function readWords(text: string): Omit<ListTodo, 'status' | 'description'> & { override: Status | null } {
+  const words = text.split(/\s+/).filter(Boolean)
+  const ref = words.length && REF_PATTERN.test(words[0]) ? (words.shift() as string) : ''
+  const title: string[] = []
+  const tags: string[] = []
+  const links: string[] = []
+  const extra: string[] = []
+  let priority: Priority | null = null
+  let parent: string | null = null
+  let override: Status | null = null
+  for (const word of words) {
+    const quick = parseQuickAdd(word)
+    const field = FIELD_WORD.exec(word)
+    const state = STATUS_WORD.exec(word)?.[1]
+    if (quick.links.length) {
+      if (!links.includes(quick.links[0]) && links.length < LINKS_MAX) links.push(quick.links[0])
+    } else if (field && isField(field[1], field[2])) extra.push(`${field[1]}: ${field[2]}`)
+    else if (state) override = state.toLowerCase() as Status
+    else if (quick.tags.length) {
+      if (!tags.includes(quick.tags[0])) tags.push(quick.tags[0])
+    } else if (quick.parent) parent = quick.parent
+    else if (quick.priority) priority = quick.priority
+    else title.push(word)
+  }
+  return { ref, title: title.join(' '), priority, tags, links, extra: extra.join('\n'), parent, override }
+}
+
+/** An item and its raw lines; `implicit`: its status comes from its section (no `[x]`, no `@status`). */
+type Node = { item: ListItem; lines: string[]; implicit: boolean; valid: boolean }
+/** A top-level item, then its sub-issues and the other indented lines among them. */
+type Group = { top: Node; rest: (string | Node)[] }
+type Part = string | Group
+type Doc = { head: string[]; parts: Part[]; trailing: boolean; cr: string; nodes: Node[]; errors: { line: number; error: string }[] }
+
+function read(text: string): Doc {
+  const trailing = text.endsWith('\n')
+  const raw = text.split('\n')
+  if (trailing) raw.pop()
+  const lines = raw.map((l) => l.replace(/\r$/, ''))
+  const close = lines[0]?.trim() === '---' ? lines.findIndex((l, i) => i > 0 && l.trim() === '---') : -1
+  const doc: Doc = { head: raw.slice(0, close + 1), parts: [], trailing, cr: text.includes('\r\n') ? '\r' : '', nodes: [], errors: [] }
+  const make = (start: number, end: number, box: Box, depth: 0 | 1, section: Status, parent: string | null): Node => {
+    const { override, ...words } = readWords(box.text)
+    const description = trimBlock(
+      lines
+        .slice(start + 1, end)
+        .map((l) => (blank(l) ? '' : dedent(l, depth ? 4 : 2)))
+        .join('\n')
+    )
+    const item: ListItem = {
+      ...words,
+      status: box.done ? 'done' : (override ?? section),
+      description,
+      parent: depth ? parent : words.parent,
+      key: '',
+      depth,
+      start,
+      end
+    }
+    const node: Node = { item, lines: raw.slice(start, end), implicit: !box.done && !override, valid: true }
+    doc.nodes.push(node)
+    return node
+  }
+  let section: Status = 'ready'
+  let i = close + 1
+  while (i < lines.length) {
+    const box = checkbox(lines[i])
+    if (!box || box.indent > 0) {
+      section = sectionOf(lines[i]) ?? section
+      doc.parts.push(raw[i++])
+      continue
+    }
+    // Indented lines up to the next unindented one: the item's description, then sub-issues with theirs.
+    let topEnd = i + 1
+    let end = i + 1
+    let owner: 'top' | 'sub' | null = 'top'
+    const subs: { start: number; end: number; box: Box }[] = []
+    for (let j = i + 1; j < lines.length; j++) {
+      if (blank(lines[j])) continue
+      const { width } = indentOf(lines[j])
+      if (width < 2) break
+      const b = checkbox(lines[j])
+      const cur = subs.length ? subs[subs.length - 1] : null
+      if (b && b.indent <= 4 && !(owner === 'sub' && cur && b.indent > cur.indent)) {
+        subs.push({ start: j, end: j + 1, box: b })
+        owner = 'sub'
+      } else if (owner === 'top') topEnd = j + 1
+      else if (owner === 'sub' && cur && (width >= 4 || b)) cur.end = j + 1
+      else owner = null
+      end = j + 1
+    }
+    const top = make(i, topEnd, box, 0, section, null)
+    const rest: (string | Node)[] = []
+    let at = topEnd
+    for (const sub of subs) {
+      while (at < sub.start) rest.push(raw[at++])
+      rest.push(make(sub.start, sub.end, sub.box, 1, section, top.item.ref || null))
+      at = sub.end
+    }
+    while (at < end) rest.push(raw[at++])
+    doc.parts.push({ top, rest })
+    i = end
+  }
+  const seen = new Set<string>()
+  let fresh = 0
+  for (const node of doc.nodes) {
+    const { item } = node
+    const error = !item.title ? 'the item has no title' : item.ref && seen.has(item.ref) ? `${item.ref} is listed twice` : null
+    if (error) {
+      node.valid = false
+      doc.errors.push({ line: item.start + 1, error })
+      continue
+    }
+    if (item.ref) seen.add(item.ref)
+    item.key = item.ref || `new-${++fresh}`
+  }
+  return doc
+}
+
+/** The file's items in file order, and lines that are not valid items (`line` 1-based). */
+export function parseList(text: string): { items: ListItem[]; errors: { line: number; error: string }[] } {
+  const doc = read(text)
+  return { items: doc.nodes.filter((n) => n.valid).map((n) => n.item), errors: doc.errors }
+}
+
+/** The item as a single to-do file that `parseTodoFile` reads back: front matter and description, no id or dates. */
+export function listItemFile(item: ListTodo): string {
+  const text = serializeTodo({
+    id: '',
+    ref: item.ref,
+    parent: item.parent,
+    title: item.title,
+    status: item.status,
+    priority: item.priority,
+    tags: item.tags,
+    links: item.links,
+    description: item.description,
+    notes: '',
+    createdAt: 0,
+    updatedAt: 0,
+    doneAt: null,
+    ...(item.extra ? { extra: item.extra } : {})
+  })
+  const close = text.indexOf('\n---\n')
+  const front = text
+    .slice(0, close)
+    .split('\n')
+    .filter((l) => !/^(id: ""|created:|updated:|completed:)$/.test(l))
+  return `${front.join('\n')}${text.slice(close)}`
+}
+
+/** FNV-1a, as `fileHash`. */
+function hash(text: string): string {
+  let h = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0
+  return h.toString(16).padStart(8, '0')
+}
+
+/** Hash of the item's own lines, null when absent: tells whether it changed outside since last read. */
+export function itemHash(text: string, key: string): string | null {
+  const node = read(text).nodes.find((n) => n.valid && n.item.key === key)
+  return node ? hash(node.lines.join('\n')) : null
+}
+
+const shortLink = (url: string): string => url.replace(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/issues\/(\d+)$/, '$1/$2#$3')
+
+/** `extra` lines that fit in one word as `key:value`. */
+const fieldWords = (extra: string): string[] =>
+  extra.split('\n').flatMap((l) => {
+    const m = /^([a-z][a-z0-9_-]*):[ \t]*(\S+)[ \t]*$/.exec(l)
+    return m && isField(m[1], m[2]) ? [`${m[1]}:${m[2]}`] : []
+  })
+
+/** The item's lines in a section with status `section`; a sub-issue's section is its parent's. */
+function itemLines(todo: ListTodo, depth: 0 | 1, section: Status, cr: string): string[] {
+  const done = todo.status === 'done'
+  const words = [
+    todo.ref,
+    todo.title,
+    todo.priority ? `!${todo.priority}` : '',
+    ...todo.tags.map((t) => `#${t}`),
+    ...todo.links.map(shortLink),
+    depth === 0 && todo.parent ? `^${todo.parent}` : '',
+    !done && todo.status !== section ? `@${todo.status}` : '',
+    ...fieldWords(todo.extra)
+  ].filter(Boolean)
+  const description = trimBlock(todo.description.replace(/\r\n?/g, '\n'))
+  const pad = depth ? '    ' : '  '
+  const body = description ? description.split('\n').map((l) => (blank(l) ? '' : pad + (l === '---' ? '***' : l))) : []
+  return [`${depth ? '  ' : ''}- [${done ? 'x' : ' '}] ${words.join(' ')}`, ...body].map((l) => l + cr)
+}
+
+const fields = (t: ListTodo): ListTodo => ({
+  ref: t.ref,
+  title: t.title,
+  status: t.status,
+  priority: t.priority,
+  tags: t.tags,
+  links: t.links,
+  extra: t.extra,
+  description: t.description,
+  parent: t.parent
+})
+
+const isBlankPart = (p: Part | undefined): boolean => typeof p === 'string' && blank(p)
+
+/** The status of the section `parts[index]` sits in. */
+function sectionAt(parts: readonly Part[], index: number): Status {
+  for (let p = index - 1; p >= 0; p--) {
+    const part = parts[p]
+    const status = typeof part === 'string' ? sectionOf(part) : null
+    if (status) return status
+  }
+  return 'ready'
+}
+
+/** Takes out `parts[index]`, and a blank line it leaves doubled. */
+function cut(parts: Part[], index: number): void {
+  parts.splice(index, 1)
+  if (isBlankPart(parts[index - 1]) && (index === parts.length || isBlankPart(parts[index]))) parts.splice(index - 1, 1)
+}
+
+/** Puts `group` at the end of its status section, creating the section in canonical order when missing. */
+function place(doc: Doc, group: Group, status: Status): void {
+  const { parts, cr } = doc
+  const heads = parts.flatMap((p, i) => {
+    const s = typeof p === 'string' ? sectionOf(p) : null
+    return s ? [{ i, s }] : []
+  })
+  const lastGroup = (from: number, to: number): number => {
+    for (let p = to - 1; p >= from; p--) if (typeof parts[p] !== 'string') return p
+    return -1
+  }
+  const own = heads.findIndex((h) => h.s === status)
+  if (own !== -1) {
+    const h = heads[own].i
+    const last = lastGroup(h + 1, heads[own + 1]?.i ?? parts.length)
+    if (last !== -1) return void parts.splice(last + 1, 0, group)
+    let at = h + 1
+    if (isBlankPart(parts[at])) at++
+    else parts.splice(at++, 0, cr)
+    parts.splice(at, 0, group)
+    if (at + 1 < parts.length && !isBlankPart(parts[at + 1])) parts.splice(at + 1, 0, cr)
+    return
+  }
+  // Items before any section are Ready.
+  if (status === 'ready') {
+    const last = lastGroup(0, heads[0]?.i ?? parts.length)
+    if (last !== -1) return void parts.splice(last + 1, 0, group)
+  }
+  const name = `## ${SECTION_NAME[status]}${cr}`
+  const next = heads.find((h) => STATUSES.indexOf(h.s) > STATUSES.indexOf(status))
+  if (next) return void parts.splice(next.i, 0, name, cr, group, cr)
+  const tail = parts.length ? parts[parts.length - 1] : doc.head[doc.head.length - 1]
+  if (tail !== undefined && !isBlankPart(tail)) parts.push(cr)
+  parts.push(name, cr, group)
+}
+
+function find(doc: Doc, key: string): { index: number; group: Group; node: Node } | null {
+  for (const [index, part] of doc.parts.entries()) {
+    if (typeof part === 'string') continue
+    for (const node of [part.top, ...part.rest]) {
+      if (typeof node !== 'string' && node.valid && key && (node.item.key === key || node.item.ref === key)) return { index, group: part, node }
+    }
+  }
+  return null
+}
+
+const newNode = (todo: ListTodo, depth: 0 | 1, section: Status, cr: string): Node => ({
+  item: { ...fields(todo), key: todo.ref, depth, start: -1, end: -1 },
+  lines: itemLines(todo, depth, section, cr),
+  implicit: todo.status !== 'done' && todo.status === section,
+  valid: true
+})
+
+function apply(doc: Doc, change: ListChange): void {
+  const { parts, cr } = doc
+  if (change.kind === 'add') {
+    const { todo } = change
+    const parent = todo.parent ? parts.findIndex((p) => typeof p !== 'string' && p.top.valid && p.top.item.ref === todo.parent) : -1
+    if (parent === -1) return place(doc, { top: newNode(todo, 0, todo.status, cr), rest: [] }, todo.status)
+    ;(parts[parent] as Group).rest.push(newNode(todo, 1, sectionAt(parts, parent), cr))
+    return
+  }
+  const found = find(doc, change.key)
+  if (!found) return
+  const { index, group, node } = found
+  const nested = node !== group.top
+  if (change.kind === 'address') {
+    if (node.item.ref) return
+    const line = node.lines[0]
+    const at = /^\s*[-*] \[[ xX]\][ \t]+/.exec(line)?.[0].length ?? line.length
+    node.lines[0] = `${line.slice(0, at)}${change.ref} ${line.slice(at)}`
+    node.item = { ...node.item, ref: change.ref }
+    return
+  }
+  if (change.kind === 'remove') {
+    if (nested) {
+      group.rest.splice(group.rest.indexOf(node), 1)
+      const { rest } = group
+      while (typeof rest[rest.length - 1] === 'string' && blank(rest[rest.length - 1] as string)) rest.pop()
+      return
+    }
+    cut(parts, index)
+    // Its sub-issues become top-level items in their own sections.
+    for (const sub of group.rest) {
+      if (typeof sub === 'string') continue
+      const todo = { ...fields(sub.item), parent: null }
+      const top: Node = { item: { ...sub.item, parent: null, depth: 0 }, lines: itemLines(todo, 0, todo.status, cr), implicit: todo.status !== 'done', valid: true }
+      place(doc, { top, rest: [] }, todo.status)
+    }
+    return
+  }
+  const { todo } = change
+  if (nested) {
+    const section = sectionAt(parts, index)
+    node.lines = itemLines(todo, 1, section, cr)
+    node.implicit = todo.status !== 'done' && todo.status === section
+    node.item = { ...node.item, ...fields(todo), parent: node.item.parent }
+    return
+  }
+  const from = sectionAt(parts, index)
+  if (todo.status === node.item.status) node.lines = itemLines(todo, 0, from, cr)
+  else {
+    cut(parts, index)
+    node.lines = itemLines(todo, 0, todo.status, cr)
+    // Sub-issues that took the old section's status keep it.
+    if (from !== todo.status) {
+      for (const sub of group.rest) {
+        if (typeof sub === 'string' || !sub.implicit) continue
+        sub.lines[0] = `${sub.lines[0].replace(/\r$/, '')} @${sub.item.status}${cr}`
+        sub.implicit = false
+      }
+    }
+    place(doc, group, todo.status)
+  }
+  node.item = { ...node.item, ...fields(todo) }
+}
+
+/** Applies `changes` in order; lines no change names stay byte for byte. */
+export function patchList(text: string, changes: readonly ListChange[]): string {
+  if (!changes.length) return text
+  const doc = read(text)
+  for (const change of changes) apply(doc, change)
+  const lines = doc.parts.flatMap((p) => (typeof p === 'string' ? [p] : [...p.top.lines, ...p.rest.flatMap((r) => (typeof r === 'string' ? [r] : r.lines))]))
+  return [...doc.head, ...lines].join('\n') + (doc.trailing ? '\n' : '')
+}
