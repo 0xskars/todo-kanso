@@ -15,10 +15,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
-- **Connect a folder** asks for the repo first, then the folder, then the project; the project defaults to the one linked to that repo, or a new one named after it. `projects.folders` takes `repo` alone.
-- A file's `status` accepts the same words as `state` (open, closed, in-progress, …).
 - A file holding several tasks says how to read it as a list: `holds N tasks; add "kanso: list" to its front matter to read it as a list, or split it into files`.
 - The conversion brief makes a checklist a list file in place and splits only other files; the setup brief writes small tasks into `todo-list.md` and bigger ones as their own files.
+
+## [0.4.2] - 2026-12-08
+
+### Changed
+
+- **Connect a folder** asks for the repo first, then the folder, then the project; the project defaults to the one linked to that repo, or a new one named after it. `projects.folders` takes `repo` alone.
+- A file's `status` accepts the same words as `state` (open, closed, in-progress, …).
 
 ### Fixed
 
