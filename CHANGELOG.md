@@ -4,10 +4,21 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- **List files**: a `.md` file whose front matter has `kanso: list` holds many to-dos, one checkbox line each. Sections set the status, `[x]` is done, quick-add tokens set priority, labels, links and parent, `key:value` keeps other fields, indented lines are the description and indented checkboxes are sub-issues. Editing a to-do rewrites only its own lines; new to-dos go to the end of their section, or to the folder's list file when it has one.
+- **Move to its own file** under **File** in a list item's details writes it to `<ADDRESS>.md` with the same fields. Request: `todos.moveToFile`.
+- **Use as list** on a file reported as holding several tasks adds the `kanso: list` marker and reads it as a list file. Request: `projects.makeList`.
+- **Repo-declared folders**: a committed `.kanso/config.json` (`{ "todos": "agent/todos" }`) names a repo's to-do folder; open repos that have it and no connected project are offered in a bar at the top of the list, with **Connect** and dismiss. Requests: `folders.offers`, `folders.connectOffers`, `folders.dismissOffer`.
+- Settings › **Default folder**: repos with this folder and no config file are offered too. Requests: `folders.default`, `folders.setDefault`.
+- Guide: a **List files** section; the instructions for agents explain adding and updating a line in a list file.
+
 ### Changed
 
 - **Connect a folder** asks for the repo first, then the folder, then the project; the project defaults to the one linked to that repo, or a new one named after it. `projects.folders` takes `repo` alone.
 - A file's `status` accepts the same words as `state` (open, closed, in-progress, …).
+- A file holding several tasks says how to read it as a list: `holds N tasks; add "kanso: list" to its front matter to read it as a list, or split it into files`.
+- The conversion brief makes a checklist a list file in place and splits only other files; the setup brief writes small tasks into `todo-list.md` and bigger ones as their own files.
 
 ### Fixed
 

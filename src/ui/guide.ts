@@ -3,6 +3,22 @@ import { esc } from './html'
 import { inline } from './markdown'
 import { BOARD_ICON, COPY, copyButton, EXPAND_ICON, type Copied } from './view'
 
+/** A list file, as the Guide and the agent instructions show it. */
+export const LIST_EXAMPLE = [
+  '---',
+  'kanso: list',
+  '---',
+  '',
+  '## Doing',
+  '- [ ] GEN-2 Ship dark mode !high #ui acme/web#42 due:2026-12-20',
+  '  Follow the Orca theme in every view.',
+  '  - [x] GEN-5 Theme tokens #ui',
+  '  - [ ] GEN-7 Details drawer !med @review',
+  '',
+  '## Ready',
+  '- [ ] GEN-9 Rotate the GitHub token !high #security'
+]
+
 /** Ready to paste into AGENTS.md, CLAUDE.md or a prompt; true for installed plugins (see model.ts handoffText, todofile.ts). */
 export const AGENT_BRIEF = `## Todo Kanso
 
@@ -25,6 +41,19 @@ In a project connected to a folder, each to-do is also a \`.md\` file in that fo
 title: What needs doing
 ---
 \`\`\`
+
+A folder may also hold list files: \`.md\` files whose front matter has \`kanso: list\`. Each checkbox line is a to-do:
+
+\`\`\`md
+${LIST_EXAMPLE.join('\n')}
+\`\`\`
+
+- The \`## Backlog\`, \`## Ready\`, \`## Doing\`, \`## Review\` or \`## Done\` section above a line is its status; \`[x]\` is done.
+- A line is \`- [ ] <ADDRESS> <title>\`, then any of \`!high\` \`!med\` \`!low\`, \`#label\`, links and \`key:value\` fields.
+- Lines indented two spaces under it are its description; an indented checkbox is a sub-issue.
+- To add a to-do, add one line at the end of its section, without an address; Todo Kanso gives it one.
+- To update a to-do, change only its own lines. Keep every address as written; never renumber or reuse one.
+- When you finish one, move its lines under \`## Review\`; for a sub-issue, add \`@review\`.
 
 The user presses Refresh in Todo Kanso to load file changes.
 
@@ -49,7 +78,7 @@ export const GUIDE_SECTIONS: readonly Section[] = [
       '**Priority** shows one level at a time; the bar on top is your progress by status.',
       'Click a to-do for its details: description, checklists, labels, links and agents.',
       'Sub-issues split a to-do one level deep; `^WEB-12` in quick add files one under WEB-12.',
-      'A project can keep its to-dos as files in its repo; see To-dos as files.'
+      'A project can keep its to-dos in its repo, one per file or many in a list file; see To-dos as files.'
     ]
   },
   {
@@ -89,7 +118,7 @@ export const GUIDE_SECTIONS: readonly Section[] = [
       'Status follows the agent: working → In progress, done → In review.',
       'An agent running in Orca can also claim a to-do itself, through the CLI on development loads.',
       'In a project connected to a folder, the hand-off names the to-do’s file. Files Todo Kanso cannot read show under the project in Manage projects; **Send to agent** or **Copy brief** has an agent convert them.',
-      'A todo.txt in the folder or at the repo root shows there too; **Import** writes one file per task and leaves the original. Once an agent splits a list file, the original stays: list its name in `.kansoignore` and Todo Kanso stops reading it.',
+      'A todo.txt in the folder or at the repo root shows there too; **Import** writes one file per task and leaves the original. Once an agent splits a file with many tasks, the original stays: list its name in `.kansoignore` and Todo Kanso stops reading it.',
       'Split a large to-do into sub-issues and hand each to its own agent; each hand-off names its parent.'
     ]
   },
@@ -100,11 +129,26 @@ export const GUIDE_SECTIONS: readonly Section[] = [
     code: ['---', 'title: Fix login on Safari', 'status: ready', 'priority: high', '---', 'Done when Safari logs in.'],
     items: [
       'The lines between the `---` marks are the front matter: short `key: value` settings. Only `title` is needed; the text below is the description.',
-      'To connect, click the folder button in the header, or **Connect folder** in Settings › Projects. Pick the project, its repo and a folder.',
+      'To connect, click the folder button in the header, or **Connect folder** in Settings › Projects. Pick the repo, a folder and the project.',
       'Todo Kanso suggests folders that hold files with front matter, or are named like todos or tasks, plus `.kanso/todos` as a new one.',
-      'A list file with many tasks shows to convert. Once an agent splits it, list its name in `.kansoignore` and Todo Kanso stops reading it.',
+      'A repo can name its folder in a committed `.kanso/config.json`: `{ "todos": "agent/todos" }`. Open repos with it, or with the **Default folder** from Settings, are offered for connecting at the top of the list.',
+      'A file with several tasks shows to convert. **Use as list** reads it as a list file; or an agent splits it, and listing the original in `.kansoignore` stops Todo Kanso reading it.',
       'A todo.txt shows under the project too; **Import** writes one file per task and leaves the original.',
-      '**Let an agent set it up** has an agent find your existing lists and turn them into files. The details of each to-do show its file under **File**, with **Open**.'
+      '**Let an agent set it up** has an agent find your existing lists and move them into the folder. The details of each to-do show its file under **File**, with **Open**.'
+    ]
+  },
+  {
+    id: 'lists',
+    title: 'List files',
+    lead: 'Many small to-dos can share one file. Add `kanso: list` to its front matter and each checkbox line is a to-do:',
+    code: LIST_EXAMPLE,
+    items: [
+      'Sections set the status: `## Backlog`, `## Ready`, `## Doing`, `## Review`, `## Done`. `[x]` is done; other headings and text stay as they are.',
+      'On a line, after the address and title: `!high` `!med` `!low` priority · `#label` · links · `@review` status · `key:value` kept as written.',
+      'Indented lines are the description; an indented checkbox is a sub-issue.',
+      'Editing a to-do rewrites only its lines; a new one goes to the end of its section. Notes, dates and agents stay in Todo Kanso.',
+      'When a to-do outgrows its line, **Move to its own file** under **File** in its details.',
+      'Prefer separate files for work agents do in parallel: two branches adding to one section conflict when merged.'
     ]
   },
   {
