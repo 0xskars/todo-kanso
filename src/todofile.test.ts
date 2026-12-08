@@ -3,6 +3,7 @@ import { listPath } from './listfile'
 import type { Todo } from './model'
 import type { Project } from './projects'
 import {
+  applyMine,
   dropSynced,
   fileHash,
   ignoreList,
@@ -10,6 +11,7 @@ import {
   migrateToFolders,
   markList,
   mergeFiles,
+  parseConflicts,
   parseFolderStatuses,
   parseSynced,
   parseTodoFile,
@@ -22,6 +24,7 @@ import {
   serializeTodo,
   shouldWrite,
   todoPath,
+  writeRefusal,
   type FileTodo,
   type Folders
 } from './todofile'
@@ -348,13 +351,36 @@ test('files Kanso did not write keep their bytes until their to-do changes in Ka
   assert.deepEqual(parseSynced(read.synced), read.synced)
 })
 
-test('folder statuses read back: known states only, problems kept, keys lower-case', () => {
+test('folder statuses read back: known states only, problems kept with their level, keys lower-case', () => {
   const read = parseFolderStatuses({
-    Web: { state: 'ok', files: 3, problems: [{ file: 'a.md', error: 'title is missing' }, { file: 1 }], at: 5 },
+    Web: {
+      state: 'ok',
+      files: 3,
+      problems: [
+        { file: 'a.md', error: 'title is missing' },
+        { file: 1 },
+        { file: 'todo-list.md', error: 'write `- [ ] `', level: 'error', line: 12, ref: 'WEB-3' },
+        { file: 'todo-list.md', error: 'priority is !high, !med or !low', level: 'warning', line: 0, ref: '' },
+        { file: 'b.md', error: 'odd', level: 'loud', line: '4' }
+      ],
+      at: 5
+    },
     api: { state: 'weird' },
     docs: 'junk'
   })
-  assert.deepEqual(read, { web: { state: 'ok', files: 3, problems: [{ file: 'a.md', error: 'title is missing' }], at: 5 } })
+  assert.deepEqual(read, {
+    web: {
+      state: 'ok',
+      files: 3,
+      problems: [
+        { file: 'a.md', error: 'title is missing', level: 'error' },
+        { file: 'todo-list.md', error: 'write `- [ ] `', level: 'error', line: 12, ref: 'WEB-3' },
+        { file: 'todo-list.md', error: 'priority is !high, !med or !low', level: 'warning' },
+        { file: 'b.md', error: 'odd', level: 'error' }
+      ],
+      at: 5
+    }
+  })
   assert.deepEqual(parseFolderStatuses([]), {})
 })
 
@@ -499,7 +525,7 @@ test('a file holding tasks is reported with their count, and the count survives 
   const stored = parseFolderStatuses({
     web: { state: 'ok', files: 0, at: 1, problems: [{ file: 'TODO.md', error: msg(3), tasks: 3 }, { file: 'b.md', error: 'bad', tasks: 'many' }] }
   })
-  assert.deepEqual(stored.web.problems, [{ file: 'TODO.md', error: msg(3), tasks: 3 }, { file: 'b.md', error: 'bad' }])
+  assert.deepEqual(stored.web.problems, [{ file: 'TODO.md', error: msg(3), level: 'error', tasks: 3 }, { file: 'b.md', error: 'bad', level: 'error' }])
 })
 
 test('list files: opting in keeps the rest of the file, and new to-dos go to todo-list.md, else the first by name', () => {
@@ -520,7 +546,7 @@ test('list files: opting in keeps the rest of the file, and new to-dos go to tod
   assert.deepEqual(plan.write.map((w) => [w.path, w.text === '']), [['/repo/web/todos/WEB-1.md', false], [listPath(file, 'WEB-2'), true]])
 })
 
-test('list items: the list wins where it changed, keeps notes and dates, and an item without a record finds its to-do by address', () => {
+test('list items: the list wins where it changed, notes and dates included, and an item without a record finds its to-do by address', () => {
   const dir = '/repo/web/todos'
   const file = `${dir}/todo-list.md`
   const item = (title: string): string => `---\nref: WEB-1\ntitle: ${title}\nstatus: ready\n---\n`
@@ -534,8 +560,20 @@ test('list items: the list wins where it changed, keeps notes and dates, and an 
   )
   const again = mergeFiles(first.todos, [{ ...at, text: item('Fix login on Safari') }], [dir], first.synced, T0 + 20, () => 'new')
   assert.equal(again.summary.updated, 0)
-  // Notes and dates are not in a list: changing them writes nothing.
-  assert.deepEqual(planWrites([{ ...again.todos[0], notes: 'more', updatedAt: T0 + 30 }], folders, again.synced, new Set()).write, [])
+  // Kanso's notes go into the list, and a notes-only change is a change; the completion time within its day is not.
+  assert.deepEqual(planWrites(again.todos, folders, again.synced, new Set()).write.map((w) => w.path), [at.path])
+  const withNotes = mergeFiles(again.todos, [{ ...at, text: `${item('Fix login on Safari')}\n## Notes\n\nfrom Kanso\n` }], [dir], again.synced, T0 + 25, () => 'new')
+  assert.equal(withNotes.summary.updated, 0)
+  assert.deepEqual(planWrites(withNotes.todos, folders, withNotes.synced, new Set()).write, [])
+  assert.deepEqual(planWrites([{ ...withNotes.todos[0], notes: 'more', updatedAt: T0 + 30 }], folders, withNotes.synced, new Set()).write.map((w) => w.path), [at.path])
+  const done = { ...withNotes.todos[0], status: 'done' as const, doneAt: Date.parse('2026-12-01T15:30:00.000Z') }
+  const doneText = `---\nref: WEB-1\ntitle: Fix login on Safari\nstatus: done\ncompleted: 2026-12-01\n---\n\n## Notes\n\nfrom Kanso\n`
+  const doneRead = mergeFiles([done], [{ ...at, text: doneText }], [dir], withNotes.synced, T0 + 35, () => 'new')
+  assert.equal(doneRead.todos[0].doneAt, done.doneAt, 'the same day keeps the exact time')
+  assert.deepEqual(planWrites(doneRead.todos, folders, doneRead.synced, new Set()).write, [])
+  const redated = mergeFiles(doneRead.todos, [{ ...at, text: doneText.replace('2026-12-01', '2026-11-30') }], [dir], doneRead.synced, T0 + 40, () => 'new')
+  assert.equal(redated.todos[0].doneAt, Date.parse('2026-11-30'))
+  assert.equal(redated.todos[0].notes, 'from Kanso')
   const edited = planWrites([{ ...again.todos[0], title: 'Kanso title' }], folders, again.synced, new Set()).write
   assert.deepEqual(edited.map((w) => [w.path, w.text]), [[at.path, '']])
 
@@ -551,4 +589,52 @@ test('list items: the list wins where it changed, keeps notes and dates, and an 
   assert.deepEqual(mergeFiles([], [orphan], [dir], {}, T0, () => 'c').summary.errors, [
     { file, error: 'WEB-2: parent WEB-99: no to-do has that address' }
   ])
+})
+
+test('a protected list item stays with its record while its line does not read, and goes once the line is gone', () => {
+  const dir = '/repo/web/todos'
+  const path = listPath(`${dir}/todo-list.md`, 'WEB-1')
+  const read = mergeFiles([], [{ path, project: 'web', text: '---\nref: WEB-1\ntitle: Fix login\nstatus: ready\n---\n' }], [dir], {}, T0, () => 'a1')
+  assert.equal(read.todos.length, 1)
+  // Its line became `- [] WEB-1 Fix login`: not read, its address on an error line.
+  const kept = mergeFiles(read.todos, [], [dir], read.synced, T0 + 10, () => 'x', new Set(), new Set(), new Set([path]))
+  assert.equal(kept.summary.removed, 0)
+  assert.deepEqual(kept.todos, read.todos)
+  assert.deepEqual(kept.synced, read.synced)
+  const gone = mergeFiles(kept.todos, [], [dir], kept.synced, T0 + 20, () => 'x')
+  assert.equal(gone.summary.removed, 1)
+  assert.deepEqual(gone.todos, [])
+  assert.deepEqual(gone.synced, {})
+})
+
+test('conflicts read back with the edit that was not written; malformed ones are dropped', () => {
+  const mine = { ...fileFields(todo({ id: 'a1', title: 'Mine', status: 'done', doneAt: T0 + 5 })), parent: 'WEB-9', extra: 'owner: sam' }
+  const read = parseConflicts({
+    a1: { file: '/repo/web/todos/todo-list.md#WEB-1', mine, at: T0 },
+    b2: { file: '/repo/web/todos/WEB-2.md', mine: { title: 'no id' }, at: T0 },
+    c3: { file: '', mine, at: T0 },
+    d4: { file: 'x.md', mine, at: 'later' }
+  })
+  assert.deepEqual(read, { a1: { file: '/repo/web/todos/todo-list.md#WEB-1', mine, at: T0 } })
+  assert.deepEqual(parseConflicts(null), {})
+  assert.deepEqual(parseConflicts([]), {})
+})
+
+test('applyMine takes the edit’s fields and keeps address, parent, place and sessions', () => {
+  const local = todo({ id: 'a1', ref: 'WEB-1', title: 'File title', parentId: 'p', order: 3, notes: 'file notes' })
+  const mine = fileFields(todo({ id: 'a1', ref: 'WEB-7', title: 'Mine', status: 'done', priority: 'high', tags: ['ui'], notes: 'my notes', doneAt: T0 + 5 }))
+  const applied = applyMine(local, mine, T0 + 100)
+  assert.deepEqual(applied, { ...local, title: 'Mine', status: 'done', priority: 'high', tags: ['ui'], notes: 'my notes', doneAt: T0 + 5, updatedAt: T0 + 100 })
+  assert.equal(applyMine(local, { ...mine, doneAt: null }, T0 + 100).doneAt, T0 + 100, 'done without a date is done now')
+  assert.equal(applyMine({ ...local, status: 'done', doneAt: T0 }, { ...mine, status: 'ready', doneAt: null }, T0 + 100).doneAt, null)
+})
+
+test('writeRefusal tells a changed file from one that does not parse or holds another to-do', () => {
+  const a = fileFields(todo({ id: 'a', title: 'Mine', updatedAt: T0 + 10 }))
+  const rec = { id: 'a', hash: fileHash(fileFields(todo({ id: 'a' }))), project: 'web' }
+  assert.equal(writeRefusal(null, a, undefined), null)
+  assert.equal(writeRefusal(serializeTodo(todo({ id: 'a' })), a, rec), null)
+  assert.equal(writeRefusal(serializeTodo(todo({ id: 'a', title: 'Pulled', updatedAt: T0 + 20 })), a, rec), 'changed')
+  assert.equal(writeRefusal('---\ntitle: half\nstatus: soon\n---\n', a, rec), 'unparseable')
+  assert.equal(writeRefusal(serializeTodo(todo({ id: 'other' })), a, rec), 'other')
 })
