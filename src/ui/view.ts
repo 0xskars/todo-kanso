@@ -1,6 +1,7 @@
 // Pure HTML builders for the panel and the board; app.ts wires the events.
 import {
   counts,
+  parseScope,
   isDone,
   matchesStatus,
   parentOf,
@@ -443,6 +444,13 @@ const NO_PROJECT_MARK = '<span class="project is-none"><span class="dot"></span>
 
 /** The focus menu's last item, which opens the Manage projects page. */
 export const MANAGE_PROJECTS = 'manage-projects'
+/** The focus menu's item that follows the workspace open in Orca. */
+export const FOLLOW_WORKSPACE = 'follow'
+const FOLLOW_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4"/><circle cx="8" cy="8" r="1"/><path d="M8 1.5V4M8 12v2.5M1.5 8H4M12 8h2.5"/></svg>'
+
+/** A focus menu pick: Follow workspace keeps the fixed scope underneath; any other pick is the new fixed scope. */
+export const pickScope = (value: string): { follow: true } | { follow: false; scope: Scope } =>
+  value === FOLLOW_WORKSPACE ? { follow: true } : { follow: false, scope: parseScope(value) }
 
 /** Each item leads with its mark and shows its open count; `records` adds projects without to-dos and their colours. */
 export function scopeItems(todos: readonly Todo[], scope: Scope, records: readonly Project[] = []): MenuItem[] {
@@ -489,6 +497,7 @@ export function scopeItems(todos: readonly Todo[], scope: Scope, records: readon
   const open = todos.filter((t) => !isDone(t)).length
   return [
     { value: 'all', label: 'All work', hint: String(open) },
+    { value: FOLLOW_WORKSPACE, label: 'Follow workspace', hint: 'the open repo', mark: FOLLOW_ICON },
     ...projectItems,
     ...repoItems,
     ...workspaceItems,
@@ -496,10 +505,31 @@ export function scopeItems(todos: readonly Todo[], scope: Scope, records: readon
   ]
 }
 
-export function scopePickerHtml(todos: readonly Todo[], scope: Scope, open = false, active = -1, records: readonly Project[] = []): string {
+/** `follow`: `scope` is the one the open workspace gives, shown with the follow mark. */
+export function scopePickerHtml(todos: readonly Todo[], scope: Scope, open = false, active = -1, records: readonly Project[] = [], follow = false): string {
   const items = scopeItems(todos, scope, records)
-  const label = items.find((i) => i.value === scope)?.label ?? (scope === 'none' ? 'No project' : 'All work')
-  return menuHtml('scope', esc(label), items, scope, open, active, 'scope', 'Focus on a project, repository or workspace')
+  const label = esc(items.find((i) => i.value === scope)?.label ?? (scope === 'none' ? 'No project' : 'All work'))
+  const ariaLabel = 'Focus on a project, repository or workspace'
+  if (!follow) return menuHtml('scope', label, items, scope, open, active, 'scope', ariaLabel)
+  const labelHtml = `<span class="scope-name">${label}</span><span class="follow-mark">${FOLLOW_ICON}</span>`
+  return menuHtml('scope', labelHtml, items, FOLLOW_WORKSPACE, open, active, 'scope is-following', ariaLabel, '', 'Follows the open workspace')
+}
+
+/** Persisted view preferences; `tabLayout` is the large view's own, so switching it leaves the panel alone; `follow`: the focus follows the open workspace over `scope`. */
+export type Ui = { filter: Filter; appearance: 'light' | 'auto'; scope: Scope; follow: boolean; layout: Layout; tabLayout: Layout; agent: Agent; subs: SubsMode }
+
+export function parseUi(value: unknown): Ui {
+  const r = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
+  return {
+    filter: r.filter === 'backlog' || r.filter === 'done' || r.filter === 'all' ? r.filter : 'active',
+    appearance: r.appearance === 'auto' ? 'auto' : 'light',
+    scope: parseScope(r.scope),
+    follow: r.follow === true,
+    layout: r.layout === 'board' ? 'board' : 'list',
+    tabLayout: r.tabLayout === 'list' ? 'list' : 'board',
+    agent: AGENTS.find((a) => a === r.agent) ?? 'omp',
+    subs: r.subs === 'parent' ? 'parent' : 'status'
+  }
 }
 
 /** `mark`: trusted HTML before the label, a dot or an icon; `divider`: a hairline above it; `danger`: a destructive action. */
@@ -536,11 +566,13 @@ export function menuHtml(
   active: number,
   className = '',
   ariaLabel = '',
-  empty = ''
+  empty = '',
+  title = ''
 ): string {
   const n = esc(name)
   const aria = ariaLabel ? ` aria-label="${esc(ariaLabel)}"` : ''
-  return `<div class="menu${className ? ` ${className}` : ''}" data-menu="${n}"><button class="menu-button" type="button" data-action="menu" data-value="${n}" aria-haspopup="listbox" aria-expanded="${open}"${aria}><span class="menu-button-label">${labelHtml}</span>${CHEVRON_ICON}</button>${open ? menuListHtml(name, items, current, active, empty) : ''}</div>`
+  const tip = title ? ` title="${esc(title)}"` : ''
+  return `<div class="menu${className ? ` ${className}` : ''}" data-menu="${n}"><button class="menu-button" type="button" data-action="menu" data-value="${n}" aria-haspopup="listbox" aria-expanded="${open}"${aria}${tip}><span class="menu-button-label">${labelHtml}</span>${CHEVRON_ICON}</button>${open ? menuListHtml(name, items, current, active, empty) : ''}</div>`
 }
 
 export function footHtml(done: number, confirming: boolean): string {

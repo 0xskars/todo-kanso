@@ -7,11 +7,11 @@ import {
   isDone,
   isStatus,
   isTagColor,
+  followScope,
   matchesScope,
   moveTodo,
   normalizeLink,
   parsePatch,
-  parseScope,
   parseTagColors,
   parseTodos,
   scopesOf,
@@ -25,6 +25,7 @@ import {
   unlinkSession,
   updateTodo,
   visibleTodos,
+  workspaceKey,
   type Filter,
   type PriorityFilter,
   type Scope,
@@ -59,7 +60,6 @@ import { copyText } from './clipboard'
 import { AGENT_BRIEF, guideHtml } from './guide'
 import { continueList, lineEndOffset } from './markdown'
 import {
-  AGENTS,
   agentItems,
   agentName,
   boardHtml,
@@ -117,6 +117,9 @@ import {
   repoItems,
   scopeItems,
   scopePickerHtml,
+  FOLLOW_WORKSPACE,
+  parseUi,
+  pickScope,
   recentItems,
   refChipHtml,
   runningItems,
@@ -126,16 +129,15 @@ import {
   subIssuesHtml,
   tabsHtml,
   workspaceItems,
-  type Agent,
   type Copied,
   type Layout,
   type MenuItem,
   type Offer,
   type PastSession,
   type ProblemEntry,
-  type SubsMode,
   type RunningAgent,
   type SendNote,
+  type Ui,
   type WorkspaceOption
 } from './view'
 import { back, canBack, canForward, current, currentId, forward, LIST, previous, prune, push, startHistory, type Entry, type History, type Page } from './history'
@@ -153,8 +155,6 @@ function linksFrom(text: string): { urls: string[]; bad: string | null } {
 
 export type Mode = 'panel' | 'board'
 
-/** Persisted view preferences; `tabLayout` is the large view's own, so switching it leaves the panel alone. */
-type Ui = { filter: Filter; appearance: 'light' | 'auto'; scope: Scope; layout: Layout; tabLayout: Layout; agent: Agent; subs: SubsMode }
 /** Menus that float under a typed field, which keeps focus and handles its own keys. */
 const fieldMenu = (name: string | undefined): boolean => name === 'project' || name === 'parent'
 const UI_KEY = 'ui'
@@ -176,19 +176,6 @@ function parseOffers(value: unknown): Offer[] {
 /** A to-do's file: its path, and whether it is an item of a list file. */
 type FileRef = { path: string; list: boolean }
 
-function parseUi(value: unknown): Ui {
-  const r = fieldsOf(value)
-  return {
-    filter: r.filter === 'backlog' || r.filter === 'done' || r.filter === 'all' ? r.filter : 'active',
-    appearance: r.appearance === 'auto' ? 'auto' : 'light',
-    scope: parseScope(r.scope),
-    layout: r.layout === 'board' ? 'board' : 'list',
-    tabLayout: r.tabLayout === 'list' ? 'list' : 'board',
-    agent: AGENTS.find((a) => a === r.agent) ?? 'omp',
-    subs: r.subs === 'parent' ? 'parent' : 'status'
-  }
-}
-
 function parseWorkspaces(value: unknown): { workspaces: WorkspaceOption[]; focused: string | null } {
   const r = fieldsOf(value)
   const workspaces = (Array.isArray(r.workspaces) ? r.workspaces : []).flatMap((item: unknown): WorkspaceOption[] => {
@@ -198,6 +185,13 @@ function parseWorkspaces(value: unknown): { workspaces: WorkspaceOption[]; focus
       : []
   })
   return { workspaces, focused: typeof r.focused === 'string' ? r.focused : null }
+}
+
+/** The focused row of `workspaces.list`, with its repo (`project`). */
+function focusedRow(value: unknown): { project: string | null } | null {
+  const { workspaces, focused } = fieldsOf(value)
+  const row = Array.isArray(workspaces) ? workspaces.map(fieldsOf).find((w) => typeof focused === 'string' && w.id === focused) : undefined
+  return row ? { project: typeof row.project === 'string' && row.project ? row.project : null } : null
 }
 
 function parseRecent(value: unknown): PastSession[] {
@@ -327,6 +321,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** The Agent section's lists, loaded per details opening; null while loading. */
   let workspaceList: { workspaces: WorkspaceOption[]; focused: string | null } | null = null
   let recent: PastSession[] | null = null
+  /** The focused workspace (see `workspaceKey`), undefined until Orca names it; `followed` is its row once listed, while following. */
+  let focusKey: string | null | undefined
+  let followed: { key: string | null; row: { project: string | null } | null } | null = null
   /** The picked Start workspace; the focused one until then. */
   let startIn: string | null = null
   let startingId: string | null = null
@@ -410,9 +407,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     drawn.set(el, html)
   }
 
-  const scoped = (): Todo[] => {
+  /** The scope in effect: the one the open workspace gives while following, else the one picked. */
+  const scopeNow = (): Scope => (ui.follow ? followScope(followed?.row, projects, todos) : ui.scope)
+  const scoped = (scope = scopeNow()): Todo[] => {
     const repoOf = projectRepos(projects)
-    return todos.filter((t) => matchesScope(t, ui.scope, repoOf))
+    return todos.filter((t) => matchesScope(t, scope, repoOf))
   }
   const page = (): Page | null => {
     const { kind } = current(history)
@@ -424,7 +423,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   const projectInput = (): HTMLInputElement | null => detailsView.querySelector<HTMLInputElement>('#d-project')
 
   function menuOf(name: string): { items: MenuItem[]; current: string; empty?: string } {
-    if (name === 'scope') return { items: scopeItems(todos, ui.scope, projects), current: ui.scope }
+    if (name === 'scope') return { items: scopeItems(todos, scopeNow(), projects), current: ui.follow ? FOLLOW_WORKSPACE : ui.scope }
     if (name === 'link-session') {
       const todo = selected()
       return { items: todo ? recentItems(todo, recent ?? [], Date.now()) : [], current: '' }
@@ -468,13 +467,14 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       const held = findTodo(id)
       if (!held || !isDone(held)) release(id)
     }
-    const inScope = scoped()
-    const showProject = !ui.scope.startsWith('project:')
+    const scope = scopeNow()
+    const inScope = scoped(scope)
+    const showProject = !scope.startsWith('project:')
     const asBoard = layoutNow() === 'board'
     const scopeActive = menu?.name === 'scope' ? menu.active : null
     const refresh = refreshOf(projects, refreshing)
     const shownPage = page()
-    const scopeHtml = scopePickerHtml(todos, ui.scope, scopeActive !== null, scopeActive ?? -1, projects)
+    const scopeHtml = scopePickerHtml(todos, scope, scopeActive !== null, scopeActive ?? -1, projects, ui.follow)
     const lit = shownPage === 'guide' || shownPage === 'connect' ? shownPage : shownPage ? 'settings' : null
     paint(head, headerHtml(inScope, ui.appearance, searching, scopeHtml, layoutNow(), refresh, lit, mode === 'panel'))
     searchRow.hidden = !searching
@@ -504,9 +504,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       if (mode === 'panel' && !detailsView.hidden) return
       paint(tabs, tabsHtml(inScope, ui.filter))
       // A focused project not yet connected offers a folder when it has no to-dos.
-      const focused = ui.scope.startsWith('project:') ? projects.find((p) => `project:${p.name}`.toLowerCase() === ui.scope.toLowerCase()) : undefined
+      const focused = scope.startsWith('project:') ? projects.find((p) => `project:${p.name}`.toLowerCase() === scope.toLowerCase()) : undefined
       const offer = focused && !isConnected(focused) ? focused.name : null
-      paint(list, offersBarHtml(offers, offersBusy) + problemsBarHtml(scopedProblems(), problemsShown) + listHtml(inScope, ui.filter, query, priority, colors, showProject, leaving, marks, ui.subs === 'parent', todos, offer))
+      paint(list, offersBarHtml(offers, offersBusy) + problemsBarHtml(scopedProblems(scope), problemsShown) + listHtml(inScope, ui.filter, query, priority, colors, showProject, leaving, marks, ui.subs === 'parent', todos, offer))
       const footer = asBoard ? '' : footHtml(inScope.filter((t) => t.status === 'done').length, confirmingClear)
       paint(foot, footer)
       foot.hidden = footer === ''
@@ -514,11 +514,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   }
 
   /** Problems of the connected projects in scope: all of them, the focused project, or those linked to the focused repo. */
-  function scopedProblems(): ProblemEntry[] {
-    const [kind, ...rest] = ui.scope.split(':')
+  function scopedProblems(scope: Scope): ProblemEntry[] {
+    const [kind, ...rest] = scope.split(':')
     const name = rest.join(':').toLowerCase()
     return projects
-      .filter((p) => isConnected(p) && (ui.scope === 'all' || (kind === 'project' && p.name.toLowerCase() === name) || (kind === 'repo' && p.repo?.toLowerCase() === name)))
+      .filter((p) => isConnected(p) && (scope === 'all' || (kind === 'project' && p.name.toLowerCase() === name) || (kind === 'repo' && p.repo?.toLowerCase() === name)))
       .flatMap((p) => (statuses[p.name.toLowerCase()]?.problems ?? []).map((q) => ({ ...q, project: p.name })))
   }
 
@@ -629,7 +629,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   /** The page as opened for `project`, else for the focused one. */
   const freshConnect = (project: string | null): NonNullable<typeof connectPage> => ({
-    opened: connectProjectFor(projects, project, ui.scope)?.name ?? null,
+    opened: connectProjectFor(projects, project, scopeNow())?.name ?? null,
     project: null,
     naming: false,
     repo: null,
@@ -1665,11 +1665,12 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         saveProject(field)
         field.blur()
       }
-    } else if (name === 'scope' && value !== ui.scope) {
+    } else if (name === 'scope' && (value === FOLLOW_WORKSPACE ? !ui.follow : ui.follow || value !== ui.scope)) {
       confirmingClear = false
       // A new focus starts unfiltered.
       priority = 'any'
-      saveUi({ scope: parseScope(value) })
+      saveUi(pickScope(value))
+      loadFollow()
       loadOffers()
     } else if (name === 'priority') {
       priority = parsePriority(value)
@@ -2034,7 +2035,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (!text.trim()) return
     addInput.value = ''
     // A focused project applies unless the text has its own `+project`.
-    const project = ui.scope.startsWith('project:') ? ui.scope.slice('project:'.length) : null
+    const scope = scopeNow()
+    const project = scope.startsWith('project:') ? scope.slice('project:'.length) : null
     // The Backlog tab adds to the backlog.
     const status = layoutNow() === 'list' && ui.filter === 'backlog' ? 'backlog' : 'ready'
     run(orca.plugin.request('todos.add', { text, project, status }))
@@ -2480,13 +2482,51 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     // A project connected elsewhere is no longer offered.
     if (key === PROJECTS_KEY) loadOffers()
     if (key === TAG_COLORS_KEY) void loadColors()
+    if (key === UI_KEY) void syncFollow()
   })
   orca.settings.onDidChange(({ key }) => {
     if (key === NOTES_SETTING) void readSettings()
   })
+  // Switching workspaces moves a following list; terminals opened, closed or renamed in the same one do not.
+  orca.on('workspace.changed', ({ context }) => {
+    const key = workspaceKey(context)
+    if (key === focusKey) return
+    focusKey = key
+    loadFollow()
+  })
+
+  /** While following, lists the workspaces once per focused workspace for its repo. */
+  function loadFollow(): void {
+    const key = focusKey
+    if (!ui.follow || key === undefined || followed?.key === key) return
+    orca.plugin
+      .request('workspaces.list')
+      .catch(() => null)
+      .then((result) => {
+        if (key !== focusKey) return
+        const before = scopeNow()
+        followed = { key, row: focusedRow(result) }
+        // A new focus starts unfiltered.
+        if (scopeNow() !== before) {
+          priority = 'any'
+          confirmingClear = false
+        }
+        render()
+      })
+  }
+
+  /** Follow workspace picked or left in the other view: this one goes along, with its fixed scope. */
+  async function syncFollow(): Promise<void> {
+    const stored = parseUi(await orca.storage.get(UI_KEY))
+    if (stored.follow === ui.follow) return
+    ui = { ...ui, follow: stored.follow, scope: stored.scope }
+    loadFollow()
+    render()
+  }
 
   async function start(): Promise<void> {
     ui = parseUi(await orca.storage.get(UI_KEY))
+    loadFollow()
     colors = parseTagColors(await orca.storage.get(TAG_COLORS_KEY))
     notesEnabled = (await orca.settings.get(NOTES_SETTING)) !== false
     await loadTodos()

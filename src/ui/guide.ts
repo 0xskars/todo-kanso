@@ -87,6 +87,7 @@ export const GUIDE_SECTIONS: readonly Section[] = [
       'Five statuses: Backlog, Ready, In progress, In review, Done. Click the circle to mark a to-do done; drag to move it.',
       'List or board: {board} in the header switches. {expand} opens either in a large tab of its own.',
       'Click **All work** to focus on one project, repo or workspace.',
+      '**Follow workspace** in that menu shows the repo open in Orca: its project, else its to-dos; any other pick turns it off.',
       '**Priority** shows one level at a time; the bar on top is your progress by status.',
       'Click a to-do for its details: description, checklists, labels, links and agents.',
       'Sub-issues split a to-do one level deep; `^WEB-12` in quick add files one under WEB-12.',

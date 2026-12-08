@@ -55,6 +55,8 @@ Statuses are `backlog`, `ready`, `doing`, `review`, `done`.
 
 `+name` in quick add and the details' Project field create a project when it is new.
 
+**Follow workspace** in the focus menu makes the list follow the workspace open in Orca: the project linked to its repo (one with a folder first, then by name), else the repo when to-dos link to it, else All work. Worktrees of a repo show the same list, and the panel and the large view follow together. Picking anything else in the menu turns it off.
+
 ## Connect folder
 
 A project lives in Todo Kanso only, or is connected to a folder in its repo and syncs both ways with it: each `.md` file in the folder is one to-do. Open the **Connect a folder** page from the folder button in the header, **Connect folder** in Settings › Projects, a project's `⋯` › **Folder**, or the line in an empty project. Pick the project, its repo and the folder, then **Connect**, or **Let an agent set it up**: a running agent (or **Copy prompt**) looks through the repo for existing to-do lists and turns each task into a file in the folder (request `projects.setup`: `name`, `repo?`, `folder?`, `terminalId`). The Guide's **To-dos as files** section explains it in short. Todo Kanso scans the repo and suggests folders that hold to-dos: files with front matter, or files in folders named like `todos` or `tasks` (`12 to-dos`, `8 files · 3 to convert`), plus `.kanso/todos` as a new folder. **Other folder…** takes any path inside the repo. Connecting reads the folder's files and writes the project's to-dos there; **In Kanso** disconnects. Neither deletes a file, and Todo Kanso never commits.

@@ -78,6 +78,9 @@ const SCENES = {
   'lv-problems': { page: 'panel', live: true, notesUi: { collapsed: true }, ready: '.problems', steps: (tab) => tab.click('[data-action="problems-show"]', '.problem-list') },
   'lv-problems-300': { page: 'panel', live: true, size: [300, 800], notesUi: { collapsed: true }, ready: '.problems', steps: (tab) => tab.click('[data-action="problems-show"]', '.problem-list') },
   'lv-conflict': { page: 'panel', live: true, notesUi: { collapsed: true }, steps: async (tab) => (await openTodo(tab, 'web-3'), await tab.waitFor(() => document.querySelector('.d-conflict'))) },
+  'fw-menu': { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => tab.click('[data-action="menu"][data-value="scope"]', '.scope .menu-list [data-value="follow"]') },
+  'fw-following': { page: 'panel', ui: { follow: true }, notesUi: { collapsed: true }, ready: '.scope.is-following', steps: followingWeb },
+  'fw-following-300': { page: 'panel', ui: { follow: true }, size: [300, 800], notesUi: { collapsed: true }, ready: '.scope.is-following', steps: followingWeb },
   'l-settings': {
     page: 'panel',
     notesUi: { collapsed: true },
@@ -273,6 +276,11 @@ async function openConvert(tab) {
 /** A to-do's details, opened from the list. */
 async function openTodo(tab, id) {
   await tab.click(`#list [data-action="open"][data-id="${id}"] .title-text`, '#d-agent')
+}
+
+/** Following the demo's focused workspace, ws-web: its repo acme/web is Web's. */
+async function followingWeb(tab) {
+  await tab.waitFor(() => document.querySelector('.scope-name')?.textContent === 'Web')
 }
 
 /** The Guide from the header's ? button. */

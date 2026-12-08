@@ -33,6 +33,9 @@ import {
   priorityMenuHtml,
   scopeItems,
   scopePickerHtml,
+  FOLLOW_WORKSPACE,
+  parseUi,
+  pickScope,
   projectActions,
   connectAgentItems,
   connectFolderFor,
@@ -337,6 +340,7 @@ test('projects show as a dot and name unless the view is focused on one; the pic
     items.map((i) => [i.value, i.label, i.group, i.hint]),
     [
       ['all', 'All work', undefined, '2'],
+      ['follow', 'Follow workspace', undefined, 'the open repo'],
       ['project:Atlas', 'Atlas', 'Projects', '1'],
       ['project:Nova', 'Nova', 'Projects', '1'],
       ['none', 'No project', 'Projects', '0'],
@@ -345,16 +349,16 @@ test('projects show as a dot and name unless the view is focused on one; the pic
     ]
   )
   assert.equal(items[0].mark, undefined)
-  assert.equal(items[2].mark, projectMark('Nova'))
-  assert.match(items[2].mark ?? '', new RegExp(`class="project" data-color="${tagColor('nova', {})}"`), 'the colour of its row chip')
-  assert.match(items[3].mark ?? '', /class="project is-none"/)
-  assert.equal(items[4].mark, linkIcon('repo'))
+  assert.equal(items[3].mark, projectMark('Nova'))
+  assert.match(items[3].mark ?? '', new RegExp(`class="project" data-color="${tagColor('nova', {})}"`), 'the colour of its row chip')
+  assert.match(items[4].mark ?? '', /class="project is-none"/)
+  assert.equal(items[5].mark, linkIcon('repo'))
   const closed = scopePickerHtml([t, todo({ project: 'Atlas' })], 'project:Nova')
   assert.match(closed, /class="menu scope"[^>]*><button class="menu-button" type="button" data-action="menu" data-value="scope" aria-haspopup="listbox" aria-expanded="false"/)
   assert.match(closed, /<span class="menu-button-label">Nova<\/span>/)
   assert.ok(!closed.includes('menu-list'))
-  const open = scopePickerHtml([t, todo({ project: 'Atlas' })], 'project:Nova', true, 1)
-  assert.deepEqual(picks(open), ['scope:all', 'scope:project:Atlas', 'scope:project:Nova', 'scope:none', 'scope:repo:acme/web', 'scope:manage-projects'])
+  const open = scopePickerHtml([t, todo({ project: 'Atlas' })], 'project:Nova', true, 2)
+  assert.deepEqual(picks(open), ['scope:all', 'scope:follow', 'scope:project:Atlas', 'scope:project:Nova', 'scope:none', 'scope:repo:acme/web', 'scope:manage-projects'])
   assert.match(open, /<div class="menu-sep" role="separator"><\/div><button class="menu-item"[^>]*data-value="manage-projects">/, 'last, under a hairline')
   assert.deepEqual(selectedPicks(open), ['project:Nova'])
   assert.match(open, /All work.*<div class="menu-group" role="presentation">Projects<\/div>.*Atlas.*No project.*<div class="menu-group" role="presentation">Repositories<\/div>.*acme\/web/s)
@@ -364,6 +368,7 @@ test('projects show as a dot and name unless the view is focused on one; the pic
     scopeItems([], 'project:Gone').map((i) => [i.value, i.label, i.group, i.hint]),
     [
       ['all', 'All work', undefined, '0'],
+      ['follow', 'Follow workspace', undefined, 'the open repo'],
       ['project:Gone', 'Gone', 'Projects', '0'],
       ['none', 'No project', 'Projects', '0'],
       ['manage-projects', 'Manage projects…', undefined, undefined]
@@ -379,6 +384,7 @@ test('projects show as a dot and name unless the view is focused on one; the pic
   const withRecords = scopeItems([t], 'all', records)
   assert.deepEqual(withRecords.map((i) => [i.value, i.hint]), [
     ['all', '1'],
+    ['follow', 'the open repo'],
     ['project:Docs', '0'],
     ['project:Nova', '1'],
     ['none', '0'],
@@ -386,8 +392,28 @@ test('projects show as a dot and name unless the view is focused on one; the pic
     ['repo:acme/web', '1'],
     ['manage-projects', undefined]
   ])
-  assert.match(withRecords[2].mark ?? '', /data-color="pink"/)
+  assert.match(withRecords[3].mark ?? '', /data-color="pink"/)
   assert.match(listHtml([t], 'active', '', 'any', {}, true, new Map(), { nova: 'pink' }), /class="project" data-color="pink" title="Project: Nova"/)
+})
+
+test('Follow workspace follows over the picked scope; any other pick turns it off; the title shows a mark only while following', () => {
+  assert.deepEqual(pickScope(FOLLOW_WORKSPACE), { follow: true })
+  assert.deepEqual(pickScope('project:Web'), { follow: false, scope: 'project:Web' })
+  assert.deepEqual(pickScope('all'), { follow: false, scope: 'all' })
+  assert.deepEqual(pickScope('none'), { follow: false, scope: 'none' })
+  assert.equal(parseUi({ filter: 'done', scope: 'repo:acme/web' }).follow, false, 'stored before following existed')
+  assert.equal(parseUi({ scope: 'all', follow: true }).follow, true)
+  const list = [todo({ project: 'Web' })]
+  const following = scopePickerHtml(list, 'project:Web', false, -1, [], true)
+  assert.match(following, /class="menu scope is-following"/)
+  assert.match(following, /title="Follows the open workspace"><span class="menu-button-label"><span class="scope-name">Web<\/span><span class="follow-mark"><svg/)
+  assert.match(headerHtml(list, 'light', false, following), /class="follow-mark"/)
+  assert.match(scopePickerHtml(list, 'all', false, -1, [], true), /<span class="scope-name">All work<\/span><span class="follow-mark">/, 'no repo to follow: all work, still marked')
+  assert.deepEqual(selectedPicks(scopePickerHtml(list, 'project:Web', true, -1, [], true)), ['follow'], 'the menu ticks Follow workspace')
+  const fixed = scopePickerHtml(list, 'project:Web')
+  assert.ok(!headerHtml(list, 'light', false, fixed).includes('follow-mark'))
+  assert.ok(!fixed.includes('title='))
+  assert.deepEqual(selectedPicks(scopePickerHtml(list, 'project:Web', true)), ['project:Web'])
 })
 
 test('the picker drops repos only done to-dos link to, keeps linked or focused ones, and shortens local paths', () => {
