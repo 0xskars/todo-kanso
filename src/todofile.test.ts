@@ -560,8 +560,8 @@ test('list items: the list wins where it changed, notes and dates included, and 
   )
   const again = mergeFiles(first.todos, [{ ...at, text: item('Fix login on Safari') }], [dir], first.synced, T0 + 20, () => 'new')
   assert.equal(again.summary.updated, 0)
-  // Kanso's notes go into the list, and a notes-only change is a change; the completion time within its day is not.
-  assert.deepEqual(planWrites(again.todos, folders, again.synced, new Set()).write.map((w) => w.path), [at.path])
+  // Connecting rewrites nothing: Kanso's notes go into the list with its next edit there. A notes-only change is a change; the completion time within its day is not.
+  assert.deepEqual(planWrites(again.todos, folders, again.synced, new Set()).write, [])
   const withNotes = mergeFiles(again.todos, [{ ...at, text: `${item('Fix login on Safari')}\n## Notes\n\nfrom Kanso\n` }], [dir], again.synced, T0 + 25, () => 'new')
   assert.equal(withNotes.summary.updated, 0)
   assert.deepEqual(planWrites(withNotes.todos, folders, withNotes.synced, new Set()).write, [])

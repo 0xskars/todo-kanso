@@ -55,7 +55,7 @@ async function connected(): Promise<string> {
     workspaces: [{ id: 'w0', kind: 'worktree', name: 'main', project: 'gen', projectId: 'p0', path: `${dir}/gen`, branch: 'main', hostId: 'local' }],
     truncated: false
   }
-  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing } }) })
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing, 'editor.open': { opened: true } } }) })
   await worker.request('projects.add', { name: 'gen' })
   await worker.request('projects.connect', { name: 'gen', folder: 'agent/todos' })
   return `${folder}/todo-list.md`
