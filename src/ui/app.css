@@ -3952,9 +3952,47 @@ html.dark[data-appearance='auto'] .segmented::before {
   color: var(--text-2);
 }
 
-.conflict-text {
+.conflict-body {
+  display: grid;
   flex: 1 1 200px;
+  gap: 2px;
   min-width: 0;
+}
+
+/* What the unsaved edit was: one muted line; the title gives way first, nothing overflows. */
+.conflict-edit {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.conflict-lead,
+.conflict-edit .offers-sep {
+  flex: none;
+}
+
+.conflict-part {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.conflict-part.is-title {
+  flex-shrink: 100;
+}
+
+/* A `…` span in a problem message: quiet monospace, as in notes. */
+.msg-code {
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--hover);
+  font: 11px/1.4 ui-monospace, 'SF Mono', Menlo, monospace;
+  white-space: pre;
 }
 
 .conflict-actions {

@@ -28,7 +28,7 @@ import {
 } from '../model'
 import type { FolderSuggestion } from '../folders'
 import { folderOwner, isConnected, projectColors, type Project, type ProjectInfo } from '../projects'
-import { TODO_DIR, type FolderStatus, type RefreshSummary } from '../todofile'
+import { TODO_DIR, type FileTodo, type FolderStatus, type RefreshSummary } from '../todofile'
 import { linkIcon, linkChip } from './links'
 import { esc, renderMarkdown } from './markdown'
 
@@ -802,6 +802,15 @@ export type ProblemEntry = FolderStatus['problems'][number] & { project: string 
 
 const problemWhere = (p: { file: string; line?: number }): string => (p.line ? `${p.file}:${p.line}` : p.file)
 const isWarning = (p: { level?: 'error' | 'warning' }): boolean => p.level === 'warning'
+const CODE_SPAN = /`([^`\n]+)`/
+/** A problem message, escaped, each `…` span as inline code; an unpaired backtick stays as text. */
+const messageHtml = (text: string): string =>
+  text
+    .split(CODE_SPAN)
+    .map((part, i) => (i % 2 ? `<code class="msg-code">${esc(part)}</code>` : esc(part)))
+    .join('')
+/** The same message for a tooltip: plain text, without the backticks. */
+const messageText = (text: string): string => text.split(CODE_SPAN).join('')
 
 /** What problems say in a few words: `2 lines not read · 1 file not read · 1 warning`; an error without a line counts its file. */
 function problemCounts(problems: readonly { file: string; level?: 'error' | 'warning'; line?: number }[]): string[] {
@@ -817,14 +826,14 @@ export function problemsBarHtml(problems: readonly ProblemEntry[], open = false)
   if (problems.length === 0) return ''
   const files = new Set(problems.map((p) => `${p.project.toLowerCase()}\n${p.file}`))
   const text = `${files.size === 1 ? `${problems[0].file}: ` : ''}${problemCounts(problems).join(' · ')}`
-  const rows = problems.map((p) => `${problemWhere(p)} — ${p.error}`)
+  const rows = problems.map((p) => `${problemWhere(p)} — ${messageText(p.error)}`)
   const toggle = `<button class="link-btn problems-show" type="button" data-action="problems-show" aria-expanded="${open}">${open ? 'Hide' : 'Show'}</button>`
   const head = `<div class="problems-head"><span class="problems-text" title="${esc(rows.join('\n'))}">${esc(text)}</span><span class="offers-sep" aria-hidden="true">·</span>${toggle}</div>`
   if (!open) return `<div class="problems" role="status">${head}</div>`
   const list = problems
     .map((p) => {
       const where = problemWhere(p)
-      return `<li class="problem-row${isWarning(p) ? ' is-warning' : ''}"><span class="problem-where" title="${esc(`${p.project}: ${where}`)}">${esc(where)}</span><span class="problem-msg" title="${esc(p.error)}">— ${esc(p.error)}</span><button class="link-btn problem-open" type="button" data-action="problem-open" data-tag="${esc(p.project)}" data-value="${esc(p.file)}">Open</button></li>`
+      return `<li class="problem-row${isWarning(p) ? ' is-warning' : ''}"><span class="problem-where" title="${esc(`${p.project}: ${where}`)}">${esc(where)}</span><span class="problem-msg" title="${esc(messageText(p.error))}">— ${messageHtml(p.error)}</span><button class="link-btn problem-open" type="button" data-action="problem-open" data-tag="${esc(p.project)}" data-value="${esc(p.file)}">Open</button></li>`
     })
     .join('')
   return `<div class="problems is-open" role="status">${head}<ul class="problem-list">${list}</ul></div>`
@@ -837,17 +846,34 @@ export function detailsProblemHtml(todo: Todo, problems: readonly FolderStatus['
   return problems
     .filter((p) => p.ref?.toUpperCase() === ref)
     .map((p) => {
-      const text = `${p.line ? `Line ${p.line} in ${p.file}` : `In ${p.file}`}: ${p.error}`
-      return `<p class="d-problem${isWarning(p) ? ' is-warning' : ''}" title="${esc(text)}">${esc(text)}</p>`
+      const where = `${p.line ? `Line ${p.line} in ${p.file}` : `In ${p.file}`}: `
+      return `<p class="d-problem${isWarning(p) ? ' is-warning' : ''}" title="${esc(where + messageText(p.error))}">${esc(where)}${messageHtml(p.error)}</p>`
     })
     .join('')
 }
 
-/** The edit the write pass skipped because the file changed: Use mine writes it, Keep file drops it. */
-export function conflictNoticeHtml(id: string, conflict: { file: string } | null): string {
+/** How the unsaved edit names each field, as the details rows do; text fields only say they changed. */
+const EDIT_PART: Partial<Record<keyof FileTodo, (m: FileTodo) => string>> = {
+  title: (m) => `title “${m.title}”`,
+  status: (m) => `status ${STATUS_NAME[m.status]}`,
+  priority: (m) => `priority ${PRIORITY_NAME[m.priority ?? 'none']}`,
+  tags: (m) => (m.tags.length ? `labels ${m.tags.join(', ')}` : 'no labels'),
+  links: () => 'links changed',
+  parent: (m) => (m.parent ? `parent ${m.parent}` : 'no parent'),
+  description: () => 'description changed',
+  notes: () => 'notes changed'
+}
+
+/** The edit the write pass skipped because the file changed, and what it was (`fields`, from `mine`): Use mine writes it, Keep file drops it. */
+export function conflictNoticeHtml(id: string, conflict: { file: string; mine: FileTodo; fields?: readonly (keyof FileTodo)[] } | null): string {
   if (!conflict) return ''
   const i = esc(id)
-  return `<div class="d-conflict" role="alert"><span class="conflict-text" title="${esc(conflict.file)}">Changed in the file while you were editing; your edit was not saved.</span><span class="conflict-actions"><button class="link-btn" type="button" data-action="conflict-mine" data-id="${i}">Use mine</button><button class="link-btn" type="button" data-action="conflict-file" data-id="${i}">Keep file</button></span></div>`
+  const parts = [...new Set(conflict.fields ?? [])].flatMap((f) => {
+    const part = EDIT_PART[f]
+    return part ? [`<span class="conflict-part${f === 'title' ? ' is-title' : ''}">${esc(part(conflict.mine))}</span>`] : []
+  })
+  const edit = parts.length ? `<span class="conflict-edit"><span class="conflict-lead">Your edit:</span>${parts.join('<span class="offers-sep" aria-hidden="true">·</span>')}</span>` : ''
+  return `<div class="d-conflict" role="alert"><span class="conflict-body"><span class="conflict-text" title="${esc(conflict.file)}">Changed in the file while you were editing; your edit was not saved.</span>${edit}</span><span class="conflict-actions"><button class="link-btn" type="button" data-action="conflict-mine" data-id="${i}">Use mine</button><button class="link-btn" type="button" data-action="conflict-file" data-id="${i}">Keep file</button></span></div>`
 }
 
 /** The Connect page's menus, and the picks that are not a project, repo or folder. */
@@ -1090,7 +1116,7 @@ export function projectStatusHtml(p: ProjectInfo, c: ConvertView | null, imp: Im
     .map((f) => {
       const list = f.tasks ? `<button class="link-btn convert-list" type="button" data-action="make-list" data-tag="${tag}" data-value="${esc(f.file)}">Use as list</button>` : ''
       const where = problemWhere(f)
-      return `<li class="convert-file"><span class="convert-name" title="${esc(where)}">${esc(where)}</span><span class="convert-error" title="${esc(f.error)}">${esc(f.error)}</span>${list}</li>`
+      return `<li class="convert-file"><span class="convert-name" title="${esc(where)}">${esc(where)}</span><span class="convert-error" title="${esc(messageText(f.error))}">${messageHtml(f.error)}</span>${list}</li>`
     })
     .join('')
   const send = menuHtml(
