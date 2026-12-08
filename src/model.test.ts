@@ -7,6 +7,7 @@ import {
   checklist,
   handoffText,
   linkSession,
+  followScope,
   matchesScope,
   moveTodo,
   normalizeLink,
@@ -34,6 +35,7 @@ import {
   repoOf,
   scopesOf,
   visibleTodos,
+  workspaceKey,
   type Session,
   type Todo
 } from './model'
@@ -246,6 +248,37 @@ test('a local repo path shows as its folder; other repos as given', () => {
   assert.equal(repoLabel('~/code/web'), 'web')
   assert.equal(repoLabel('C:\\src\\api'), 'api')
   assert.equal(repoLabel('acme/web'), 'acme/web')
+})
+
+test('following a workspace focuses its repo’s project, else the repo when a to-do links it, else all work', () => {
+  const records = [
+    { name: 'Web', repo: 'acme/web', folder: null },
+    { name: 'Site', repo: 'ACME/Web', folder: 'agent/todos' },
+    { name: 'Api', repo: 'acme/api', folder: null },
+    { name: 'App', repo: 'acme/api', folder: null }
+  ]
+  const list = [todo({ links: ['https://github.com/Acme/Docs/issues/4'] })]
+  assert.equal(followScope({ project: 'acme/web' }, records, list), 'project:Site', 'any case; the one with a folder')
+  assert.equal(followScope({ project: 'acme/api' }, records, list), 'project:Api', 'else the first by name')
+  assert.equal(followScope({ project: 'acme/docs' }, records, list), 'repo:Acme/Docs', 'a repo a to-do links, as linked')
+  assert.equal(followScope({ project: 'acme/mobile' }, records, list), 'all')
+  assert.equal(followScope({ project: null }, records, list), 'all', 'a workspace without a repo')
+  assert.equal(followScope(null, records, list), 'all', 'no workspace')
+  // Worktrees of one repo are rows of their own with the same repo.
+  const rows = [
+    { id: 'ws-1', project: 'acme/web' },
+    { id: 'ws-2', project: 'acme/web' }
+  ]
+  assert.equal(followScope(rows[0], records, list), followScope(rows[1], records, list))
+})
+
+test('the followed workspace changes with its id, not with its terminals', () => {
+  const context = { workspaceId: 'ws-1', branch: 'main', displayName: 'web', terminals: [{ id: 't1' }] }
+  assert.equal(workspaceKey({ ...context, terminals: [{ id: 't1', title: 'renamed' }, { id: 't2' }] }), workspaceKey(context))
+  assert.equal(workspaceKey({ ...context, terminals: [] }), workspaceKey(context))
+  assert.notEqual(workspaceKey({ ...context, workspaceId: 'ws-2' }), workspaceKey(context))
+  assert.equal(workspaceKey(null), null)
+  assert.notEqual(workspaceKey({ branch: 'main', displayName: 'web', terminals: [] }), workspaceKey({ branch: 'dev', displayName: 'web', terminals: [] }), 'without an id, name and branch')
 })
 
 test('project records list empty projects; a linked repo is a repo focus that holds its project', () => {
