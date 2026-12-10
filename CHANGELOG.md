@@ -25,7 +25,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
-- A Todo Kanso edit skipped because its file changed outside is no longer lost silently; it shows as a conflict.
+- A file changed outside since Kanso last read it is read before Kanso writes it, so the file's edits stay and only the fields edited in Kanso are applied. A field changed on both sides keeps the file's value, with a conflict to choose. A file renamed or deleted outside is no longer recreated by a write; the next read decides.
 
 ## [0.4.2] - 2026-12-08
 

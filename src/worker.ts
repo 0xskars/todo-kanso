@@ -90,6 +90,7 @@ import {
   serializeTodo,
   TODO_DIR,
   todoPath,
+  viewAt,
   writeRefusal,
   type Checkout,
   type Conflict,
@@ -171,6 +172,9 @@ const POLL_MS = 2000
 const STABLE_MS = 500
 /** The file fields a Kanso edit can change; status carries its completion date. */
 const EDIT_FIELDS = ['title', 'status', 'priority', 'tags', 'links', 'description', 'notes', 'parent'] as const satisfies readonly (keyof FileTodo)[]
+type EditField = (typeof EDIT_FIELDS)[number]
+/** A to-do as its file holds it: with the parent's address. */
+type FileTodoView = Todo & { parent: string | null }
 
 /** Storage key of the flag set once the panel has asked whether to show the Guide. */
 export const GUIDE_SEEN_KEY = 'guide.seen'
@@ -210,12 +214,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     return refs.todos
   }
 
-  /** The file fields each to-do's Kanso edits changed since it was last written or read, by id: a conflict's Use mine takes only these. */
-  const edited = new Map<string, Set<keyof FileTodo>>()
+  /** The value each file field held before Kanso first edited it since the file was last written or read, by id: a conflict's Use mine takes only these. */
+  const edited = new Map<string, Map<EditField, unknown>>()
   /** The file fields `after` holds differently from `before`. */
-  const changedFields = (before: Todo, after: Todo): (keyof FileTodo)[] =>
+  const changedFields = (before: Todo, after: Todo): EditField[] =>
     EDIT_FIELDS.filter((f) => (f === 'parent' ? before.parentId !== after.parentId : JSON.stringify(before[f]) !== JSON.stringify(after[f])))
-  /** Notes the fields a Kanso edit took each to-do from `before` to `after`. */
+  /** Notes the fields a Kanso edit took each to-do from `before` to `after`, and what they held before its first edit. */
   const noteEdits = (before: readonly Todo[], after: readonly Todo[]): void => {
     const old = new Map(before.map((t) => [t.id, t]))
     for (const t of after) {
@@ -223,9 +227,10 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (!prev || prev === t) continue
       const changed = changedFields(prev, t)
       if (!changed.length) continue
-      const set = edited.get(t.id) ?? new Set<keyof FileTodo>()
-      for (const f of changed) set.add(f)
-      edited.set(t.id, set)
+      const values = edited.get(t.id) ?? new Map<EditField, unknown>()
+      // The file's value before the edit: for a parent, its address.
+      for (const f of changed) if (!values.has(f)) values.set(f, f === 'parent' ? (parentOf(before, prev)?.ref ?? null) : prev[f])
+      edited.set(t.id, values)
     }
   }
 
@@ -949,7 +954,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const mine: FileTodo = { id, ref, title, status, priority, tags, links, description, notes, createdAt, updatedAt, doneAt, parent, ...(w.record.extra ? { extra: w.record.extra } : {}) }
     // Not known (edited before a restart, or a conflict kept without them): every field.
     const mineFields = edited.get(id)
-    const fields = !mineFields || (prev && !prev.fields) ? undefined : [...new Set([...(prev?.fields ?? []), ...mineFields])]
+    const fields = !mineFields || (prev && !prev.fields) ? undefined : [...new Set([...(prev?.fields ?? []), ...mineFields.keys()])]
     return { file: w.path, mine, at: prev?.at ?? Date.now(), ...(fields ? { fields } : {}) }
   }
 
@@ -980,10 +985,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   /**
-   * Patches one list file with its items' writes and removals in a single write. An item changed outside since last
-   * read or written is a conflict and waits for the next read (unless forced); one gone from the file waits too; so do
-   * all when the file is gone or no longer a list. Records go into `next`, conflicts into `conflicts`, the text written
-   * into `wrote`; returns the items written.
+   * Patches one list file with its items' writes and removals in a single write. An item changed outside since it was
+   * read is read first by `writeFiles`; one gone from the file is never recreated, and one that changed again since
+   * that read is a conflict and waits for the next read (unless forced); so do all when the file is gone or no longer
+   * a list. Records go into `next`, conflicts into `conflicts`, the text written into `wrote`; returns the items
+   * written.
    */
   const writeList = async (
     file: string,
@@ -1060,12 +1066,23 @@ export default function activate(orca: OrcaWorkerApi): void {
     ...listProblems(file, text, todos).map((p) => ({ ...p, file: baseName(file) }))
   ]
 
+  /** The fields Kanso edited that the file changed too, to another value: the file wins for those and the conflict names them. */
+  const clashFields = (mine: FileTodoView, file: FileTodoView, values: ReadonlyMap<EditField, unknown>): EditField[] =>
+    [...values].flatMap(([f, base]) => {
+      const [a, b] = [mine[f], file[f]]
+      if (JSON.stringify(a) === JSON.stringify(b)) return []
+      return base === undefined || JSON.stringify(b) !== JSON.stringify(base) ? [f] : []
+    })
+
   /**
-   * Writes changed files and deletes stale ones, then each connected folder's status. A file changed outside and newer
-   * is a conflict and waits for the next read (unless forced); a file that does not parse is never overwritten. List
-   * items are patched into their list, one write per list; a to-do without a file goes into its folder's list file when
-   * it has one. Conflicts of deleted to-dos are dropped. `read`: problems a read just found, by lower-case project (else
-   * the last ones stay); `only`: one project. Returns the files and items written.
+   * Writes changed files and deletes stale ones, then each connected folder's status. A file changed outside since
+   * Kanso read it is read first, the file winning, then only the fields edited in Kanso that the file did not change
+   * too are applied: one changed on both sides keeps the file's value and is a conflict. A file Kanso synced that is
+   * missing is never recreated; the next read decides. A to-do without a file is written as before. A file that does
+   * not parse is never overwritten. List items are patched into their list, one write per list; a to-do without a file
+   * goes into its folder's list file when it has one. Conflicts of deleted to-dos are dropped. `read`: problems a read
+   * just found, by lower-case project (else the last ones stay); `only`: one project. Returns the files and items
+   * written.
    */
   const writeFiles = async (
     todos: readonly Todo[],
@@ -1106,11 +1123,83 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (pick) lists.set(folder.dir, `${folder.dir}/${pick}`)
     }
     const plan = planWrites(todos, new Map([...map].filter(([key]) => live.has(key))), synced, taken, lists)
-    const next = { ...synced }
+    /** The records as Kanso last read or wrote them, then as the reads below found them. */
+    let base: Synced = { ...synced }
+    let next: Synced = { ...synced }
     const refused = new Map<string, Problems>()
     const stored = await loadConflicts()
     const conflicts = { ...stored }
     let written = 0
+    let current = [...todos]
+    /** Writes whose file or item changed outside: read first, then only the fields edited in Kanso re-applied. */
+    const prepared = new Map<string, FileWrite>()
+    /** Paths to read again: their file's text, with the project it belongs to. */
+    const reads: { path: string; project: string; text: string }[] = []
+    const texts = new Map<string, string | null>()
+    for (const w of plan.write) {
+      if (forced.has(w.todo.id) || base[w.path]?.id !== w.todo.id) continue
+      const at = splitListPath(w.path)
+      try {
+        const file = at?.file ?? w.path
+        if (!texts.has(file)) texts.set(file, await readText(file))
+        const text = texts.get(file) ?? null
+        if (text === null) continue
+        if (at) {
+          const item = isListFile(text) ? parseList(text).items.find((i) => i.key === at.key) : undefined
+          const lines = item ? itemHash(text, at.key) : null
+          // A line gone or unchanged: the write patches it as it is. Without item hashes it is read.
+          if (!item || lines === null || (base[w.path].lines !== undefined && lines === base[w.path].lines)) continue
+          reads.push({ path: w.path, project: base[w.path].project, text: listItemFile(item) })
+        } else {
+          const parsed = parseTodoFile(text, baseName(w.path))
+          if (typeof parsed === 'string' || (parsed.id && parsed.id !== w.todo.id) || fileHash(parsed) === base[w.path].hash) continue
+          reads.push({ path: w.path, project: base[w.path].project, text })
+        }
+      } catch (error) {
+        orca.log(`Could not read ${w.path}: ${message(error)}`)
+      }
+    }
+    if (reads.length) {
+      const now = Date.now()
+      // The file wins: it changed outside since Kanso read it, whatever its `updated` says.
+      const merged = mergeFiles(current, reads, [], base, now, newId, new Set(), new Set(), new Set(), new Set(reads.map((r) => r.path)))
+      base = merged.synced
+      // A list item's lines are as its list has them now.
+      for (const read of reads) {
+        const at = splitListPath(read.path)
+        const text = at ? texts.get(at.file) : undefined
+        const lines = at && text ? itemHash(text, at.key) : null
+        if (at && lines !== null) base[read.path] = { ...base[read.path], lines }
+      }
+      next = { ...base }
+      current = await save(merged.todos)
+      const readAt = new Map(reads.map((r) => [r.path, r]))
+      for (const w of plan.write) {
+        if (!readAt.has(w.path)) continue
+        const rec = base[w.path]
+        const local = current.find((t) => t.id === rec?.id)
+        if (!rec || !local) continue
+        // An edit not known (before a restart): every field counts, and the file's value stays.
+        const values: ReadonlyMap<EditField, unknown> = edited.get(local.id) ?? new Map(EDIT_FIELDS.map((f): [EditField, unknown] => [f, undefined]))
+        const view = viewAt(w.path, fileView(current, local))
+        const clash = clashFields(w.todo, view, values)
+        const keep = [...values.keys()].filter((f) => !clash.includes(f))
+        const applied = applyMine(local, w.todo, now, keep)
+        const todo: FileTodoView = fileView(current, keep.includes('parent') ? { ...applied, parentId: w.todo.parentId } : applied)
+        const file = viewAt(w.path, todo)
+        // Written now, so no `kept`; a list item's `lines` are set by the patch.
+        const { kept: _kept, lines: _lines, ...rest } = rec
+        prepared.set(w.path, {
+          path: w.path,
+          todo,
+          text: splitListPath(w.path) ? '' : serializeTodo({ ...file, extra: rec.extra }),
+          record: { ...rest, id: todo.id, hash: fileHash(file), project: rec.project }
+        })
+        edited.delete(todo.id)
+        if (clash.length) conflicts[todo.id] = { file: w.path, mine: w.todo, at: conflicts[todo.id]?.at ?? now, fields: clash }
+        else delete conflicts[todo.id]
+      }
+    }
     /** List items to write and remove, by list file. */
     const items = new Map<string, { writes: FileWrite[]; removes: string[] }>()
     const itemsOf = (file: string): { writes: FileWrite[]; removes: string[] } => {
@@ -1118,22 +1207,28 @@ export default function activate(orca: OrcaWorkerApi): void {
       items.set(file, group)
       return group
     }
-    for (const w of plan.write) {
+    for (const planned of plan.write) {
+      const done = prepared.get(planned.path)
+      const w = done ?? planned
       const at = splitListPath(w.path)
       if (at) {
         itemsOf(at.file).writes.push(w)
         continue
       }
       try {
-        const existing = await readText(w.path)
-        const refusal = writeRefusal(existing, w.todo, synced[w.path])
-        if (refusal && !(refusal === 'changed' && forced.has(w.todo.id))) {
-          const parsed = refusal === 'unparseable' && existing !== null ? parseTodoFile(existing, baseName(w.path)) : null
-          if (typeof parsed === 'string') {
-            refused.set(w.record.project, [...(refused.get(w.record.project) ?? []), { file: baseName(w.path), error: parsed, level: 'error' }])
+        if (!done) {
+          const existing = await readText(w.path)
+          const refusal = writeRefusal(existing, w.todo, base[w.path])
+          // A file Kanso synced that is missing is never recreated: the next read decides.
+          if (refusal === 'gone') continue
+          if (refusal && !(refusal === 'changed' && forced.has(w.todo.id))) {
+            const parsed = refusal === 'unparseable' && existing !== null ? parseTodoFile(existing, baseName(w.path)) : null
+            if (typeof parsed === 'string') {
+              refused.set(w.record.project, [...(refused.get(w.record.project) ?? []), { file: baseName(w.path), error: parsed, level: 'error' }])
+            }
+            if (refusal === 'changed') conflicts[w.todo.id] = conflictOf(w, conflicts[w.todo.id])
+            continue
           }
-          if (refusal === 'changed') conflicts[w.todo.id] = conflictOf(w, conflicts[w.todo.id])
-          continue
         }
         await writeOwn(w.path, w.text)
         edited.delete(w.todo.id)
@@ -1161,15 +1256,15 @@ export default function activate(orca: OrcaWorkerApi): void {
     const wrote = new Map<string, string>()
     for (const [file, group] of items) {
       try {
-        written += await writeList(file, group.writes, group.removes, synced, next, conflicts, wrote)
+        written += await writeList(file, group.writes, group.removes, base, next, conflicts, wrote)
       } catch (error) {
         orca.log(`Could not write ${file}: ${message(error)}`)
       }
     }
     await orca.storage.set(FILES_KEY, next)
-    for (const id of Object.keys(conflicts)) if (!todos.some((t) => t.id === id)) delete conflicts[id]
+    for (const id of Object.keys(conflicts)) if (!current.some((t) => t.id === id)) delete conflicts[id]
     if (JSON.stringify(conflicts) !== JSON.stringify(stored)) await orca.storage.set(CONFLICTS_KEY, conflicts)
-    for (const id of edited.keys()) if (!todos.some((t) => t.id === id)) edited.delete(id)
+    for (const id of edited.keys()) if (!current.some((t) => t.id === id)) edited.delete(id)
 
     const before = await loadStatus()
     const imported = await loadImported()
@@ -1186,7 +1281,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const folder = map.get(key)
       let problems = [...(read.get(key) ?? prev?.problems ?? [])]
       for (const r of refused.get(key) ?? []) if (!problems.some((q) => q.file === r.file)) problems.push(r)
-      for (const [file, text] of wrote) if (folder && inDir(file, folder.dir)) problems = withListProblems(problems, file, text, todos)
+      for (const [file, text] of wrote) if (folder && inDir(file, folder.dir)) problems = withListProblems(problems, file, text, current)
       const imports = folder ? await importsOf(folder, imported).catch(() => []) : []
       status[key] = {
         state: !folder ? 'no-repo' : gone.has(key) ? 'no-folder' : 'ok',

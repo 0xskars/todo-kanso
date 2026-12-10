@@ -216,16 +216,29 @@ test('writes only changed files, keeps recorded names, deletes removed and moved
   assert.deepEqual(two.write.map((w) => w.path), ['/repo/web/todos/WEB-3.md', '/repo/web/todos/WEB-3-2.md'])
 })
 
-test('a file is not overwritten when it holds another to-do or a newer outside change', () => {
+test('a file is not overwritten when it holds another to-do, changed outside, or is gone', () => {
   const a = todo({ id: 'a', updatedAt: T0 + 10 })
   const rec = { id: 'a', hash: fileHash(todo({ id: 'a' })), project: 'web' }
   assert.ok(shouldWrite(null, a, undefined))
   assert.ok(shouldWrite(serializeTodo(todo({ id: 'a' })), a, rec))
   assert.ok(!shouldWrite(serializeTodo(todo({ id: 'other' })), a, rec))
   assert.ok(!shouldWrite(serializeTodo(todo({ id: 'a', title: 'Pulled', updatedAt: T0 + 20 })), a, rec))
-  assert.ok(shouldWrite(serializeTodo(todo({ id: 'a', title: 'Older', updatedAt: T0 + 5 })), a, rec))
+  assert.ok(!shouldWrite(serializeTodo(todo({ id: 'a', title: 'Older', updatedAt: T0 + 5 })), a, rec), 'changed outside, whatever its updated says')
+  assert.ok(!shouldWrite(null, a, rec), 'a synced file that is gone is not recreated')
   assert.ok(!shouldWrite('---\ntitle: half\nstatus: soon\n---\n', a, rec), 'a file that does not parse is never overwritten')
   assert.ok(!shouldWrite('---\ntitle: unclosed\n', a, undefined))
+})
+
+test('a forced read takes a file changed outside whatever its updated says', () => {
+  const dir = '/repo/web/todos'
+  const path = `${dir}/WEB-1.md`
+  const mine = todo({ id: 'a', ref: 'WEB-1', title: 'Mine', updatedAt: T0 + 50 })
+  const read = todo({ id: 'a', ref: 'WEB-1', title: 'Original' })
+  const file = { path, project: 'web', text: serializeTodo(todo({ id: 'a', ref: 'WEB-1', title: 'Outside', description: 'From the file.', updatedAt: T0 + 10 })) }
+  const synced = { [path]: { id: 'a', hash: fileHash(read), project: 'web' } }
+  assert.equal(mergeFiles([mine], [file], [], synced, T0 + 100, () => 'new').todos[0].title, 'Mine', 'newer updated wins')
+  const forced = mergeFiles([mine], [file], [], synced, T0 + 100, () => 'new', new Set(), new Set(), new Set(), new Set([path]))
+  assert.deepEqual([forced.todos[0].title, forced.todos[0].description], ['Outside', 'From the file.'])
 })
 
 test('refresh: new files add, changed files update, deleted files remove; both changed, newest wins', () => {
@@ -644,12 +657,14 @@ test('applyMine with the edited fields keeps a change the file made to another f
   assert.deepEqual([done.title, done.priority, done.status, done.doneAt], ['Fix login on Safari 17', 'high', 'done', T0 + 5])
 })
 
-test('writeRefusal tells a changed file from one that does not parse or holds another to-do', () => {
+test('writeRefusal tells a changed or gone file from one that does not parse or holds another to-do', () => {
   const a = fileFields(todo({ id: 'a', title: 'Mine', updatedAt: T0 + 10 }))
   const rec = { id: 'a', hash: fileHash(fileFields(todo({ id: 'a' }))), project: 'web' }
   assert.equal(writeRefusal(null, a, undefined), null)
+  assert.equal(writeRefusal(null, a, rec), 'gone')
   assert.equal(writeRefusal(serializeTodo(todo({ id: 'a' })), a, rec), null)
   assert.equal(writeRefusal(serializeTodo(todo({ id: 'a', title: 'Pulled', updatedAt: T0 + 20 })), a, rec), 'changed')
+  assert.equal(writeRefusal(serializeTodo(todo({ id: 'a', title: 'Older', updatedAt: T0 + 5 })), a, rec), 'changed', 'its updated does not matter')
   assert.equal(writeRefusal('---\ntitle: half\nstatus: soon\n---\n', a, rec), 'unparseable')
   assert.equal(writeRefusal(serializeTodo(todo({ id: 'other' })), a, rec), 'other')
 })
