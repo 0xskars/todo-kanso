@@ -81,6 +81,9 @@ const SCENES = {
   'fw-menu': { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => tab.click('[data-action="menu"][data-value="scope"]', '.scope .menu-list [data-value="follow"]') },
   'fw-following': { page: 'panel', ui: { follow: true }, notesUi: { collapsed: true }, ready: '.scope.is-following', steps: followingWeb },
   'fw-following-300': { page: 'panel', ui: { follow: true }, size: [300, 800], notesUi: { collapsed: true }, ready: '.scope.is-following', steps: followingWeb },
+  'px-projects': { page: 'panel', notesUi: { collapsed: true }, steps: openProjects },
+  'px-projects-300': { page: 'panel', size: [300, 800], notesUi: { collapsed: true }, steps: openProjects },
+  'rm-confirm': { page: 'panel', notesUi: { collapsed: true }, steps: openDeleteConfirm },
   'l-settings': {
     page: 'panel',
     notesUi: { collapsed: true },
@@ -259,6 +262,13 @@ async function openFolder(tab, loaded) {
   await tab.click('.proj-more [data-action="menu-pick"][data-value="folder"]', '.proj-more .menu-list')
   if (loaded) await tab.waitFor(() => document.querySelector('.proj-more [data-value="folder-other"]') && document.querySelectorAll('.proj-more .menu-item').length > 3)
   await tab.fit('.proj-more .menu-list')
+}
+
+/** Web's ⋯ → Delete, the confirm a connected project shows. */
+async function openDeleteConfirm(tab) {
+  await openProjects(tab)
+  await tab.click('[data-action="menu"][data-value="proj:Web"]', '.proj-more .menu-list')
+  await tab.click('.proj-more [data-action="menu-pick"][data-value="delete"]', '.proj-row.is-confirm')
 }
 
 /** WEB-3, an item of Web's list file, with its File row shown. */

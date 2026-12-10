@@ -80,6 +80,7 @@ const storage: Record<string, unknown> = {
   projects,
   notes,
   tagColors: {},
+  refs: { prefixes: { web: 'WEB', api: 'API', docs: 'DOC', mobile: 'MOB' }, next: { WEB: 8, API: 3, DOC: 2 } },
   'folders.status': {
     web: {
       state: 'ok',
