@@ -173,12 +173,14 @@ export function serializeTodo(todo: FileTodo): string {
     line('priority', todo.priority ?? ''),
     line('labels', `[${todo.tags.map((t) => scalar(t, true)).join(', ')}]`),
     todo.links.length ? ['links:', ...todo.links.map((l) => `  - ${scalar(l)}`)].join('\n') : 'links: []',
-    line('created', iso(todo.createdAt)),
-    line('updated', iso(todo.updatedAt)),
-    line('completed', iso(todo.doneAt)),
+    // No date at all reads back as none: never the epoch.
+    line('created', todo.createdAt ? iso(todo.createdAt) : ''),
+    line('updated', todo.updatedAt ? iso(todo.updatedAt) : ''),
+    line('completed', todo.doneAt ? iso(todo.doneAt) : ''),
     ...(todo.extra ? [todo.extra] : [])
   ]
-  const body = [trimBlock(todo.description), '## Notes', trimBlock(todo.notes)].filter(Boolean).join('\n\n')
+  const notes = trimBlock(todo.notes)
+  const body = [trimBlock(todo.description), notes ? `## Notes\n\n${notes}` : ''].filter(Boolean).join('\n\n')
   return `---\n${front.join('\n')}\n---\n\n${body}\n`
 }
 
@@ -687,18 +689,23 @@ export function mergeFiles(
     if (!fileWins) continue
     parents.push({ id, file: file.path, ref: parentRef })
     const { parent: _changed, extra: _y, ...fields } = parsed
-    // A list item keeps Kanso's creation date unless its line has one, and the exact completion time on the same day; first read, its empty notes keep Kanso's.
-    const listed = list
-      ? {
-          notes: rec || parsed.notes ? parsed.notes : local.notes,
-          createdAt: parsed.createdAt || local.createdAt,
-          doneAt: parsed.status !== 'done' ? null : parsed.doneAt && day(parsed.doneAt) !== day(local.doneAt ?? 0) ? parsed.doneAt : (local.doneAt ?? now)
-        }
-      : {}
+    // A file without dates keeps Kanso's creation date; a done item keeps Kanso's completion time when its line only has the day; a list item's empty notes keep Kanso's.
+    const dates = {
+      notes: list && !rec && !parsed.notes ? local.notes : parsed.notes,
+      createdAt: parsed.createdAt || local.createdAt,
+      doneAt:
+        parsed.status !== 'done'
+          ? null
+          : list
+            ? parsed.doneAt && day(parsed.doneAt) !== day(local.doneAt ?? 0)
+              ? parsed.doneAt
+              : (local.doneAt ?? now)
+            : parsed.doneAt || local.doneAt || now
+    }
     const todo: Todo = {
       ...local,
       ...fields,
-      ...listed,
+      ...dates,
       id,
       ref: parsed.ref || local.ref,
       project,

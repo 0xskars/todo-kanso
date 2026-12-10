@@ -241,6 +241,22 @@ test('a forced read takes a file changed outside whatever its updated says', () 
   assert.deepEqual([forced.todos[0].title, forced.todos[0].description], ['Outside', 'From the file.'])
 })
 
+test('a file without dates keeps the to-do’s creation and completion dates, and no empty Notes heading is written', () => {
+  const dir = '/repo/web/todos'
+  const path = `${dir}/WEB-1.md`
+  const mine = todo({ id: 'a', ref: 'WEB-1', createdAt: T0, status: 'done', doneAt: T0 + 5, updatedAt: T0 + 50 })
+  const read = todo({ id: 'a', ref: 'WEB-1', title: 'Original' })
+  const text = '---\nid: a\nref: WEB-1\ntitle: Fix login\nstatus: done\n---\n\nBody\n'
+  const synced = { [path]: { id: 'a', hash: fileHash(read), project: 'web' } }
+  const merged = mergeFiles([mine], [{ path, project: 'web', text }], [], synced, T0 + 50, () => 'new', new Set(), new Set(), new Set(), new Set([path]))
+  const [mergedTodo] = merged.todos
+  assert.equal(mergedTodo.createdAt, T0, 'the file has no created date: Kanso’s stays')
+  assert.equal(mergedTodo.doneAt, T0 + 5, 'the file has no completed date: Kanso’s stays')
+  const written = serializeTodo(fileFields(mergedTodo))
+  assert.equal(written.includes('1970'), false, 'never the epoch')
+  assert.equal(written.includes('## Notes'), false, 'no heading for empty notes')
+})
+
 test('refresh: new files add, changed files update, deleted files remove; both changed, newest wins', () => {
   const dir = '/repo/web/todos'
   const a = todo({ id: 'a', ref: 'WEB-1', title: 'A', updatedAt: T0 })
@@ -352,7 +368,7 @@ test('files Kanso did not write keep their bytes until their to-do changes in Ka
   assert.deepEqual(plan.write.map((w) => w.path), [frontPath])
   assert.ok(shouldWrite(files[2].text, plan.write[0].todo, read.synced[frontPath]))
   assert.match(plan.write[0].text, new RegExp(`^---\\nid: n2\\nref: ${ship.ref}\\ntitle: Ship docs\\nstatus: doing\\n`))
-  assert.match(plan.write[0].text, /\nowner: sam\n---\n\nWrite the guide\.\n\n## Notes\n$/)
+  assert.match(plan.write[0].text, /\nowner: sam\n---\n\nWrite the guide\.\n$/)
   assert.equal(plan.write[0].record.kept, undefined, 'once written in Kanso’s format it syncs like any other')
 
   // An outside edit to a kept file wins while Kanso has not changed its to-do.
