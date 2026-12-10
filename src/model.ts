@@ -513,6 +513,34 @@ export function matchesScope(todo: Todo, scope: Scope, repos: ReadonlyMap<string
   return todo.links.some((href) => repoOf(href)?.toLowerCase() === name)
 }
 
+/** The focused workspace as the list follows it: its id, else its name and branch; terminal changes keep it. */
+export function workspaceKey(context: { workspaceId?: string; displayName: string; branch: string } | null): string | null {
+  if (!context) return null
+  return context.workspaceId ?? `${context.displayName}\n${context.branch}`
+}
+
+/**
+ * The scope that follows a workspace (its `workspaces.list` row): a project linked to its repo (one with a folder,
+ * then the first by name), else the repo when a to-do links it, else all. Worktrees of a repo share it.
+ */
+export function followScope(
+  row: { project: string | null } | null | undefined,
+  projects: readonly { name: string; repo: string | null; folder: string | null }[],
+  todos: readonly Todo[]
+): Scope {
+  const key = row?.project?.toLowerCase()
+  if (!key) return 'all'
+  const linked = projects
+    .filter((p) => p.repo?.toLowerCase() === key)
+    .sort((a, b) => Number(b.folder !== null) - Number(a.folder !== null) || a.name.localeCompare(b.name))
+  if (linked.length) return `project:${linked[0].name}`
+  for (const t of todos) {
+    const repo = t.links.flatMap((href) => repoOf(href) ?? []).find((r) => r.toLowerCase() === key)
+    if (repo) return `repo:${repo}`
+  }
+  return 'all'
+}
+
 /**
  * Projects (every record, even empty, then any other a to-do names), repos (from links and linked projects) and
  * workspaces with their open counts; a workspace is named by its newest session.
@@ -678,7 +706,7 @@ export function subProgress(todos: readonly Todo[], id: string): { done: number;
 }
 
 /** `WEB-12`: prefix and number. */
-export const REF_PATTERN = /^([A-Z0-9]{1,4})-([1-9]\d*)$/
+export const REF_PATTERN = /^([A-Z0-9]{1,6})-([1-9]\d*)$/
 
 const stringOrNull = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
 

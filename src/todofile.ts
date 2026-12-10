@@ -1,5 +1,6 @@
 // File storage, pure side: one to-do as a markdown file in its project's connected folder, and what to write, read and delete.
-import { canonicalProject, edgeOrder, isStatus, normalizeLink, parentOf, parentProblem, REF_PATTERN, type Priority, type Status, type Todo } from './model'
+import { canonicalProject, edgeOrder, isStatus, normalizeLink, parentOf, parentProblem, parseTodos, REF_PATTERN, type Priority, type Status, type Todo } from './model'
+import { LIST_MARKER, listPath, splitListPath } from './listfile'
 import { isConnected, type Project } from './projects'
 
 export const TODO_DIR = '.kanso/todos'
@@ -22,8 +23,9 @@ export const fileView = (todos: readonly Todo[], todo: Todo): Todo & { parent: s
 /**
  * A file as last synced: its to-do, content hash, lower-case project and the unknown front-matter lines to write back.
  * `kept`: a file Kanso did not write, left byte for byte until its to-do changes in Kanso; the hash of the to-do as read.
+ * A list item is recorded at `file#key` (`listPath`); `lines`: the hash of its lines as last read or written (`itemHash`).
  */
-export type SyncRecord = { id: string; hash: string; project: string; extra?: string; kept?: string }
+export type SyncRecord = { id: string; hash: string; project: string; extra?: string; kept?: string; lines?: string }
 export type Synced = Record<string, SyncRecord>
 
 /** Storage key of each connected project's folder status, by lower-case project. */
@@ -31,16 +33,22 @@ export const FOLDER_STATUS_KEY = 'folders.status'
 /** Storage key set once `storage.mode` and old file records became connected folders. */
 export const MIGRATED_KEY = 'folders.migrated'
 
-/** `ok`; `no-repo`: no local checkout open in Orca; `no-folder`: a folder that held synced files is gone (writes pause). `problems[].file` is relative to the folder; `imports`: todo.txt files not yet imported, repo-relative, with their task count. */
+/** A file's problem: an `error` line is not read, a `warning` line is read maybe not as meant. `file` is relative to the folder; `ref`: the address on that line; `tasks` set for a file that holds several. */
+export type FolderProblem = { file: string; error: string; level: 'error' | 'warning'; line?: number; ref?: string; tasks?: number }
+
+/** `ok`; `no-repo`: no local checkout open in Orca; `no-folder`: a folder that held synced files is gone (writes pause). `imports`: todo.txt files not yet imported, repo-relative, with their task count. */
 export type FolderStatus = {
   state: 'ok' | 'no-repo' | 'no-folder'
   files: number
-  problems: { file: string; error: string }[]
+  problems: FolderProblem[]
   imports?: { file: string; tasks: number }[]
   at: number
 }
 export type FolderStatuses = Record<string, FolderStatus>
 
+const count = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0
+
+/** Problems stored before levels existed read as errors. */
 export function parseFolderStatuses(value: unknown): FolderStatuses {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
   return Object.fromEntries(
@@ -48,9 +56,19 @@ export function parseFolderStatuses(value: unknown): FolderStatuses {
       const r = typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : null
       if (!r || (r.state !== 'ok' && r.state !== 'no-repo' && r.state !== 'no-folder')) return []
       const problems = Array.isArray(r.problems)
-        ? r.problems.flatMap((p): FolderStatus['problems'] => {
+        ? r.problems.flatMap((p): FolderProblem[] => {
             const q = typeof p === 'object' && p !== null ? (p as Record<string, unknown>) : null
-            return q && typeof q.file === 'string' && typeof q.error === 'string' ? [{ file: q.file, error: q.error }] : []
+            if (!q || typeof q.file !== 'string' || typeof q.error !== 'string') return []
+            return [
+              {
+                file: q.file,
+                error: q.error,
+                level: q.level === 'warning' ? 'warning' : 'error',
+                ...(count(q.line) ? { line: q.line } : {}),
+                ...(typeof q.ref === 'string' && q.ref ? { ref: q.ref } : {}),
+                ...(count(q.tasks) ? { tasks: q.tasks } : {})
+              }
+            ]
           })
         : []
       const files = typeof r.files === 'number' && Number.isFinite(r.files) ? r.files : 0
@@ -64,6 +82,59 @@ export function parseFolderStatuses(value: unknown): FolderStatuses {
       return [[key.toLowerCase(), { state: r.state, files, problems, ...(imports.length ? { imports } : {}), at }]]
     })
   )
+}
+
+/** Storage key of the Kanso edits a changed file kept from being written, by to-do id. */
+export const CONFLICTS_KEY = 'folders.conflicts'
+
+/** A file's fields, as `Conflict.fields` names them. */
+const FILE_FIELDS: readonly (keyof FileTodo)[] = ['id', 'ref', 'title', 'status', 'priority', 'tags', 'links', 'description', 'notes', 'createdAt', 'updatedAt', 'doneAt', 'parent', 'extra']
+const isFileField = (v: unknown): v is keyof FileTodo => FILE_FIELDS.includes(v as keyof FileTodo)
+
+/**
+ * `file`: the file or list item path (`listPath`) that changed outside; `mine`: the edit not written; `fields`: the
+ * fields that edit changed (absent: all of them).
+ */
+export type Conflict = { file: string; mine: FileTodo; at: number; fields?: (keyof FileTodo)[] }
+
+export function parseConflicts(value: unknown): Record<string, Conflict> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([id, v]): [string, Conflict][] => {
+      const r = typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : null
+      if (!r || typeof r.file !== 'string' || !r.file || typeof r.at !== 'number' || !Number.isFinite(r.at)) return []
+      const [todo] = parseTodos([r.mine])
+      if (!todo) return []
+      const m = r.mine as Record<string, unknown>
+      const { sessions: _s, project: _p, parentId: _pa, order: _o, ...fields } = todo
+      const mine: FileTodo = {
+        ...fields,
+        ...(typeof m.parent === 'string' || m.parent === null ? { parent: m.parent } : {}),
+        ...(typeof m.extra === 'string' && m.extra ? { extra: m.extra } : {})
+      }
+      const changed = Array.isArray(r.fields) ? [...new Set(r.fields.filter(isFileField))] : undefined
+      return [[id, { file: r.file, mine, at: r.at, ...(changed ? { fields: changed } : {}) }]]
+    })
+  )
+}
+
+/**
+ * `todo` with the fields of `mine`, the edit a changed file kept from being written: only `fields` (all when absent),
+ * so a change made in the file to another field stays; its address, parent and place stay.
+ */
+export function applyMine(todo: Todo, mine: FileTodo, now: number, fields?: readonly (keyof FileTodo)[]): Todo {
+  const takes = (field: keyof FileTodo): boolean => !fields || fields.includes(field)
+  return {
+    ...todo,
+    ...(takes('title') ? { title: mine.title } : {}),
+    ...(takes('status') ? { status: mine.status, doneAt: mine.status === 'done' ? (mine.doneAt ?? todo.doneAt ?? now) : null } : {}),
+    ...(takes('priority') ? { priority: mine.priority } : {}),
+    ...(takes('tags') ? { tags: mine.tags } : {}),
+    ...(takes('links') ? { links: mine.links } : {}),
+    ...(takes('description') ? { description: mine.description } : {}),
+    ...(takes('notes') ? { notes: mine.notes } : {}),
+    updatedAt: now
+  }
 }
 
 const trimDir = (dir: string): string => dir.replace(/[\\/]+$/, '')
@@ -102,12 +173,14 @@ export function serializeTodo(todo: FileTodo): string {
     line('priority', todo.priority ?? ''),
     line('labels', `[${todo.tags.map((t) => scalar(t, true)).join(', ')}]`),
     todo.links.length ? ['links:', ...todo.links.map((l) => `  - ${scalar(l)}`)].join('\n') : 'links: []',
-    line('created', iso(todo.createdAt)),
-    line('updated', iso(todo.updatedAt)),
-    line('completed', iso(todo.doneAt)),
+    // No date at all reads back as none: never the epoch.
+    line('created', todo.createdAt ? iso(todo.createdAt) : ''),
+    line('updated', todo.updatedAt ? iso(todo.updatedAt) : ''),
+    line('completed', todo.doneAt ? iso(todo.doneAt) : ''),
     ...(todo.extra ? [todo.extra] : [])
   ]
-  const body = [trimBlock(todo.description), '## Notes', trimBlock(todo.notes)].filter(Boolean).join('\n\n')
+  const notes = trimBlock(todo.notes)
+  const body = [trimBlock(todo.description), notes ? `## Notes\n\n${notes}` : ''].filter(Boolean).join('\n\n')
   return `---\n${front.join('\n')}\n---\n\n${body}\n`
 }
 
@@ -204,6 +277,24 @@ function listTasks(lines: string[], name?: string): number {
   return !first.startsWith('# ') || LIST_NAME.test(base) || sections.size >= 2 ? tasks : 0
 }
 
+/** Top-level tasks of a file without front matter that reads as a list of to-dos, else 0. */
+export function fileTasks(text: string, name?: string): number {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
+  return lines[0]?.trim() === '---' ? 0 : listTasks(lines, name)
+}
+
+/** `text` opted in as a list file: the marker added to its front matter, or a front matter holding only it. */
+export function markList(text: string): string {
+  const lines = text.split('\n')
+  if (lines[0]?.trim() !== '---' || lines.findIndex((l, i) => i > 0 && l.trim() === '---') === -1) return `---\n${LIST_MARKER}\n---\n\n${text}`
+  const eol = lines[0].endsWith('\r') ? '\r' : ''
+  return [lines[0], `${LIST_MARKER}${eol}`, ...lines.slice(1)].join('\n')
+}
+
+/** The list file new to-dos go to, of a folder's list files: the only one, else `todo-list.md` (any case), else the first by name. */
+export const pickList = (names: readonly string[]): string | null =>
+  names.find((n) => n.toLowerCase() === 'todo-list.md') ?? [...names].sort()[0] ?? null
+
 function readTodoFile(text: string, name?: string): FileTodo | string {
   const lines = text.replace(/\r\n?/g, '\n').split('\n')
   const fronted = lines[0]?.trim() === '---'
@@ -211,7 +302,7 @@ function readTodoFile(text: string, name?: string): FileTodo | string {
   if (end === -1) return 'missing the --- line that closes the frontmatter'
   if (!fronted) {
     const tasks = listTasks(lines, name)
-    if (tasks) return `holds ${tasks} tasks; Todo Kanso reads one to-do per file`
+    if (tasks) return `holds ${tasks} tasks; add "${LIST_MARKER}" to its front matter to read it as a list, or split it into files`
   }
   const values: Record<string, string> = {}
   const lists: Record<string, string[]> = {}
@@ -309,6 +400,29 @@ export function fileHash(todo: FileTodo): string {
 /** The to-do's fields a person edits in Kanso; address, id and dates left out. */
 const keptHash = (todo: FileTodo): string => fileHash({ ...todo, id: '', ref: '', createdAt: 0, doneAt: null })
 
+const inList = (path: string): boolean => splitListPath(path) !== null
+
+const DAY = 86_400_000
+/** `ms` at the start of its UTC day: a list holds dates as YYYY-MM-DD. */
+const day = (ms: number): number => Math.floor(ms / DAY) * DAY
+
+/**
+ * What a list item holds of a to-do: no id; the completion day; no creation date (a line may not have one);
+ * a `---` line reads back as `***`.
+ */
+const listView = <T extends FileTodo>(todo: T): T => ({
+  ...todo,
+  id: '',
+  createdAt: 0,
+  updatedAt: 0,
+  doneAt: todo.doneAt ? day(todo.doneAt) : null,
+  description: todo.description.replace(/^---$/gm, '***'),
+  notes: todo.notes.replace(/^---$/gm, '***')
+})
+
+/** `todo` as the file at `path` holds it: a list item only its list fields. */
+export const viewAt = <T extends FileTodo>(path: string, todo: T): T => (inList(path) ? listView(todo) : todo)
+
 export function parseSynced(value: unknown): Synced {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
   return Object.fromEntries(
@@ -318,6 +432,7 @@ export function parseSynced(value: unknown): Synced {
       const base: SyncRecord = { id: rec.id, hash: rec.hash, project: rec.project }
       if (typeof rec.extra === 'string' && rec.extra) base.extra = rec.extra
       if (typeof rec.kept === 'string') base.kept = rec.kept
+      if (typeof rec.lines === 'string') base.lines = rec.lines
       return [[path, base]]
     })
   )
@@ -396,25 +511,33 @@ export function migrateToFolders(projects: readonly Project[], synced: Synced, c
   })
 }
 
+/** A file to write: its path (a list item's `listPath`), its to-do with the parent's address, its text and its record. */
+export type FileWrite = { path: string; todo: Todo & { parent: string | null }; text: string; record: SyncRecord }
+
 /**
  * Files to write (changed since last written) and to delete. A to-do keeps its recorded file in its
- * project's folder; a new one gets `<REF>.md`, or `<REF>-2.md` and so on when `taken` (paths present in
- * the folders) or another record holds that name. A kept file is written only once its to-do changed in
- * Kanso. Deleted: files of to-dos gone or moved to another project, only in connected folders; a
- * project not connected for now keeps its files.
+ * project's folder; a new one gets an item in the folder's list file (`lists`, by folder) when it has one,
+ * else `<REF>.md`, or `<REF>-2.md` and so on when `taken` (paths present in the folders) or another record
+ * holds that name. A kept file is written only once its to-do changed in Kanso. Deleted: files of to-dos
+ * gone or moved to another project, only in connected folders; a project not connected for now keeps its
+ * files. A list item's `text` is empty: the worker patches it into its list.
  */
 export function planWrites(
   todos: readonly Todo[],
   folders: Folders,
   synced: Synced,
-  taken: ReadonlySet<string>
-): { write: { path: string; todo: Todo; text: string; record: SyncRecord }[]; remove: string[] } {
+  taken: ReadonlySet<string>,
+  lists: ReadonlyMap<string, string> = new Map()
+): { write: FileWrite[]; remove: string[] } {
   const desired = new Map<string, Todo & { parent: string | null }>()
   const claimed = new Set(Object.keys(synced))
   for (const t of todos) {
     const folder = t.project && t.ref ? folders.get(t.project.toLowerCase()) : undefined
     if (!folder) continue
     let path = pathOf(synced, t.id, folder.dir)
+    const list = path ? undefined : lists.get(folder.dir)
+    const item = list && listPath(list, t.ref)
+    if (item && !claimed.has(item) && !desired.has(item)) path = item
     if (!path) {
       const base = todoPath(folder.dir, t.ref).slice(0, -3)
       for (let n = 1; !path; n++) {
@@ -427,12 +550,13 @@ export function planWrites(
   const extraOf = (path: string, id: string): string | undefined =>
     synced[path]?.id === id ? synced[path].extra : Object.values(synced).find((r) => r.id === id && r.extra)?.extra
   const write = [...desired].flatMap(([path, todo]) => {
-    const hash = fileHash(todo)
+    const view = viewAt(path, todo)
+    const hash = fileHash(view)
     const rec = synced[path]
-    if (rec?.id === todo.id && (rec.hash === hash || rec.kept === keptHash(todo))) return []
+    if (rec?.id === todo.id && (rec.hash === hash || rec.kept === keptHash(view))) return []
     const extra = extraOf(path, todo.id)
     const record = withExtra({ id: todo.id, hash, project: todo.project!.toLowerCase() }, extra)
-    return [{ path, todo, text: serializeTodo({ ...todo, extra }), record }]
+    return [{ path, todo, text: inList(path) ? '' : serializeTodo({ ...todo, extra }), record }]
   })
   const byId = new Map(todos.map((t) => [t.id, t]))
   const remove = Object.entries(synced)
@@ -446,26 +570,41 @@ export function planWrites(
 }
 
 /**
- * Whether to overwrite `existing` with `todo`: not when it does not parse (a person's half-edited
- * work), nor when it holds another to-do (Refresh imports it), nor when it changed since last synced
- * and its `updated` is newer.
+ * Why not to overwrite `existing` with `todo`: `unparseable` (a person's half-edited work), `other` (it holds
+ * another to-do; Refresh imports it), `gone` (a file Kanso synced is missing; the next read decides), `changed`
+ * (changed outside since Kanso read it, whatever its `updated` says); null to write.
  */
-export function shouldWrite(existing: string | null, todo: FileTodo, rec: SyncRecord | undefined): boolean {
-  if (existing === null) return true
+export function writeRefusal(existing: string | null, todo: FileTodo, rec: SyncRecord | undefined): 'unparseable' | 'other' | 'gone' | 'changed' | null {
+  if (existing === null) return rec ? 'gone' : null
   const parsed = parseTodoFile(existing)
-  if (typeof parsed === 'string') return false
-  if (parsed.id && parsed.id !== todo.id) return false
+  if (typeof parsed === 'string') return 'unparseable'
+  if (parsed.id && parsed.id !== todo.id) return 'other'
   const hash = fileHash(parsed)
-  return hash === rec?.hash || hash === fileHash(todo) || parsed.updatedAt <= todo.updatedAt
+  if (hash === fileHash(todo)) return null
+  return rec && hash !== rec.hash ? 'changed' : null
 }
 
-export type RefreshSummary = { added: number; updated: number; removed: number; errors: { file: string; error: string }[] }
+export const shouldWrite = (existing: string | null, todo: FileTodo, rec: SyncRecord | undefined): boolean => writeRefusal(existing, todo, rec) === null
+
+/** `tasks`: a file without front matter that holds several, reported instead of read. */
+export type RefreshSummary = { added: number; updated: number; removed: number; errors: { file: string; error: string; tasks?: number }[] }
+
+/** A list item's problem is its list file's, led by the item's key. */
+const errorAt = (path: string, error: string): { file: string; error: string } => {
+  const at = splitListPath(path)
+  return at ? { file: at.file, error: `${at.key}: ${error}` } : { file: path, error }
+}
 
 /**
  * Merges the files read from `dirs`: new ones become to-dos, changed ones update theirs (both
  * changed: newest `updated` wins, or the file when Kanso did not change a kept one), and synced files
  * now missing remove their to-dos. A file read without a record is kept (no write until a Kanso
- * edit), unless Kanso just created it (`created`).
+ * edit), unless Kanso just created it (`created`). List items come as files at `listPath(file, key)`:
+ * one changed in its list since last synced wins (a list has no `updated`) and sets only the fields a
+ * list holds; one without a record takes the to-do of its address that no file read holds. `held`:
+ * list files with lines that did not read, whose missing items stay. `protect`: paths whose to-dos and
+ * records stay while missing (an item whose line does not read). `force`: paths whose file wins
+ * whatever its `updated` says (read just before a write, so nothing is overwritten).
  */
 export function mergeFiles(
   todos: readonly Todo[],
@@ -474,7 +613,10 @@ export function mergeFiles(
   synced: Synced,
   now: number,
   newId: () => string,
-  created: ReadonlySet<string> = new Set()
+  created: ReadonlySet<string> = new Set(),
+  held: ReadonlySet<string> = new Set(),
+  protect: ReadonlySet<string> = new Set(),
+  force: ReadonlySet<string> = new Set()
 ): { todos: Todo[]; synced: Synced; summary: RefreshSummary } {
   let next = [...todos]
   const nextSynced = { ...synced }
@@ -484,20 +626,36 @@ export function mergeFiles(
   const parents: { id: string; file: string; ref: string | null }[] = []
   /** Kept files read this pass; their `kept` hash is taken once parents are resolved. */
   const kept: string[] = []
+  const present = new Set(files.filter((f) => !isSkippedFile(baseName(f.path))).map((f) => f.path))
+  /** To-dos whose recorded file was read this pass. */
+  const recorded = new Set(Object.entries(synced).flatMap(([path, rec]) => (present.has(path) ? [rec.id] : [])))
   for (const file of files) {
-    if (isSkippedFile(baseName(file.path))) continue
-    const parsed = parseTodoFile(file.text, baseName(file.path))
+    const name = baseName(file.path)
+    if (isSkippedFile(name)) continue
+    const list = inList(file.path)
+    const parsed = parseTodoFile(file.text, name)
     if (typeof parsed === 'string') {
-      summary.errors.push({ file: file.path, error: parsed })
+      const tasks = list ? 0 : fileTasks(file.text, name)
+      summary.errors.push({ ...errorAt(file.path, parsed), ...(tasks ? { tasks } : {}) })
       continue
     }
     const rec = synced[file.path]
-    const id = parsed.id || rec?.id || newId()
-    seenIds.add(id)
-    const hash = fileHash(parsed)
     const project = canonicalProject(next, file.project)
-    const record = withExtra({ id, hash, project: project.toLowerCase() }, parsed.extra)
+    const lower = project.toLowerCase()
+    // Read without a record, a file is matched by id (above) or else by address among the to-dos without a project or in this one.
+    const addressed =
+      !rec && parsed.ref
+        ? next.find(
+            (t) => t.ref === parsed.ref && (!t.project || t.project.toLowerCase() === lower) && !seenIds.has(t.id) && !recorded.has(t.id)
+          )
+        : undefined
+    const id = parsed.id || rec?.id || addressed?.id || newId()
+    seenIds.add(id)
+    const hash = fileHash(viewAt(file.path, parsed))
+    const record = withExtra({ id, hash, project: lower }, parsed.extra)
     const local = next.find((t) => t.id === id)
+    // A matched to-do moves into the project, even when the file holds it unchanged.
+    if (!rec && local && local.project !== project) next = next.map((t) => (t.id === id ? { ...t, project } : t))
     const parentRef = parsed.parent ?? null
     if (!local) {
       parents.push({ id, file: file.path, ref: parentRef })
@@ -510,19 +668,20 @@ export function mergeFiles(
         parentId: null,
         order: edgeOrder(next, parsed.status, 'last'),
         createdAt: parsed.createdAt || now,
-        updatedAt: parsed.updatedAt || now
+        updatedAt: parsed.updatedAt || now,
+        doneAt: parsed.doneAt === null ? null : parsed.doneAt || now
       })
       nextSynced[file.path] = record
       if (!created.has(file.path)) kept.push(file.path)
       summary.added++
       continue
     }
-    const localHash = fileHash(fileView(next, local))
-    const keptSame = rec?.kept !== undefined && rec.kept === keptHash(fileView(next, local))
+    const localView = viewAt(file.path, fileView(next, local))
+    const localHash = fileHash(localView)
+    const keptSame = rec?.kept !== undefined && rec.kept === keptHash(localView)
     const fileWins =
       hash !== localHash &&
-      rec?.hash !== hash &&
-      (rec?.hash === localHash || keptSame || parsed.updatedAt >= local.updatedAt)
+      (force.has(file.path) || (rec?.hash !== hash && (list || rec?.hash === localHash || keptSame || parsed.updatedAt >= local.updatedAt)))
     if (hash === localHash || fileWins || !rec) {
       nextSynced[file.path] = record
       if (rec ? rec.kept !== undefined : !created.has(file.path)) kept.push(file.path)
@@ -530,9 +689,23 @@ export function mergeFiles(
     if (!fileWins) continue
     parents.push({ id, file: file.path, ref: parentRef })
     const { parent: _changed, extra: _y, ...fields } = parsed
+    // A file without dates keeps Kanso's creation date; a done item keeps Kanso's completion time when its line only has the day; a list item's empty notes keep Kanso's.
+    const dates = {
+      notes: list && !rec && !parsed.notes ? local.notes : parsed.notes,
+      createdAt: parsed.createdAt || local.createdAt,
+      doneAt:
+        parsed.status !== 'done'
+          ? null
+          : list
+            ? parsed.doneAt && day(parsed.doneAt) !== day(local.doneAt ?? 0)
+              ? parsed.doneAt
+              : (local.doneAt ?? now)
+            : parsed.doneAt || local.doneAt || now
+    }
     const todo: Todo = {
       ...local,
       ...fields,
+      ...dates,
       id,
       ref: parsed.ref || local.ref,
       project,
@@ -545,17 +718,17 @@ export function mergeFiles(
   for (const p of parents) {
     const parent = p.ref ? next.find((t) => t.ref === p.ref) : undefined
     const problem = !p.ref ? null : parent ? parentProblem(next, p.id, parent.id) : 'no to-do has that address'
-    if (problem) summary.errors.push({ file: p.file, error: `parent ${p.ref}: ${problem}` })
+    if (problem) summary.errors.push(errorAt(p.file, `parent ${p.ref}: ${problem}`))
     const parentId = parent && !problem ? parent.id : null
     next = next.map((t) => (t.id === p.id && t.parentId !== parentId ? { ...t, parentId } : t))
   }
   for (const path of kept) {
     const local = next.find((t) => t.id === nextSynced[path].id)
-    if (local) nextSynced[path] = { ...nextSynced[path], kept: keptHash(fileView(next, local)) }
+    if (local) nextSynced[path] = { ...nextSynced[path], kept: keptHash(viewAt(path, fileView(next, local))) }
   }
-  const present = new Set(files.filter((f) => !isSkippedFile(baseName(f.path))).map((f) => f.path))
   for (const [path, rec] of Object.entries(synced)) {
-    if (present.has(path) || !dirs.includes(dirOf(path))) continue
+    const at = splitListPath(path)
+    if (present.has(path) || protect.has(path) || !dirs.includes(dirOf(path)) || (at && held.has(at.file))) continue
     delete nextSynced[path]
     if (seenIds.has(rec.id)) continue
     const local = next.find((t) => t.id === rec.id)

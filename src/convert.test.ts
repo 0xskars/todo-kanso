@@ -1,5 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { CONVERT_LIMIT, convertBrief, setupBrief } from './convert'
+import { isListFile, parseList } from './listfile'
 import { parseTodoFile } from './todofile'
 
 const input = {
@@ -37,10 +38,68 @@ test('the list stops at the cap', () => {
   assert.ok(brief.includes('- …and 7 more'))
 })
 
-test('the format examples in the brief parse', () => {
-  const blocks = [...convertBrief(input).matchAll(/```md\n([\s\S]*?)```/g)].map((m) => m[1])
-  assert.equal(blocks.length, 2)
-  for (const b of blocks) assert.equal(typeof parseTodoFile(b), 'object', b)
+test('the format examples in the brief parse: two single files and a list file', () => {
+  for (const brief of [convertBrief(input), setupBrief({ repo: '/work/acme', folder: 'agent/todos', project: 'Web' })]) {
+    const blocks = [...brief.matchAll(/```md\n([\s\S]*?)```/g)].map((m) => m[1])
+    assert.equal(blocks.length, 3)
+    const [minimal, full, list] = blocks
+    for (const b of [minimal, full]) assert.equal(typeof parseTodoFile(b), 'object', b)
+    assert.ok(isListFile(list))
+    const { items, errors } = parseList(list)
+    assert.deepEqual(errors, [])
+    assert.deepEqual(items.map((i) => [i.title, i.status, i.depth]), [
+      ['Rate-limit the public API', 'doing', 0],
+      ['Pick the limiter', 'done', 1],
+      ['Update the readme', 'ready', 0]
+    ])
+    assert.ok(items.every((i) => i.key.startsWith('new-')), 'the example has no addresses')
+    assert.equal(items[0].description, '100 req/min per token.')
+    assert.equal(items[0].notes, 'Assignee: sam')
+    assert.equal(items[1].done, '2024-05-28')
+  }
+})
+
+test('both briefs carry the list file rules', () => {
+  for (const brief of [convertBrief(input), setupBrief({ repo: '/work/acme', folder: 'agent/todos', project: 'Web' })]) {
+    for (const part of [
+      '`kanso: list` in the front matter',
+      '`## Backlog`, `## Ready`, `## Doing`, `## Review`, `## Done` set the status',
+      'An item is one `- [ ] title` line',
+      '`key:value` for any other value',
+      'No address: Todo Kanso adds one on Refresh.',
+      'a checkbox indented two spaces is a sub-issue',
+      'A list file has `kanso: list` in its front matter'
+    ])
+      assert.ok(brief.includes(part), part)
+  }
+})
+
+test('both briefs explain notes and dates in a list file, and the common mistakes', () => {
+  for (const brief of [convertBrief(input), setupBrief({ repo: '/work/acme', folder: 'agent/todos', project: 'Web' })]) {
+    for (const part of [
+      "A line `Notes:` under the description starts the item's notes",
+      '`done:YYYY-MM-DD` on a done item',
+      '`created:YYYY-MM-DD`',
+      'Write `- [ ] ` exactly (not `- []`)',
+      '(not `@done`)'
+    ])
+      assert.ok(brief.includes(part), part)
+  }
+})
+
+test('the convert brief makes a checklist a list file and splits only other files', () => {
+  const brief = convertBrief({ ...input, files: [{ file: 'TODO.md', error: 'holds 5 tasks; add "kanso: list" to its front matter to read it as a list, or split it into files' }] })
+  assert.ok(brief.includes('- `TODO.md`: holds 5 tasks; add "kanso: list" to its front matter'))
+  assert.ok(brief.includes('that is a checklist: make it a list file in place, with no new files.'))
+  assert.ok(brief.includes("keep each item's text and nesting as written"))
+  assert.ok(brief.includes('Only when it is not a checklist (a plan with phases, long tasks), split it'))
+})
+
+test('the setup brief puts small tasks in todo-list.md and bigger ones in their own files', () => {
+  const brief = setupBrief({ repo: '/work/acme', folder: 'agent/todos', project: 'Web' })
+  assert.ok(brief.includes('each small one (one or two lines) becomes an item of one list file, `agent/todos/todo-list.md`'))
+  assert.ok(brief.includes('each bigger one (a longer description, notes, its own steps) becomes its own `.md` file in `agent/todos`'))
+  assert.ok(brief.includes('`todo-list.md` is not.'))
 })
 
 // Expected conversions from the fixtures (files with front matter).
@@ -103,7 +162,7 @@ test('the brief asks for kebab-case labels', () => {
   const brief = convertBrief(input)
   assert.ok(brief.includes('lower-case kebab-case words, no spaces or punctuation besides `-`'))
   assert.ok(brief.includes('`phase-1`'))
-  assert.ok(brief.includes('9. Every label is lower-case kebab-case'))
+  assert.ok(brief.includes('10. Every label is lower-case kebab-case'))
 })
 
 test('the setup brief names the place, what to look for, and the rules', () => {
@@ -116,7 +175,7 @@ test('the setup brief names the place, what to look for, and the rules', () => {
   assert.ok(brief.includes('`agent/todos/.kansoignore`'))
   assert.ok(brief.includes('Do not commit, stage, delete or move files.'))
   assert.ok(brief.includes('Never change, move or delete any file outside it'))
-  assert.ok(brief.includes('presses Refresh in Todo Kanso'))
+  assert.ok(brief.includes('Todo Kanso reads the files within a few seconds.'))
   assert.ok(brief.includes('## Target format') && brief.includes('## Mapping') && brief.includes('## Self-check'))
 })
 

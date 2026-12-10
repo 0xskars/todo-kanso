@@ -140,10 +140,37 @@ test('disconnect and delete keep the files; reconnecting matches by id', async (
   const back = (await worker.request('projects.connect', { name: 'web' })) as Connected
   assert.deepEqual([back.read.added, back.written, (await todos()).length], [0, 0, 1])
 
-  assert.deepEqual(await worker.request('projects.remove', { name: 'web' }), { removed: 1, moved: 1 })
+  // Connected: the to-do leaves Kanso, the file stays.
+  assert.deepEqual(await worker.request('projects.remove', { name: 'web' }), { removed: 1, moved: 0 })
   await pastDebounce()
   assert.deepEqual(await readdir(folder), ['WEB-1.md'])
+  assert.deepEqual(await todos(), [])
   assert.deepEqual([worker.host.data().storage.files, statusOf(worker)], [{}, {}])
+  assert.deepEqual(worker.refusals, [])
+})
+
+test('connecting matches files without records by id, then by address, and reading the folder again adds no duplicates', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const folder = `${dir}/web/agent/todos`
+  await mkdir(folder, { recursive: true })
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
+  const byId = (await worker.request('todos.add', { text: 'By id +web' })) as Todo
+  const byAddress = (await worker.request('todos.add', { text: 'By address +web' })) as Todo
+  const listed = (await worker.request('todos.add', { text: 'From the list +web' })) as Todo
+  assert.deepEqual([byId.ref, byAddress.ref, listed.ref], ['WEB-1', 'WEB-2', 'WEB-3'])
+  await writeFile(`${folder}/by-id.md`, `---\nid: ${byId.id}\nref: WEB-1\ntitle: By id\nstatus: ready\n---\n`)
+  await writeFile(`${folder}/by-address.md`, '---\nref: WEB-2\ntitle: By address\nstatus: ready\n---\n')
+  await writeFile(`${folder}/todo-list.md`, '---\nkanso: list\n---\n\n## Ready\n- [ ] WEB-3 From the list\n')
+
+  const first = (await worker.request('projects.connect', { name: 'web', folder: 'agent/todos' })) as Connected
+  assert.deepEqual([first.read.added, first.written, (await todos()).length], [0, 0, 3])
+  assert.deepEqual((await todos()).map((t) => [t.id, t.project]).sort(), [[byAddress.id, 'web'], [byId.id, 'web'], [listed.id, 'web']].sort())
+
+  // Its records are gone after a disconnect: the files are matched again, not imported a second time.
+  await worker.request('projects.disconnect', { name: 'web' })
+  const again = (await worker.request('projects.connect', { name: 'web', folder: 'agent/todos' })) as Connected
+  assert.deepEqual([again.read.added, again.read.updated, again.written, (await todos()).length], [0, 0, 0, 3])
+  assert.deepEqual((await readdir(folder)).sort(), ['by-address.md', 'by-id.md', 'todo-list.md'])
   assert.deepEqual(worker.refusals, [])
 })
 
@@ -417,4 +444,90 @@ test('todos.openFile opens the file in its checkout and refuses a to-do without 
   const local = (await worker.request('todos.add', { text: 'Call sam' })) as Todo
   await assert.rejects(worker.request('todos.openFile', { id: local.id }), invalid)
   assert.equal(worker.host.callsOf('editor.open').length, 1)
+})
+
+test('addresses read from a connected folder are kept as written, and an edit leaves the file’s ref', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const folder = `${dir}/prefix-test/todos`
+  await mkdir(folder, { recursive: true })
+  await writeFile(`${folder}/task-one.md`, '---\nref: TASK-1\ntitle: One\n---\n')
+  const listText = '---\nkanso: list\n---\n\n## Ready\n- [ ] TASK-2 Two\n'
+  await writeFile(`${folder}/list.md`, listText)
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('prefix-test') } }) })
+  await worker.request('projects.add', { name: 'Prefix Test' })
+  await worker.request('projects.connect', { name: 'Prefix Test', repo: 'prefix-test', folder: 'todos' })
+
+  const refs = Object.fromEntries((await todos()).map((t) => [t.title, t.ref]))
+  assert.deepEqual(refs, { One: 'TASK-1', Two: 'TASK-2' })
+  const one = (await todos()).find((t) => t.title === 'One')!
+  await worker.request('todos.update', { id: one.id, status: 'doing' })
+  const edited = await settledText(`${folder}/task-one.md`, /\nstatus: doing\n/)
+  assert.match(edited, /\nref: TASK-1\n/)
+  assert.match(edited, /\nstatus: doing\n/)
+  assert.equal(await readFile(`${folder}/list.md`, 'utf8'), listText)
+})
+
+test('a config prefix applies on connect; Settings writes it back keeping the config’s keys and order', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const folder = `${dir}/acme/todos`
+  await mkdir(folder, { recursive: true })
+  await writeFile(`${folder}/one.md`, '---\ntitle: One\n---\n')
+  await mkdir(`${dir}/acme/.kanso`, { recursive: true })
+  const config = `${dir}/acme/.kanso/config.json`
+  await writeFile(config, '{\n  "todos": "todos",\n  "other": true,\n  "prefix": "TASK"\n}\n')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('acme') } }) })
+  await worker.request('projects.add', { name: 'Acme' })
+  await worker.request('projects.connect', { name: 'Acme', folder: 'todos' })
+
+  assert.equal((await todos())[0].ref, 'TASK-1')
+  const saved = (await worker.request('projects.setPrefix', { name: 'Acme', prefix: 'TD' })) as { name: string; prefix: string; next: number }
+  assert.deepEqual(saved, { name: 'Acme', prefix: 'TD', next: 1 })
+  assert.equal(await readFile(config, 'utf8'), '{\n  "todos": "todos",\n  "other": true,\n  "prefix": "TD"\n}\n')
+  assert.equal(((await worker.request('todos.add', { text: 'New +Acme' })) as Todo).ref, 'TD-1')
+  assert.deepEqual(worker.refusals, [])
+})
+
+test('a config prefix used by another project is a folder problem, not a renumbering', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  await mkdir(`${dir}/acme/todos`, { recursive: true })
+  await mkdir(`${dir}/acme/.kanso`, { recursive: true })
+  await writeFile(`${dir}/acme/.kanso/config.json`, '{ "todos": "todos", "prefix": "TASK" }')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('acme') } }) })
+  await worker.request('projects.add', { name: 'Acme' })
+  await worker.request('projects.add', { name: 'Other' })
+  await worker.request('projects.setPrefix', { name: 'Other', prefix: 'TASK' })
+  const connected = (await worker.request('projects.connect', { name: 'Acme', folder: 'todos' })) as Connected
+  const problem = connected.project.sync?.problems.find((p) => p.file === '.kanso/config.json')
+  assert.equal(problem?.level, 'error')
+  assert.match(problem?.error ?? '', /used by other/)
+})
+
+test('a to-do read back after its project was re-created keeps its retired-prefix address through an outside edit', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const folder = `${dir}/fix-test/todos`
+  await mkdir(folder, { recursive: true })
+  const file = `${folder}/FT-1.md`
+  await writeFile(file, '---\nref: FT-1\ntitle: One\n---\n')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('fix-test') } }) })
+  await worker.request('projects.add', { name: 'Fix Test' })
+  await worker.request('projects.connect', { name: 'Fix Test', repo: 'fix-test', folder: 'todos' })
+  const before = (await todos())[0]
+  assert.deepEqual([before.project, before.ref], ['Fix Test', 'FT-1'])
+
+  await worker.request('projects.remove', { name: 'Fix Test' })
+  assert.deepEqual(await todos(), [], 'a connected project’s to-dos leave Kanso; its files stay')
+  await worker.request('projects.add', { name: 'Fix Test' })
+  await worker.request('projects.connect', { name: 'Fix Test', repo: 'fix-test', folder: 'todos' })
+  const after = await todos()
+  assert.deepEqual(after.map((t) => [t.project, t.ref]), [['Fix Test', 'FT-1']], 'the file is read back, not renamed')
+
+  // An outside edit and then a Kanso write keep the file's address.
+  await writeFile(file, '---\nref: FT-1\ntitle: One\nstatus: doing\n---\n')
+  await worker.request('todos.refresh')
+  assert.equal((await todos())[0].ref, 'FT-1')
+  await worker.request('todos.update', { id: after[0].id, status: 'review' })
+  const written = await settledText(file, /\nstatus: review\n/)
+  assert.match(written, /\nref: FT-1\n/)
+  assert.equal((await todos())[0].ref, 'FT-1')
+  assert.deepEqual(worker.refusals, [])
 })

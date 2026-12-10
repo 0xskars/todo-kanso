@@ -1,13 +1,15 @@
 // Folder suggestions for Connect folder: which folders in a repo hold markdown to-dos.
+import { isListFile, parseList } from './listfile'
 import { isSkippedFile, parseTodoFile, TODO_DIR } from './todofile'
 
 /**
- * A folder Kanso offers. `path` is repo-relative, `files` counts its `.md`. `todos`, `kanso` (with an id and ref) and
- * `convert` (read but not a to-do) describe only the files actually read. `sampled` is present only when fewer than
- * `files` were read: then the counts cover `sampled` files and the rest are unchecked, so the UI should show the file
- * count instead of claiming conversions. Without `sampled`, every file was read and `convert` = files - todos.
+ * A folder Kanso offers. `path` is repo-relative, `files` counts its `.md`. `todos`, `kanso` (with an id and ref, or a
+ * list item with an address), `convert` (read but not a to-do) and `lists` (list files, whose items count as to-dos)
+ * describe only the files actually read. `sampled` is present only when fewer than `files` were read: then the counts
+ * cover `sampled` files and the rest are unchecked, so the UI should show the file count instead of claiming
+ * conversions. Without `sampled`, every file was read and `convert` = files - to-do files - lists.
  */
-export type FolderSuggestion = { path: string; files: number; todos: number; kanso: number; convert: number; sampled?: number }
+export type FolderSuggestion = { path: string; files: number; todos: number; kanso: number; convert: number; lists?: number; sampled?: number }
 
 /** One scanned folder: repo-relative `path`, its `.md` names, and the texts read from some of them. */
 export type DirSample = { path: string; md: string[]; samples: { name: string; text: string }[] }
@@ -39,7 +41,7 @@ function hasTaskKey(text: string): boolean {
   return false
 }
 
-/** Counts a read file as a to-do if its front matter has a task key and parses, or, in a folder named like to-dos, if it parses leniently. */
+/** Counts a read file as a to-do if its front matter has a task key and parses, or, in a folder named like to-dos, if it parses leniently; a list file counts its items. */
 function count(dir: DirSample): FolderSuggestion & { fronted: number; strict: number; read: number; named: boolean } {
   const md = dir.md.filter((name) => !isSkippedFile(name))
   const samples = dir.samples.filter((s) => !isSkippedFile(s.name))
@@ -48,24 +50,44 @@ function count(dir: DirSample): FolderSuggestion & { fronted: number; strict: nu
   let strict = 0
   let kanso = 0
   let fronted = 0
+  let lists = 0
+  /** Files read that hold to-dos. */
+  let held = 0
   for (const s of samples) {
     const front = FRONT.test(s.text)
     if (front) fronted++
+    if (isListFile(s.text)) {
+      const { items } = parseList(s.text)
+      lists++
+      held++
+      todos += items.length
+      strict += items.length
+      kanso += items.filter((i) => i.ref).length
+      continue
+    }
     if (!named && !(front && hasTaskKey(s.text))) continue
     const parsed = parseTodoFile(s.text, s.name)
     if (typeof parsed === 'string') continue
     todos++
+    held++
     if (front) strict++
     if (parsed.id && parsed.ref) kanso++
   }
   const read = samples.length
-  const base = { path: dir.path, files: md.length, todos, kanso, convert: read - todos, fronted, strict, read, named }
+  const base = { path: dir.path, files: md.length, todos, kanso, convert: read - held, ...(lists ? { lists } : {}), fronted, strict, read, named }
   return read < md.length ? { ...base, sampled: read } : base
 }
 
 const empty = (path: string): FolderSuggestion => ({ path, files: 0, todos: 0, kanso: 0, convert: 0 })
-const strip = ({ path, files, todos, kanso, convert, sampled }: FolderSuggestion): FolderSuggestion =>
-  sampled === undefined ? { path, files, todos, kanso, convert } : { path, files, todos, kanso, convert, sampled }
+const strip = ({ path, files, todos, kanso, convert, lists, sampled }: FolderSuggestion): FolderSuggestion => ({
+  path,
+  files,
+  todos,
+  kanso,
+  convert,
+  ...(lists ? { lists } : {}),
+  ...(sampled === undefined ? {} : { sampled })
+})
 
 /** Folders worth offering (holding to-dos, named like to-dos, or `.kanso/todos`), best first: Kanso files, then mostly to-dos (front matter first), then `.kanso/todos`, then the rest; the current folder always stays. */
 export function rankFolders(dirs: readonly DirSample[], current: string | null): FolderSuggestion[] {

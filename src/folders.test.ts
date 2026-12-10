@@ -125,3 +125,11 @@ test('scanTree leaves out the names a folder\'s .kansoignore lists', async () =>
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('a list file counts its items as to-dos, its addressed ones as Kanso, and itself as a list', () => {
+  const list = { name: 'todo-list.md', text: '---\nkanso: list\n---\n\n## Ready\n- [ ] WEB-1 One\n- [ ] Two\n\n## Done\n- [x] Three\n' }
+  const ranked = rankFolders([dir('work/plan', [list, plain(1), prose(1)]), dir('work/items', [plain(1)])], null)
+  assert.deepEqual(ranked.find((s) => s.path === 'work/plan'), { path: 'work/plan', files: 3, todos: 4, kanso: 1, convert: 1, lists: 1 })
+  assert.equal(ranked[0].path, 'work/plan')
+  assert.equal('lists' in ranked.find((s) => s.path === 'work/items')!, false)
+})

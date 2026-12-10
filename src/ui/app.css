@@ -999,6 +999,35 @@ html.dark[data-appearance='auto'] [data-color] {
   max-height: min(520px, calc(100vh - 96px));
 }
 
+.scope .menu-hint {
+  flex: none;
+  margin-left: 8px;
+}
+
+/* Following the open workspace: the name truncates, the mark stays. */
+.scope.is-following .menu-button-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.scope-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.follow-mark {
+  display: inline-grid;
+  flex: none;
+  color: var(--text-3);
+}
+
+.follow-mark svg {
+  width: 13px;
+  height: 13px;
+}
+
 .empty {
   padding: 36px 8px;
   text-align: center;
@@ -1029,11 +1058,29 @@ html.dark[data-appearance='auto'] [data-color] {
   font-size: 12px;
 }
 
+.foot .muted {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.foot-actions {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
 .confirm-text {
   color: var(--text-2);
 }
 
 .confirm-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.foot-actions {
   display: flex;
   gap: 2px;
 }
@@ -3393,7 +3440,7 @@ html.dark[data-appearance='auto'] .segmented::before {
 /* A connected project's quiet status line; files to convert open into a list with Send and Copy. */
 .proj-status {
   min-width: 0;
-  margin: -4px 0 4px 28px;
+  margin: -4px 6px 4px 28px;
   overflow: hidden;
   color: var(--text-3);
   font-size: 12px;
@@ -3405,6 +3452,67 @@ html.dark[data-appearance='auto'] .segmented::before {
   position: relative;
   overflow: visible;
   white-space: normal;
+}
+
+/* A project's prefix: quiet in the row, edited from its menu; new to-dos only. */
+.proj-prefix-tag {
+  flex: 0 0 auto;
+  color: var(--text-3);
+  font: 11px/1 ui-monospace, 'SF Mono', Menlo, monospace;
+  letter-spacing: 0.02em;
+}
+
+.proj-prefix {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  margin: -2px 6px 2px 28px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.proj-prefix-input {
+  flex: 0 1 88px;
+  min-width: 48px;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius);
+  outline: none;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.proj-prefix-input:focus-visible {
+  box-shadow:
+    0 0 0 1px var(--border-strong),
+    0 0 0 3px var(--ring);
+}
+
+.proj-prefix-next {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proj-prefix-hint,
+.proj-prefix-error {
+  margin: 0 6px 6px 28px;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proj-prefix-error {
+  color: var(--danger);
 }
 
 /* Open, the line still truncates while the Send menu floats over the rows below. */
@@ -3805,6 +3913,231 @@ html.dark[data-appearance='auto'] .segmented::before {
   font-size: inherit;
 }
 
+/* Repos that declare a to-do folder: one quiet line over the list. */
+.offers {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  margin: 2px 0 8px;
+  padding: 0 4px 0 8px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.offers-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.offers-sep,
+.offers .link-btn,
+.offers-dismiss {
+  flex: none;
+}
+
+.offers .link-btn:disabled {
+  text-decoration: none;
+  cursor: default;
+}
+
+.offers-dismiss {
+  padding: 0 4px;
+  border-radius: var(--radius);
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.offers-dismiss:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* Lines a connected folder could not read, or read with a warning: one quiet line, Show lists them. */
+.problems {
+  min-width: 0;
+  margin: 2px 0 8px;
+  padding: 0 4px 0 8px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.problems-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.problems-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.problems-head .link-btn {
+  flex: none;
+}
+
+.problem-list {
+  display: grid;
+  gap: 2px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.problem-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.problem-where {
+  flex: 0 1 auto;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--danger);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.problem-row.is-warning .problem-where {
+  color: var(--text-2);
+}
+
+.problem-msg {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.problem-open {
+  flex: none;
+}
+
+/* A to-do's skipped edit and the problems naming its address, under the title. */
+.d-sync {
+  display: grid;
+  gap: 4px;
+  margin: -4px 0 8px;
+  font-size: 12px;
+}
+
+.d-sync:empty {
+  display: none;
+}
+
+.d-problem {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--danger);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.d-problem.is-warning {
+  color: var(--text-3);
+}
+
+.d-conflict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+  color: var(--text-2);
+}
+
+.conflict-body {
+  display: grid;
+  flex: 1 1 200px;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* What the unsaved edit was: one muted line; the title gives way first, nothing overflows. */
+.conflict-edit {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.conflict-lead,
+.conflict-edit .offers-sep {
+  flex: none;
+}
+
+.conflict-part {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.conflict-part.is-title {
+  flex-shrink: 100;
+}
+
+/* A `…` span in a problem message: quiet monospace, as in notes. */
+.msg-code {
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--hover);
+  font: 11px/1.4 ui-monospace, 'SF Mono', Menlo, monospace;
+  white-space: pre;
+}
+
+.conflict-actions {
+  display: flex;
+  flex: none;
+  gap: 12px;
+}
+
+/* Settings: a text field, e.g. the default folder; it moves under its text when narrow, like the wide segmented control. */
+.setting:has(.setting-input) {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.setting-input {
+  flex: 0 1 220px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.setting-input::placeholder {
+  color: var(--text-3);
+}
+
+.setting-input:focus {
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
 /* A to-do's file, cut from the left so its name stays. */
 .file-edit {
   gap: 6px;
@@ -3826,6 +4159,38 @@ html.dark[data-appearance='auto'] .segmented::before {
 }
 
 .file-open {
+  flex: none;
+}
+
+/* A list item: the path line, then Open and Move to its own file under it; the label stays with the first line. */
+.prop:has(.file-actions) {
+  align-items: start;
+}
+
+.prop:has(.file-actions) .prop-name {
+  line-height: 32px;
+}
+
+.file-edit:has(.file-actions) {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+
+.file-edit:has(.file-actions) .file-path {
+  line-height: 32px;
+}
+
+.file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  min-width: 0;
+  padding-bottom: 6px;
+  font-size: 12.5px;
+}
+
+.convert-list {
   flex: none;
 }
 
@@ -4081,5 +4446,6 @@ html.dark[data-appearance='auto'] .segmented::before {
 
 /* The done state's convert block lines up with the result line. */
 .connect-status .proj-status {
+  margin-right: 0;
   margin-left: 0;
 }

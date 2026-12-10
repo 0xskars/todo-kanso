@@ -7,11 +7,11 @@ import {
   isDone,
   isStatus,
   isTagColor,
+  followScope,
   matchesScope,
   moveTodo,
   normalizeLink,
   parsePatch,
-  parseScope,
   parseTagColors,
   parseTodos,
   scopesOf,
@@ -25,6 +25,7 @@ import {
   unlinkSession,
   updateTodo,
   visibleTodos,
+  workspaceKey,
   type Filter,
   type PriorityFilter,
   type Scope,
@@ -34,6 +35,7 @@ import {
   type Todo
 } from '../model'
 import { NOTES_SETTING } from '../notes'
+import { CONFIG_FILE } from '../offers'
 import { convertBrief, setupBrief } from '../convert'
 import type { FolderSuggestion } from '../folders'
 import {
@@ -54,12 +56,13 @@ import {
   type Project,
   type ProjectInfo
 } from '../projects'
-import { FOLDER_STATUS_KEY, parseFolderStatuses, TODO_DIR, type FolderStatuses, type RefreshSummary } from '../todofile'
+import { parseRefState, REFS_KEY, type RefState } from '../refs'
+import { CONFLICTS_KEY, FOLDER_STATUS_KEY, parseConflicts, parseFolderStatuses, TODO_DIR, type Conflict, type FolderStatuses, type RefreshSummary } from '../todofile'
+import { coalesceReload, readChunked } from '../store'
 import { copyText } from './clipboard'
 import { AGENT_BRIEF, guideHtml } from './guide'
 import { continueList, lineEndOffset } from './markdown'
 import {
-  AGENTS,
   agentItems,
   agentName,
   boardHtml,
@@ -92,6 +95,9 @@ import {
   connectRepoFor,
   connectRepoItems,
   detailsFileHtml,
+  detailsProblemHtml,
+  conflictNoticeHtml,
+  problemsBarHtml,
   refreshOf,
   listHtml,
   parentItems,
@@ -114,21 +120,27 @@ import {
   repoItems,
   scopeItems,
   scopePickerHtml,
+  FOLLOW_WORKSPACE,
+  parseUi,
+  pickScope,
   recentItems,
   refChipHtml,
   runningItems,
+  offersBarHtml,
+  parseSuggestions,
   settingsHtml,
   subIssuesHtml,
   tabsHtml,
   workspaceItems,
-  type Agent,
   type Copied,
   type Layout,
   type MenuItem,
+  type Offer,
   type PastSession,
-  type SubsMode,
+  type ProblemEntry,
   type RunningAgent,
   type SendNote,
+  type Ui,
   type WorkspaceOption
 } from './view'
 import { back, canBack, canForward, current, currentId, forward, LIST, previous, prune, push, startHistory, type Entry, type History, type Page } from './history'
@@ -146,8 +158,6 @@ function linksFrom(text: string): { urls: string[]; bad: string | null } {
 
 export type Mode = 'panel' | 'board'
 
-/** Persisted view preferences; `tabLayout` is the large view's own, so switching it leaves the panel alone. */
-type Ui = { filter: Filter; appearance: 'light' | 'auto'; scope: Scope; layout: Layout; tabLayout: Layout; agent: Agent; subs: SubsMode }
 /** Menus that float under a typed field, which keeps focus and handles its own keys. */
 const fieldMenu = (name: string | undefined): boolean => name === 'project' || name === 'parent'
 const UI_KEY = 'ui'
@@ -155,18 +165,19 @@ const UI_KEY = 'ui'
 const fieldsOf = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
 
-function parseUi(value: unknown): Ui {
-  const r = fieldsOf(value)
-  return {
-    filter: r.filter === 'backlog' || r.filter === 'done' || r.filter === 'all' ? r.filter : 'active',
-    appearance: r.appearance === 'auto' ? 'auto' : 'light',
-    scope: parseScope(r.scope),
-    layout: r.layout === 'board' ? 'board' : 'list',
-    tabLayout: r.tabLayout === 'list' ? 'list' : 'board',
-    agent: AGENTS.find((a) => a === r.agent) ?? 'omp',
-    subs: r.subs === 'parent' ? 'parent' : 'status'
-  }
+/** `folders.offers`' answer, keeping only well-formed offers. */
+function parseOffers(value: unknown): Offer[] {
+  const list = fieldsOf(value).offers
+  if (!Array.isArray(list)) return []
+  return list.flatMap((item): Offer[] => {
+    const o = fieldsOf(item)
+    if (typeof o.repo !== 'string' || typeof o.folder !== 'string') return []
+    return [{ repo: o.repo, folder: o.folder, project: typeof o.project === 'string' ? o.project : o.repo, source: o.source === 'default' ? 'default' : 'config' }]
+  })
 }
+
+/** A to-do's file: its path, and whether it is an item of a list file. */
+type FileRef = { path: string; list: boolean }
 
 function parseWorkspaces(value: unknown): { workspaces: WorkspaceOption[]; focused: string | null } {
   const r = fieldsOf(value)
@@ -177,6 +188,13 @@ function parseWorkspaces(value: unknown): { workspaces: WorkspaceOption[]; focus
       : []
   })
   return { workspaces, focused: typeof r.focused === 'string' ? r.focused : null }
+}
+
+/** The focused row of `workspaces.list`, with its repo (`project`). */
+function focusedRow(value: unknown): { project: string | null } | null {
+  const { workspaces, focused } = fieldsOf(value)
+  const row = Array.isArray(workspaces) ? workspaces.map(fieldsOf).find((w) => typeof focused === 'string' && w.id === focused) : undefined
+  return row ? { project: typeof row.project === 'string' && row.project ? row.project : null } : null
 }
 
 function parseRecent(value: unknown): PastSession[] {
@@ -203,16 +221,6 @@ function parseRepos(value: unknown): string[] {
     return typeof project === 'string' && project ? [project] : []
   })
   return [...new Set(names)].sort((a, b) => a.localeCompare(b))
-}
-
-/** The `projects.folders` suggestions; malformed entries are dropped. */
-function parseSuggestions(value: unknown): FolderSuggestion[] {
-  if (!Array.isArray(value)) return []
-  const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
-  return value.flatMap((v) => {
-    const s = fieldsOf(v)
-    return typeof s.path === 'string' ? [{ path: s.path, files: num(s.files), todos: num(s.todos), kanso: num(s.kanso), convert: num(s.convert) }] : []
-  })
 }
 
 /** What a connect read, from its reply; missing counts are 0. */
@@ -306,6 +314,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** Back/forward through the list and details views. */
   let history: History = startHistory()
   let confirmingClear = false
+  let confirmingDeleteAll = false
   let paletteTag: string | null = null
   let editing: TextField | null = null
   let caretLine: number | null = null
@@ -316,6 +325,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** The Agent section's lists, loaded per details opening; null while loading. */
   let workspaceList: { workspaces: WorkspaceOption[]; focused: string | null } | null = null
   let recent: PastSession[] | null = null
+  /** The focused workspace (see `workspaceKey`), undefined until Orca names it; `followed` is its row once listed, while following. */
+  let focusKey: string | null | undefined
+  let followed: { key: string | null; row: { project: string | null } | null } | null = null
   /** The picked Start workspace; the focused one until then. */
   let startIn: string | null = null
   let startingId: string | null = null
@@ -335,13 +347,21 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let copiedTimer: ReturnType<typeof setTimeout> | undefined
   /** Each connected folder's last read, by lower-case project. */
   let statuses: FolderStatuses = {}
+  /** Kanso edits the write pass skipped because their file changed outside, by to-do id. */
+  let conflicts: Record<string, Conflict> = {}
+  /** The problems bar lists its lines. */
+  let problemsShown = false
   let refreshing = false
-  /** The open to-do's .md path, asked once per id and ref (which name the file). */
-  let todoFile: { id: string; ref: string; file: Promise<string | null> } | null = null
+  /** The open to-do's file, asked once per id and ref (which name the file). */
+  let todoFile: { id: string; ref: string; file: Promise<FileRef | null> } | null = null
   /** `notes.enabled`, shown on the Settings page. */
   let notesEnabled = true
   /** Project records: colours, linked repos, and the projects without to-dos. */
   let projects: Project[] = []
+  /** Stored per-project prefixes and their next numbers, for the Prefix rows. */
+  let refState: RefState = { prefixes: {}, next: {} }
+  /** Why a Prefix row's last save was refused, by lower-case project. */
+  let prefixErrors: Record<string, string> = {}
   /** The repos open in Orca, for a project's Repository menu; null until loaded. */
   let repos: string[] | null = null
   /** Manage projects: the open row menu shows its Repository list. */
@@ -363,12 +383,20 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** The Guide section to scroll to once it shows. */
   let guideSection: string | null = null
   /** The open to-do's file, once known; null for one kept only in Kanso. */
-  let shownFile: { id: string; path: string | null } | null = null
+  let shownFile: { id: string; file: FileRef | null } | null = null
+  /** Repos whose declared or default folder can be connected; the panel's offers bar. */
+  let offers: Offer[] = []
+  let offersBusy = false
+  /** Drops offers answers older than the last ask. */
+  let offerLoads = 0
+  /** `folders.default`, shown on the Settings page. */
+  let defaultFolder: string | null = null
   /** The lower-case project showing its files to convert. */
   let problemsOpen: string | null = null
   let convertSending = false
-  /** Lower-case names of the project being renamed, showing its palette, or asking to be deleted. */
+  /** Lower-case names of the project being renamed, showing its prefix editor, palette, or asking to be deleted. */
   let renaming: string | null = null
+  let prefixing: string | null = null
   let projectPalette: string | null = null
   let confirmingProject: string | null = null
   /** The colour of the new project being named, or null when + New project shows. */
@@ -388,9 +416,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     drawn.set(el, html)
   }
 
-  const scoped = (): Todo[] => {
+  /** The scope in effect: the one the open workspace gives while following, else the one picked. */
+  const scopeNow = (): Scope => (ui.follow ? followScope(followed?.row, projects, todos) : ui.scope)
+  const scoped = (scope = scopeNow()): Todo[] => {
     const repoOf = projectRepos(projects)
-    return todos.filter((t) => matchesScope(t, ui.scope, repoOf))
+    return todos.filter((t) => matchesScope(t, scope, repoOf))
   }
   const page = (): Page | null => {
     const { kind } = current(history)
@@ -402,7 +432,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   const projectInput = (): HTMLInputElement | null => detailsView.querySelector<HTMLInputElement>('#d-project')
 
   function menuOf(name: string): { items: MenuItem[]; current: string; empty?: string } {
-    if (name === 'scope') return { items: scopeItems(todos, ui.scope, projects), current: ui.scope }
+    if (name === 'scope') return { items: scopeItems(todos, scopeNow(), projects), current: ui.follow ? FOLLOW_WORKSPACE : ui.scope }
     if (name === 'link-session') {
       const todo = selected()
       return { items: todo ? recentItems(todo, recent ?? [], Date.now()) : [], current: '' }
@@ -446,13 +476,14 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       const held = findTodo(id)
       if (!held || !isDone(held)) release(id)
     }
-    const inScope = scoped()
-    const showProject = !ui.scope.startsWith('project:')
+    const scope = scopeNow()
+    const inScope = scoped(scope)
+    const showProject = !scope.startsWith('project:')
     const asBoard = layoutNow() === 'board'
     const scopeActive = menu?.name === 'scope' ? menu.active : null
     const refresh = refreshOf(projects, refreshing)
     const shownPage = page()
-    const scopeHtml = scopePickerHtml(todos, ui.scope, scopeActive !== null, scopeActive ?? -1, projects)
+    const scopeHtml = scopePickerHtml(todos, scope, scopeActive !== null, scopeActive ?? -1, projects, ui.follow)
     const lit = shownPage === 'guide' || shownPage === 'connect' ? shownPage : shownPage ? 'settings' : null
     paint(head, headerHtml(inScope, ui.appearance, searching, scopeHtml, layoutNow(), refresh, lit, mode === 'panel'))
     searchRow.hidden = !searching
@@ -482,13 +513,23 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       if (mode === 'panel' && !detailsView.hidden) return
       paint(tabs, tabsHtml(inScope, ui.filter))
       // A focused project not yet connected offers a folder when it has no to-dos.
-      const focused = ui.scope.startsWith('project:') ? projects.find((p) => `project:${p.name}`.toLowerCase() === ui.scope.toLowerCase()) : undefined
+      const focused = scope.startsWith('project:') ? projects.find((p) => `project:${p.name}`.toLowerCase() === scope.toLowerCase()) : undefined
       const offer = focused && !isConnected(focused) ? focused.name : null
-      paint(list, listHtml(inScope, ui.filter, query, priority, colors, showProject, leaving, marks, ui.subs === 'parent', todos, offer))
-      const footer = asBoard ? '' : footHtml(inScope.filter((t) => t.status === 'done').length, confirmingClear)
+      paint(list, offersBarHtml(offers, offersBusy) + problemsBarHtml(scopedProblems(scope), problemsShown) + listHtml(inScope, ui.filter, query, priority, colors, showProject, leaving, marks, ui.subs === 'parent', todos, offer))
+      const footer = asBoard ? '' : footHtml({ done: inScope.filter((t) => t.status === 'done').length, clearing: confirmingClear, none: scope === 'none' ? inScope.length : 0, confirmingNone: confirmingDeleteAll })
       paint(foot, footer)
       foot.hidden = footer === ''
     }
+  }
+
+  /** Problems of the connected projects in scope: all of them, the focused project, or those linked to the focused repo. */
+  function scopedProblems(scope: Scope): ProblemEntry[] {
+    const [kind, ...rest] = scope.split(':')
+    const name = rest.join(':').toLowerCase()
+    return projects
+      .filter((p) => isConnected(p) && (scope === 'all' || (kind === 'project' && p.name.toLowerCase() === name) || (kind === 'repo' && p.repo?.toLowerCase() === name)))
+      // A config problem is reported under the project, not in the list's bar: its file is not in the to-do folder.
+      .flatMap((p) => (statuses[p.name.toLowerCase()]?.problems ?? []).filter((q) => q.file !== CONFIG_FILE).map((q) => ({ ...q, project: p.name })))
   }
 
   /** Settings, the Guide and Connect change in place, so a switch slides and Copy crossfades; Manage projects and Connect keep a name being typed. */
@@ -500,14 +541,14 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const fresh = detailsView.dataset.id !== key
     if (fresh) detailsView.dataset.id = key
     if (kind === 'settings' || kind === 'guide' || kind === 'connect') {
-      const typing = detailsView.querySelector('#c-new, #c-folder')
+      const typing = detailsView.querySelector('#c-new, #c-folder, #s-folder')
       if (!fresh && typing && document.activeElement === typing) return
       const html =
         kind === 'guide'
           ? guideHtml(nav, copied?.what === 'brief' ? copied.result : null)
           : kind === 'connect'
             ? connectHtml(nav)
-            : settingsHtml({ notes: notesEnabled, projects: projects.length, subs: ui.subs, appearance: ui.appearance }, nav)
+            : settingsHtml({ notes: notesEnabled, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder }, nav)
       if (fresh) {
         detailsView.innerHTML = html
         // A long page starts at its top, wherever the view before was scrolled.
@@ -523,7 +564,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (fresh) detailsView.innerHTML = projectsPageHtml(nav)
     const rows = element('#p-rows', detailsView)
     const field = rows.querySelector('#p-rename')
-    if (!(renaming && field && document.activeElement === field)) {
+    const prefixField = rows.querySelector('.proj-prefix-input')
+    if (!((renaming && field && document.activeElement === field) || (prefixField && document.activeElement === prefixField))) {
       const open = menu?.name.startsWith('proj:') ? { ...menu, ...menuOf(menu.name) } : null
       const convert = {
         open: true,
@@ -543,7 +585,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
           confirming: confirmingProject,
           problems: problemsOpen,
           convert,
-          importing: importFor ? { name: importFor, view: { busy: importFile, note: sendNote } } : null
+          importing: importFor ? { name: importFor, view: { busy: importFile, note: sendNote } } : null,
+          prefixing,
+          prefixes: prefixViews(),
+          prefixErrors
         })
       )
     }
@@ -598,7 +643,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   /** The page as opened for `project`, else for the focused one. */
   const freshConnect = (project: string | null): NonNullable<typeof connectPage> => ({
-    opened: connectProjectFor(projects, project, ui.scope)?.name ?? null,
+    opened: connectProjectFor(projects, project, scopeNow())?.name ?? null,
     project: null,
     naming: false,
     repo: null,
@@ -617,15 +662,18 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const title = element<HTMLTextAreaElement>('#d-title', detailsView)
     paint(element('#d-ref', detailsView), refChipHtml(todo.ref, copied?.what === 'ref' ? copied.result : null))
     // Ready before a click on Copy for agent; the File row shows once it is known.
-    void fileFor(todo).then((path) => {
-      if (selectedId !== todo.id || (shownFile?.id === todo.id && shownFile.path === path)) return
-      shownFile = { id: todo.id, path }
+    void fileFor(todo).then((file) => {
+      if (selectedId !== todo.id || (shownFile?.id === todo.id && shownFile.file?.path === file?.path && shownFile.file?.list === file?.list)) return
+      shownFile = { id: todo.id, file }
       render()
     })
     const record = todo.project ? projects.find((r) => r.name.toLowerCase() === todo.project?.toLowerCase()) : undefined
-    const file = detailsFileHtml(todo, record, shownFile?.id === todo.id ? shownFile.path : null)
+    const shown = shownFile?.id === todo.id ? shownFile.file : null
+    const file = detailsFileHtml(todo, record, shown?.path ?? null, shown?.list ?? false)
     paint(element('#d-file', detailsView), file)
     element('#d-file-row', detailsView).hidden = file === ''
+    const problems = record && isConnected(record) ? (statuses[record.name.toLowerCase()]?.problems ?? []) : []
+    paint(element('#d-sync', detailsView), conflictNoticeHtml(todo.id, conflicts[todo.id] ?? null) + detailsProblemHtml(todo, problems))
     if (document.activeElement !== title && title.value !== todo.title) title.value = todo.title
     autosize(title)
     paint(element('#d-status', detailsView), detailsStatusHtml(todo))
@@ -828,21 +876,133 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     }, COPIED_MS)
   }
 
-  /** The to-do's .md path when its project is connected to a folder, else null. */
-  function fileFor(todo: Todo): Promise<string | null> {
+  /** The to-do's .md path (a list item's is its list file) when its project is connected to a folder, else null. */
+  function fileFor(todo: Todo): Promise<FileRef | null> {
     const p = todo.project ? projects.find((r) => r.name.toLowerCase() === todo.project?.toLowerCase()) : undefined
     if (!p || !isConnected(p)) return Promise.resolve(null)
     if (todoFile?.id !== todo.id || todoFile.ref !== todo.ref) {
       const file = orca.plugin.request('todos.get', { id: todo.id }).then(
         (result) => {
-          const path = fieldsOf(result).file
-          return typeof path === 'string' ? path : null
+          const r = fieldsOf(result)
+          return typeof r.file === 'string' ? { path: r.file, list: r.list === true } : null
         },
         () => null
       )
       todoFile = { id: todo.id, ref: todo.ref, file }
     }
     return todoFile.file
+  }
+
+  /** Takes a list item out of its list into `<REF>.md`; the storage echo reloads the File row. */
+  function moveToFile(todo: Todo): void {
+    todoFile = null
+    run(orca.plugin.request('todos.moveToFile', { id: todo.id }))
+  }
+
+  /** Asks which repos can be connected from their declared or default folder; the panel only. */
+  function loadOffers(): void {
+    if (mode !== 'panel') return
+    const ask = ++offerLoads
+    orca.plugin.request('folders.offers').then(
+      (result) => {
+        if (ask !== offerLoads) return
+        offers = parseOffers(result)
+        render()
+      },
+      () => undefined
+    )
+  }
+
+  /** Connects every offered repo; the bar asks again once they are in. */
+  function connectOffers(): void {
+    if (offersBusy || offers.length === 0) return
+    offersBusy = true
+    render()
+    const request = orca.plugin.request('folders.connectOffers', { repos: offers.map((o) => o.repo) }).finally(() => {
+      offersBusy = false
+      render()
+      loadOffers()
+    })
+    run(request)
+  }
+
+  /** Dismisses every offered repo; they are not offered again. */
+  function dismissOffers(): void {
+    const repos = offers.map((o) => o.repo)
+    if (offersBusy || repos.length === 0) return
+    offers = []
+    render()
+    run(Promise.all(repos.map((repo) => orca.plugin.request('folders.dismissOffer', { repo }))), loadOffers)
+  }
+
+  async function loadDefaultFolder(): Promise<void> {
+    const folder = fieldsOf(await orca.plugin.request('folders.default').catch(() => null)).folder
+    defaultFolder = typeof folder === 'string' ? folder : null
+    render()
+  }
+
+  /** Saves the Default folder field (empty clears it); the field shows the folder as the worker kept it. */
+  function saveDefaultFolder(field: HTMLInputElement): void {
+    const folder = field.value.trim() || null
+    if (folder === defaultFolder) return
+    orca.plugin.request('folders.setDefault', { folder }).then(
+      (result) => {
+        const saved = fieldsOf(result).folder
+        defaultFolder = typeof saved === 'string' ? saved : null
+        if (document.activeElement !== field) field.value = defaultFolder ?? ''
+        showError(null)
+        render()
+        loadOffers()
+      },
+      (error: unknown) => {
+        showError(error instanceof Error ? error.message : 'The default folder could not be saved.')
+        field.value = defaultFolder ?? ''
+      }
+    )
+  }
+
+  /** Saves a project's prefix on Enter or leaving the field; a refusal shows under its row. */
+  function savePrefix(field: HTMLInputElement): void {
+    const project = projects.find((p) => p.name === field.dataset.tag)
+    if (!project) return
+    const key = project.name.toLowerCase()
+    const prefix = field.value.trim().toUpperCase()
+    field.value = prefix
+    if (prefix === (refState.prefixes[key] ?? '')) {
+      prefixing = null
+      render()
+      return
+    }
+    if (!prefix) {
+      prefixErrors[key] = 'Prefix must be 2 to 6 letters or digits, starting with a letter.'
+      render()
+      return
+    }
+    pending++
+    orca.plugin
+      .request('projects.setPrefix', { name: project.name, prefix })
+      .then(
+        (result) => {
+          const reply = fieldsOf(result)
+          const saved = typeof reply.prefix === 'string' ? reply.prefix : prefix
+          const next = typeof reply.next === 'number' ? reply.next : 1
+          refState = { ...refState, prefixes: { ...refState.prefixes, [key]: saved }, next: { ...refState.next, [saved]: next } }
+          delete prefixErrors[key]
+          prefixing = null
+          render()
+        },
+        (error: unknown) => {
+          prefixErrors[key] = error instanceof Error ? error.message : 'The prefix could not be saved.'
+          render()
+        }
+      )
+      .finally(() => {
+        pending--
+        if (pending === 0 && staleWhilePending) {
+          staleWhilePending = false
+          reloadTodos()
+        }
+      })
   }
 
   async function readSettings(): Promise<void> {
@@ -862,6 +1022,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   /** Project records with their folder status. */
   const infos = (): ProjectInfo[] => projectInfos(projects, todos).map((p) => ({ ...p, sync: statuses[p.name.toLowerCase()] ?? null }))
+
+  /** Each project's stored prefix and the next number a new to-do gets, by lower-case name. */
+  const prefixViews = (): Record<string, { prefix: string; next: number }> =>
+    Object.fromEntries(
+      projects.map((p): [string, { prefix: string; next: number }] => {
+        const prefix = refState.prefixes[p.name.toLowerCase()] ?? ''
+        return [p.name.toLowerCase(), { prefix, next: prefix ? (refState.next[prefix] ?? 1) : 1 }]
+      })
+    )
 
   /** Scans the repo for folders that hold to-dos, once per repo and project; it always ends in suggestions or an error (15 s at most). */
   function scanFolders(p: Project | null, repo: string): void {
@@ -983,7 +1152,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (connectPage) connectPage = { ...connectPage, busy: null, result: { read, written: typeof reply.written === 'number' ? reply.written : 0 } }
     problemsOpen = read.errors.length ? p.name.toLowerCase() : null
     showError(null)
-    void loadTodos()
+    reloadTodos()
   }
 
   function connectFailed(message: string): void {
@@ -1150,9 +1319,18 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (!p) return render()
     const key = p.name.toLowerCase()
     if (value === 'rename') {
+      prefixing = null
       renaming = key
       render()
       const field = detailsView.querySelector<HTMLInputElement>('#p-rename')
+      field?.focus()
+      field?.select()
+    } else if (value === 'prefix') {
+      delete prefixErrors[key]
+      renaming = null
+      prefixing = key
+      render()
+      const field = detailsView.querySelector<HTMLInputElement>('#p-prefix')
       field?.focus()
       field?.select()
     } else if (value === 'color') {
@@ -1237,7 +1415,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         pending--
         if (pending === 0 && staleWhilePending) {
           staleWhilePending = false
-          void loadTodos()
+          reloadTodos()
         }
       })
   }
@@ -1344,15 +1522,26 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     void orca.storage.set(UI_KEY, ui)
   }
 
-  /** The to-dos, the project records and their folder status, which change together. */
+  /** The to-dos, the project records, their folder status and skipped edits, which change together. */
   async function loadTodos(): Promise<void> {
-    const [stored, records, status] = await Promise.all([orca.storage.get(STORAGE_KEY), orca.storage.get(PROJECTS_KEY), orca.storage.get(FOLDER_STATUS_KEY)])
+    const [stored, records, status, skipped, refs] = await Promise.all([
+      readChunked(orca.storage, STORAGE_KEY),
+      orca.storage.get(PROJECTS_KEY),
+      orca.storage.get(FOLDER_STATUS_KEY),
+      orca.storage.get(CONFLICTS_KEY),
+      orca.storage.get(REFS_KEY)
+    ])
     todos = parseTodos(stored)
     projects = parseProjects(records)
     statuses = parseFolderStatuses(status)
+    conflicts = parseConflicts(skipped)
+    refState = parseRefState(refs)
     todoFile = null
     render()
   }
+
+  /** One reload at a time: a save's burst of storage changes queues just one more, and none rejects uncaught. */
+  const reloadTodos = coalesceReload(loadTodos)
 
   async function loadColors(): Promise<void> {
     colors = parseTagColors(await orca.storage.get(TAG_COLORS_KEY))
@@ -1387,12 +1576,14 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       paletteTag = null
       editing = null
       confirmingClear = false
+      confirmingDeleteAll = false
       repoMenu = false
       if (to !== 'connect') connectPage = null
       else if (!connectPage) connectPage = freshConnect(null)
       shownFile = null
       problemsOpen = null
       renaming = null
+      prefixing = null
       projectPalette = null
       confirmingProject = null
       adding = null
@@ -1557,11 +1748,14 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         saveProject(field)
         field.blur()
       }
-    } else if (name === 'scope' && value !== ui.scope) {
+    } else if (name === 'scope' && (value === FOLLOW_WORKSPACE ? !ui.follow : ui.follow || value !== ui.scope)) {
       confirmingClear = false
+      confirmingDeleteAll = false
       // A new focus starts unfiltered.
       priority = 'any'
-      saveUi({ scope: parseScope(value) })
+      saveUi(pickScope(value))
+      loadFollow()
+      loadOffers()
     } else if (name === 'priority') {
       priority = parsePriority(value)
     } else if (name === 'agent') {
@@ -1733,6 +1927,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         saveUi({ filter: parseUi({ filter: value }).filter })
         break
       case 'clear':
+        confirmingDeleteAll = false
         confirmingClear = true
         render()
         break
@@ -1747,6 +1942,25 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         todos = todos.filter((t) => !ids.includes(t.id))
         render()
         run(orca.plugin.request('todos.clearDone', { ids }))
+        break
+      }
+      case 'delete-none':
+        confirmingClear = false
+        confirmingDeleteAll = true
+        render()
+        break
+      case 'delete-none-cancel':
+        confirmingDeleteAll = false
+        render()
+        break
+      case 'delete-none-confirm': {
+        const gone = new Set(todos.filter((t) => !t.project).map((t) => t.id))
+        confirmingDeleteAll = false
+        todos = todos
+          .filter((t) => !gone.has(t.id))
+          .map((t) => (t.parentId && gone.has(t.parentId) ? { ...t, parentId: null } : t))
+        render()
+        run(orca.plugin.request('todos.removeAll', { scope: 'none' }))
         break
       }
       case 'search':
@@ -1834,6 +2048,30 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       case 'file-open':
         if (todo) run(orca.plugin.request('todos.openFile', { id: todo.id }))
         break
+      case 'problems-show':
+        problemsShown = !problemsShown
+        render()
+        break
+      case 'problem-open':
+        if (target.dataset.tag && value) run(orca.plugin.request('files.open', { project: target.dataset.tag, file: value }))
+        break
+      case 'conflict-mine':
+      case 'conflict-file':
+        if (!todo) break
+        // Gone at once; the storage echo brings the to-do as resolved.
+        delete conflicts[todo.id]
+        render()
+        run(orca.plugin.request('todos.resolveConflict', { id: todo.id, use: target.dataset.action === 'conflict-mine' ? 'mine' : 'file' }))
+        break
+      case 'file-move':
+        if (todo) moveToFile(todo)
+        break
+      case 'offers-connect':
+        connectOffers()
+        break
+      case 'offers-dismiss':
+        dismissOffers()
+        break
       case 'page-back':
         go('back')
         break
@@ -1851,6 +2089,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       }
       case 'project-import':
         if (target.dataset.tag && target.dataset.value) importTodoTxt(target.dataset.tag, target.dataset.value)
+        break
+      case 'make-list':
+        if (target.dataset.tag && target.dataset.value) run(orca.plugin.request('projects.makeList', { name: target.dataset.tag, file: target.dataset.value }))
         break
       case 'copy-convert':
         copyConvert()
@@ -1884,7 +2125,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       case 'copy-handoff':
         if (current) {
           void fileFor(current)
-            .then((file) => copyText(handoffText(current, file, todos)))
+            .then((file) => copyText(handoffText(current, file?.path ?? null, todos)))
             .then((ok) => flashCopied('handoff', ok))
         }
         break
@@ -1898,7 +2139,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (!text.trim()) return
     addInput.value = ''
     // A focused project applies unless the text has its own `+project`.
-    const project = ui.scope.startsWith('project:') ? ui.scope.slice('project:'.length) : null
+    const scope = scopeNow()
+    const project = scope.startsWith('project:') ? scope.slice('project:'.length) : null
     // The Backlog tab adds to the backlog.
     const status = layoutNow() === 'list' && ui.filter === 'backlog' ? 'backlog' : 'ready'
     run(orca.plugin.request('todos.add', { text, project, status }))
@@ -1914,6 +2156,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   detailsView.addEventListener('change', (event) => {
     if (event.target instanceof HTMLInputElement && event.target.id === 'd-project') saveProject(event.target)
+    if (event.target instanceof HTMLInputElement && event.target.id === 's-folder') saveDefaultFolder(event.target)
+    if (event.target instanceof HTMLInputElement && event.target.classList.contains('proj-prefix-input')) savePrefix(event.target)
   })
   detailsView.addEventListener('focusin', (event) => {
     if (event.target instanceof HTMLInputElement && (event.target.id === 'd-project' || event.target.id === 'd-parent-find')) {
@@ -1924,6 +2168,26 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   detailsView.addEventListener('keydown', (event) => {
     const field = event.target
+    // Enter saves a prefix, through its change on blur.
+    if (field instanceof HTMLInputElement && field.classList.contains('proj-prefix-input')) {
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault()
+        field.blur()
+      } else if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        const name = field.dataset.tag
+        prefixing = null
+        render()
+        if (name) focusTrigger(projectMenu(name))
+      }
+      return
+    }
+    // Enter saves the Default folder, through its change on blur.
+    if (field instanceof HTMLInputElement && field.id === 's-folder') {
+      if (event.key === 'Enter' && !event.isComposing) field.blur()
+      return
+    }
     if (field instanceof HTMLInputElement && (field.id === 'c-new' || field.id === 'c-folder')) {
       if (event.isComposing) return
       if (event.key === 'Enter') {
@@ -2062,6 +2326,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       render()
       return
     }
+    if (field instanceof HTMLInputElement && field.classList.contains('proj-prefix-input')) {
+      const upper = field.value.toUpperCase()
+      if (field.value !== upper) field.value = upper
+      const key = (field.dataset.tag ?? '').toLowerCase()
+      const stored = refState.prefixes[key]
+      const next = field.parentElement?.querySelector('.proj-prefix-next')
+      if (next) next.textContent = upper ? `Next: ${upper}-${upper === stored ? (refState.next[upper] ?? 1) : 1}` : ''
+      return
+    }
     if (!(field instanceof HTMLTextAreaElement)) return
     autosize(field)
     if (field.classList.contains('md-editor')) {
@@ -2083,6 +2356,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       if (field.id === 'p-rename' && renaming) commitRename(field, false)
       else if (field.id === 'p-new' && adding && !field.value.trim()) {
         adding = null
+        render()
+      }
+      return
+    }
+    if (field instanceof HTMLInputElement && field.classList.contains('proj-prefix-input')) {
+      if (!document.hasFocus() || !prefixing) return
+      const p = projects.find((r) => r.name === field.dataset.tag)
+      if (field.value.trim().toUpperCase() === (p ? (refState.prefixes[p.name.toLowerCase()] ?? '') : '')) {
+        prefixing = null
         render()
       }
       return
@@ -2331,21 +2613,65 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   // External changes wait for our in-flight writes (see `run`), so nothing flips back.
   orca.storage.onDidChange(({ key }) => {
-    if (key === STORAGE_KEY || key === PROJECTS_KEY || key === FOLDER_STATUS_KEY) {
+    // Only the to-dos' index key; a part's write or delete is not watched.
+    if (key === STORAGE_KEY || key === PROJECTS_KEY || key === FOLDER_STATUS_KEY || key === CONFLICTS_KEY || key === REFS_KEY) {
       if (pending > 0) staleWhilePending = true
-      else void loadTodos()
+      else reloadTodos()
     }
+    // A project connected elsewhere is no longer offered.
+    if (key === PROJECTS_KEY) loadOffers()
     if (key === TAG_COLORS_KEY) void loadColors()
+    if (key === UI_KEY) void syncFollow()
   })
   orca.settings.onDidChange(({ key }) => {
     if (key === NOTES_SETTING) void readSettings()
   })
+  // Switching workspaces moves a following list; terminals opened, closed or renamed in the same one do not.
+  orca.on('workspace.changed', ({ context }) => {
+    const key = workspaceKey(context)
+    if (key === focusKey) return
+    focusKey = key
+    loadFollow()
+  })
+
+  /** While following, lists the workspaces once per focused workspace for its repo. */
+  function loadFollow(): void {
+    const key = focusKey
+    if (!ui.follow || key === undefined || followed?.key === key) return
+    orca.plugin
+      .request('workspaces.list')
+      .catch(() => null)
+      .then((result) => {
+        if (key !== focusKey) return
+        const before = scopeNow()
+        followed = { key, row: focusedRow(result) }
+        // A new focus starts unfiltered.
+        if (scopeNow() !== before) {
+          priority = 'any'
+          confirmingClear = false
+          confirmingDeleteAll = false
+        }
+        render()
+      })
+  }
+
+  /** Follow workspace picked or left in the other view: this one goes along, with its fixed scope. */
+  async function syncFollow(): Promise<void> {
+    const stored = parseUi(await orca.storage.get(UI_KEY))
+    if (stored.follow === ui.follow) return
+    ui = { ...ui, follow: stored.follow, scope: stored.scope }
+    loadFollow()
+    render()
+  }
 
   async function start(): Promise<void> {
     ui = parseUi(await orca.storage.get(UI_KEY))
+    loadFollow()
     colors = parseTagColors(await orca.storage.get(TAG_COLORS_KEY))
     notesEnabled = (await orca.settings.get(NOTES_SETTING)) !== false
     await loadTodos()
+    loadOffers()
+    void loadDefaultFolder()
     // A fresh install opens the Guide once; the worker decides and keeps the flag.
     if (mode === 'panel' && fieldsOf(await orca.plugin.request('guide.firstRun').catch(() => null)).show === true) openPage('guide')
   }

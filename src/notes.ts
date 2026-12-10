@@ -1,4 +1,5 @@
 // Notes: temporary markdown notes and imported .md files, kept beside the to-dos.
+import { readChunked, type Storage } from './store'
 
 export const NOTES_KEY = 'notes'
 export const NOTES_UI_KEY = 'notesUi'
@@ -55,6 +56,9 @@ const isNote = (n: unknown): n is Note => {
 }
 
 export const parseNotes = (raw: unknown): Note[] => (Array.isArray(raw) ? raw.filter(isNote) : [])
+
+/** The stored notes; a list past one key's size is read from its parts. */
+export const readNotes = async (storage: Storage): Promise<Note[]> => parseNotes(await readChunked(storage, NOTES_KEY))
 
 export function parseNotesUi(raw: unknown): NotesUi {
   const r = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<NotesUi>

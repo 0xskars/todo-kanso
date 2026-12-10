@@ -1,6 +1,7 @@
 // Pure HTML builders for the panel and the board; app.ts wires the events.
 import {
   counts,
+  parseScope,
   isDone,
   matchesStatus,
   parentOf,
@@ -27,8 +28,9 @@ import {
   type Todo
 } from '../model'
 import type { FolderSuggestion } from '../folders'
+import { CONFIG_FILE } from '../offers'
 import { folderOwner, isConnected, projectColors, type Project, type ProjectInfo } from '../projects'
-import { TODO_DIR, type RefreshSummary } from '../todofile'
+import { TODO_DIR, type FileTodo, type FolderStatus, type RefreshSummary } from '../todofile'
 import { linkIcon, linkChip } from './links'
 import { esc, renderMarkdown } from './markdown'
 
@@ -443,6 +445,13 @@ const NO_PROJECT_MARK = '<span class="project is-none"><span class="dot"></span>
 
 /** The focus menu's last item, which opens the Manage projects page. */
 export const MANAGE_PROJECTS = 'manage-projects'
+/** The focus menu's item that follows the workspace open in Orca. */
+export const FOLLOW_WORKSPACE = 'follow'
+const FOLLOW_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4"/><circle cx="8" cy="8" r="1"/><path d="M8 1.5V4M8 12v2.5M1.5 8H4M12 8h2.5"/></svg>'
+
+/** A focus menu pick: Follow workspace keeps the fixed scope underneath; any other pick is the new fixed scope. */
+export const pickScope = (value: string): { follow: true } | { follow: false; scope: Scope } =>
+  value === FOLLOW_WORKSPACE ? { follow: true } : { follow: false, scope: parseScope(value) }
 
 /** Each item leads with its mark and shows its open count; `records` adds projects without to-dos and their colours. */
 export function scopeItems(todos: readonly Todo[], scope: Scope, records: readonly Project[] = []): MenuItem[] {
@@ -489,6 +498,7 @@ export function scopeItems(todos: readonly Todo[], scope: Scope, records: readon
   const open = todos.filter((t) => !isDone(t)).length
   return [
     { value: 'all', label: 'All work', hint: String(open) },
+    { value: FOLLOW_WORKSPACE, label: 'Follow workspace', hint: 'the open repo', mark: FOLLOW_ICON },
     ...projectItems,
     ...repoItems,
     ...workspaceItems,
@@ -496,10 +506,31 @@ export function scopeItems(todos: readonly Todo[], scope: Scope, records: readon
   ]
 }
 
-export function scopePickerHtml(todos: readonly Todo[], scope: Scope, open = false, active = -1, records: readonly Project[] = []): string {
+/** `follow`: `scope` is the one the open workspace gives, shown with the follow mark. */
+export function scopePickerHtml(todos: readonly Todo[], scope: Scope, open = false, active = -1, records: readonly Project[] = [], follow = false): string {
   const items = scopeItems(todos, scope, records)
-  const label = items.find((i) => i.value === scope)?.label ?? (scope === 'none' ? 'No project' : 'All work')
-  return menuHtml('scope', esc(label), items, scope, open, active, 'scope', 'Focus on a project, repository or workspace')
+  const label = esc(items.find((i) => i.value === scope)?.label ?? (scope === 'none' ? 'No project' : 'All work'))
+  const ariaLabel = 'Focus on a project, repository or workspace'
+  if (!follow) return menuHtml('scope', label, items, scope, open, active, 'scope', ariaLabel)
+  const labelHtml = `<span class="scope-name">${label}</span><span class="follow-mark">${FOLLOW_ICON}</span>`
+  return menuHtml('scope', labelHtml, items, FOLLOW_WORKSPACE, open, active, 'scope is-following', ariaLabel, '', 'Follows the open workspace')
+}
+
+/** Persisted view preferences; `tabLayout` is the large view's own, so switching it leaves the panel alone; `follow`: the focus follows the open workspace over `scope`. */
+export type Ui = { filter: Filter; appearance: 'light' | 'auto'; scope: Scope; follow: boolean; layout: Layout; tabLayout: Layout; agent: Agent; subs: SubsMode }
+
+export function parseUi(value: unknown): Ui {
+  const r = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
+  return {
+    filter: r.filter === 'backlog' || r.filter === 'done' || r.filter === 'all' ? r.filter : 'active',
+    appearance: r.appearance === 'auto' ? 'auto' : 'light',
+    scope: parseScope(r.scope),
+    follow: r.follow === true,
+    layout: r.layout === 'board' ? 'board' : 'list',
+    tabLayout: r.tabLayout === 'list' ? 'list' : 'board',
+    agent: AGENTS.find((a) => a === r.agent) ?? 'omp',
+    subs: r.subs === 'parent' ? 'parent' : 'status'
+  }
 }
 
 /** `mark`: trusted HTML before the label, a dot or an icon; `divider`: a hairline above it; `danger`: a destructive action. */
@@ -536,21 +567,44 @@ export function menuHtml(
   active: number,
   className = '',
   ariaLabel = '',
-  empty = ''
+  empty = '',
+  title = ''
 ): string {
   const n = esc(name)
   const aria = ariaLabel ? ` aria-label="${esc(ariaLabel)}"` : ''
-  return `<div class="menu${className ? ` ${className}` : ''}" data-menu="${n}"><button class="menu-button" type="button" data-action="menu" data-value="${n}" aria-haspopup="listbox" aria-expanded="${open}"${aria}><span class="menu-button-label">${labelHtml}</span>${CHEVRON_ICON}</button>${open ? menuListHtml(name, items, current, active, empty) : ''}</div>`
+  const tip = title ? ` title="${esc(title)}"` : ''
+  return `<div class="menu${className ? ` ${className}` : ''}" data-menu="${n}"><button class="menu-button" type="button" data-action="menu" data-value="${n}" aria-haspopup="listbox" aria-expanded="${open}"${aria}${tip}><span class="menu-button-label">${labelHtml}</span>${CHEVRON_ICON}</button>${open ? menuListHtml(name, items, current, active, empty) : ''}</div>`
 }
 
-export function footHtml(done: number, confirming: boolean): string {
-  if (done === 0) return ''
-  const noun = done === 1 ? 'to-do' : 'to-dos'
-  if (confirming) {
-    return `<span class="confirm-text">Delete ${done} done ${noun}?</span>
+export type FootView = {
+  done: number
+  clearing: boolean
+  /** To-dos in the No project scope, where Delete all shows. */
+  none?: number
+  confirmingNone?: boolean
+}
+
+export function footHtml(v: FootView): string {
+  const none = v.none ?? 0
+  if (v.clearing && v.done > 0) {
+    return `<span class="confirm-text">Delete ${v.done} done ${v.done === 1 ? 'to-do' : 'to-dos'}?</span>
 <span class="confirm-actions"><button class="text-btn" type="button" data-action="clear-cancel">Cancel</button><button class="text-btn danger" type="button" data-action="clear-confirm">Delete</button></span>`
   }
-  return `<span class="muted">${done} done</span><button class="text-btn" type="button" data-action="clear">Clear done</button>`
+  if (v.confirmingNone && none > 0) {
+    return `<span class="confirm-text">Delete all ${none} ${none === 1 ? 'to-do' : 'to-dos'}?</span>
+<span class="confirm-actions"><button class="text-btn" type="button" data-action="delete-none-cancel">Cancel</button><button class="text-btn danger" type="button" data-action="delete-none-confirm">Delete</button></span>`
+  }
+  const counts: string[] = []
+  const actions: string[] = []
+  if (v.done > 0) {
+    counts.push(`${v.done} done`)
+    actions.push(`<button class="text-btn" type="button" data-action="clear">Clear done</button>`)
+  }
+  if (none > 0) {
+    counts.push(`${none} in No project`)
+    actions.push(`<button class="text-btn" type="button" data-action="delete-none">Delete all</button>`)
+  }
+  return counts.length ? `<span class="muted">${counts.join(' · ')}</span><span class="foot-actions">${actions.join('')}</span>` : ''
 }
 
 /** app.ts fills in the editable parts. */
@@ -561,6 +615,7 @@ export function detailsHtml(todo: Todo, mode: 'panel' | 'board'): string {
       : '<button class="icon-btn close" type="button" data-action="close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>'
   return `<div class="d-nav">${nav}<span id="d-ref" class="d-ref"></span></div>
 <textarea id="d-title" class="d-title" aria-label="Title" maxlength="300" rows="1" spellcheck="false">${esc(todo.title)}</textarea>
+<div id="d-sync" class="d-sync"></div>
 <div id="d-description" class="md-field" data-field="description"></div>
 <section id="d-subs-wrap" class="d-subs"><div id="d-subs"></div><label class="sub-add">${PLUS_ICON}<input id="d-sub-add" class="tag-add" placeholder="Add sub-issue" maxlength="300" autocomplete="off" aria-label="Add a sub-issue" /></label></section>
 <div class="props">
@@ -691,7 +746,7 @@ export function pageNavHtml(mode: 'panel' | 'board', from: 'Settings' | 'Project
 
 /** Where sub-issues show in the list: their own status group, or under their parent. */
 export type SubsMode = 'status' | 'parent'
-export type SettingsView = { notes: boolean; projects: number; subs?: SubsMode; appearance?: 'light' | 'auto' }
+export type SettingsView = { notes: boolean; projects: number; subs?: SubsMode; appearance?: 'light' | 'auto'; folder?: string | null }
 
 /** One row per setting: its name, a one-line hint and its control. */
 export function settingsHtml(s: SettingsView, nav: string): string {
@@ -725,6 +780,10 @@ export function settingsHtml(s: SettingsView, nav: string): string {
     <span class="setting-text"><span class="setting-name" id="s-theme">Theme</span><span class="setting-hint">Light or dark for this panel.</span></span>
     <span class="segmented" role="radiogroup" aria-labelledby="s-theme" data-value="${appearance}">${themes}</span>
   </div>
+  <div class="setting">
+    <span class="setting-text"><span class="setting-name" id="s-folder-name">Default folder</span><span class="setting-hint">Repos with this folder are offered to connect.</span></span>
+    <input id="s-folder" class="setting-input" value="${esc(s.folder ?? '')}" placeholder="agent/todos" maxlength="200" autocomplete="off" spellcheck="false" aria-labelledby="s-folder-name" />
+  </div>
   <button class="setting setting-link" type="button" data-action="open-projects">
     <span class="setting-text"><span class="setting-name">Projects</span><span class="setting-hint">Names, colours, repos and folders.</span></span>
     <span class="setting-value">${s.projects}${NEXT_ICON}</span>
@@ -745,6 +804,7 @@ export const projectMenu = (name: string): string => `proj:${name}`
 /** A project's ⋯ menu. */
 export const projectActions = (p: Project): MenuItem[] => [
   { value: 'rename', label: 'Rename', mark: PENCIL_ICON },
+  { value: 'prefix', label: 'Prefix…' },
   { value: 'color', label: 'Colour', mark: `<span class="menu-dot" data-color="${esc(p.color)}"></span>` },
   { value: 'repo', label: 'Repository', mark: linkIcon('repo'), hint: p.repo ? repoLabel(p.repo) : 'None' },
   { value: 'folder', label: 'Folder', mark: FOLDER_ICON, hint: p.folder ?? 'In Kanso' },
@@ -757,12 +817,118 @@ const UNLINK_ICON = icon16('<path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
 
-/** What a suggested folder holds: `12 to-dos`, `8 files · 3 need converting`, `19 files` when only some were read, or `Empty — new folder`. */
+/** What a suggested folder holds: `12 to-dos`, `1 list · 12 to-dos`, `8 files · 3 need converting`, `19 files` when only some were read, or `Empty — new folder`. */
 export function folderHint(s: FolderSuggestion): string {
   if (s.files === 0) return 'Empty — new folder'
   if (s.sampled !== undefined) return s.convert > 0 ? `${plural(s.files, 'file')} · some need converting` : plural(s.files, 'file')
-  if (s.convert > 0) return `${plural(s.files, 'file')} · ${s.convert} need${s.convert === 1 ? 's' : ''} converting`
+  const converting = s.convert > 0 ? `${s.convert} need${s.convert === 1 ? 's' : ''} converting` : ''
+  if (s.lists) return [plural(s.lists, 'list'), plural(s.todos, 'to-do'), converting].filter(Boolean).join(' · ')
+  if (converting) return `${plural(s.files, 'file')} · ${converting}`
   return plural(s.todos, 'to-do')
+}
+
+/** The `projects.folders` suggestions; malformed entries are dropped, missing counts are 0. */
+export function parseSuggestions(value: unknown): FolderSuggestion[] {
+  if (!Array.isArray(value)) return []
+  const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+  return value.flatMap((v: unknown): FolderSuggestion[] => {
+    const s: Record<string, unknown> = typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {}
+    if (typeof s.path !== 'string') return []
+    const [files, todos, kanso, convert] = [s.files, s.todos, s.kanso, s.convert].map((n) => (isNum(n) ? n : 0))
+    return [{ path: s.path, files, todos, kanso, convert, ...(isNum(s.lists) ? { lists: s.lists } : {}), ...(isNum(s.sampled) ? { sampled: s.sampled } : {}) }]
+  })
+}
+
+/** A repo whose declared (or default) folder can be connected in one click. */
+export type Offer = { repo: string; folder: string; project: string; source: 'config' | 'default' }
+
+/** One quiet line over the list: `2 repos keep to-dos in agent/todos · Connect · ×`; nothing without offers. */
+export function offersBarHtml(offers: readonly Offer[], busy = false): string {
+  if (offers.length === 0) return ''
+  const folders = new Set(offers.map((o) => o.folder))
+  const where = folders.size === 1 ? `to-dos in ${offers[0].folder}` : 'to-do folders'
+  const text = offers.length === 1 ? `${repoLabel(offers[0].repo)} keeps ${where}` : `${offers.length} repos keep ${where}`
+  const title = offers.map((o) => `${repoLabel(o.repo)}/${o.folder} → ${o.project}`).join('\n')
+  return `<div class="offers" role="status"><span class="offers-text" title="${esc(title)}">${esc(text)}</span><span class="offers-sep" aria-hidden="true">·</span><button class="link-btn offers-connect" type="button" data-action="offers-connect"${busy ? ' disabled' : ''}>${busy ? 'Connecting…' : 'Connect'}</button><span class="offers-sep" aria-hidden="true">·</span><button class="offers-dismiss" type="button" data-action="offers-dismiss" aria-label="Dismiss" title="Don't offer ${offers.length === 1 ? 'it' : 'these'} again"${busy ? ' disabled' : ''}>×</button></div>`
+}
+
+/** A connected folder's problem, with the project it belongs to. */
+export type ProblemEntry = FolderStatus['problems'][number] & { project: string }
+
+const problemWhere = (p: { file: string; line?: number }): string => (p.line ? `${p.file}:${p.line}` : p.file)
+const isWarning = (p: { level?: 'error' | 'warning' }): boolean => p.level === 'warning'
+const CODE_SPAN = /`([^`\n]+)`/
+/** A problem message, escaped, each `…` span as inline code; an unpaired backtick stays as text. */
+const messageHtml = (text: string): string =>
+  text
+    .split(CODE_SPAN)
+    .map((part, i) => (i % 2 ? `<code class="msg-code">${esc(part)}</code>` : esc(part)))
+    .join('')
+/** The same message for a tooltip: plain text, without the backticks. */
+const messageText = (text: string): string => text.split(CODE_SPAN).join('')
+
+/** What problems say in a few words: `2 lines not read · 1 file not read · 1 warning`; an error without a line counts its file. */
+function problemCounts(problems: readonly { file: string; level?: 'error' | 'warning'; line?: number }[]): string[] {
+  const errors = problems.filter((p) => !isWarning(p))
+  const lines = errors.filter((p) => p.line).length
+  const files = new Set(errors.filter((p) => !p.line).map((p) => p.file)).size
+  const warnings = problems.length - errors.length
+  return [lines ? `${plural(lines, 'line')} not read` : '', files ? `${plural(files, 'file')} not read` : '', warnings ? plural(warnings, 'warning') : ''].filter(Boolean)
+}
+
+/** One quiet line under the offers bar: `todo-list.md: 2 lines not read · 1 warning · Show`; Show lists `file:line — message` with Open. Nothing without problems. */
+export function problemsBarHtml(problems: readonly ProblemEntry[], open = false): string {
+  if (problems.length === 0) return ''
+  const files = new Set(problems.map((p) => `${p.project.toLowerCase()}\n${p.file}`))
+  const text = `${files.size === 1 ? `${problems[0].file}: ` : ''}${problemCounts(problems).join(' · ')}`
+  const rows = problems.map((p) => `${problemWhere(p)} — ${messageText(p.error)}`)
+  const toggle = `<button class="link-btn problems-show" type="button" data-action="problems-show" aria-expanded="${open}">${open ? 'Hide' : 'Show'}</button>`
+  const head = `<div class="problems-head"><span class="problems-text" title="${esc(rows.join('\n'))}">${esc(text)}</span><span class="offers-sep" aria-hidden="true">·</span>${toggle}</div>`
+  if (!open) return `<div class="problems" role="status">${head}</div>`
+  const list = problems
+    .map((p) => {
+      const where = problemWhere(p)
+      return `<li class="problem-row${isWarning(p) ? ' is-warning' : ''}"><span class="problem-where" title="${esc(`${p.project}: ${where}`)}">${esc(where)}</span><span class="problem-msg" title="${esc(messageText(p.error))}">— ${messageHtml(p.error)}</span><button class="link-btn problem-open" type="button" data-action="problem-open" data-tag="${esc(p.project)}" data-value="${esc(p.file)}">Open</button></li>`
+    })
+    .join('')
+  return `<div class="problems is-open" role="status">${head}<ul class="problem-list">${list}</ul></div>`
+}
+
+/** A small line per problem naming the to-do's address: `Line 12 in todo-list.md: parent WEB-99 not found`. */
+export function detailsProblemHtml(todo: Todo, problems: readonly FolderStatus['problems'][number][]): string {
+  if (!todo.ref) return ''
+  const ref = todo.ref.toUpperCase()
+  return problems
+    .filter((p) => p.ref?.toUpperCase() === ref)
+    .map((p) => {
+      const where = `${p.line ? `Line ${p.line} in ${p.file}` : `In ${p.file}`}: `
+      return `<p class="d-problem${isWarning(p) ? ' is-warning' : ''}" title="${esc(where + messageText(p.error))}">${esc(where)}${messageHtml(p.error)}</p>`
+    })
+    .join('')
+}
+
+/** How the unsaved edit names each field, as the details rows do; text fields only say they changed. */
+const EDIT_PART: Partial<Record<keyof FileTodo, (m: FileTodo) => string>> = {
+  title: (m) => `title “${m.title}”`,
+  status: (m) => `status ${STATUS_NAME[m.status]}`,
+  priority: (m) => `priority ${PRIORITY_NAME[m.priority ?? 'none']}`,
+  tags: (m) => (m.tags.length ? `labels ${m.tags.join(', ')}` : 'no labels'),
+  links: () => 'links changed',
+  parent: (m) => (m.parent ? `parent ${m.parent}` : 'no parent'),
+  description: () => 'description changed',
+  notes: () => 'notes changed'
+}
+
+/** The edit the write pass skipped because the file changed, and what it was (`fields`, from `mine`): Use mine writes it, Keep file drops it. */
+export function conflictNoticeHtml(id: string, conflict: { file: string; mine: FileTodo; fields?: readonly (keyof FileTodo)[] } | null): string {
+  if (!conflict) return ''
+  const i = esc(id)
+  const parts = [...new Set(conflict.fields ?? [])].flatMap((f) => {
+    const part = EDIT_PART[f]
+    return part ? [`<span class="conflict-part${f === 'title' ? ' is-title' : ''}">${esc(part(conflict.mine))}</span>`] : []
+  })
+  const edit = parts.length ? `<span class="conflict-edit"><span class="conflict-lead">Your edit:</span>${parts.join('<span class="offers-sep" aria-hidden="true">·</span>')}</span>` : ''
+  return `<div class="d-conflict" role="alert"><span class="conflict-body"><span class="conflict-text" title="${esc(conflict.file)}">Changed in the file while you were editing; your edit was not saved.</span>${edit}</span><span class="conflict-actions"><button class="link-btn" type="button" data-action="conflict-mine" data-id="${i}">Use mine</button><button class="link-btn" type="button" data-action="conflict-file" data-id="${i}">Keep file</button></span></div>`
 }
 
 /** The Connect page's menus, and the picks that are not a project, repo or folder. */
@@ -877,8 +1043,9 @@ export function connectPageHtml(v: ConnectView, nav: string): string {
   const note = v.note ? `<p class="send-note${v.note.error ? ' is-error' : ''}${v.note.leaving ? ' is-leaving' : ''}" role="status">${esc(v.note.text)}</p>` : ''
   const head = `${nav}\n<h1 class="page-title">Connect a folder</h1>\n${lead}`
   if (v.result) {
-    // The block counts what this connect read, like the line above it.
-    const read = v.project ? { ...v.project, sync: { state: 'ok' as const, files: 0, problems: v.result.read.errors, at: 0 } } : null
+    // The block counts what this connect read, like the line above it; read errors are whole files.
+    const problems = v.result.read.errors.map((e) => ({ level: 'error' as const, ...e }))
+    const read = v.project ? { ...v.project, sync: { state: 'ok' as const, files: 0, problems, at: 0 } } : null
     const status = read ? `<div class="connect-status">${projectStatusHtml(read, v.convert, null, false)}</div>` : ''
     return `${head}\n<p class="connect-result" role="status">${esc(connectResultLine(v.result.read, v.result.written))}</p>${status}${note}\n<div class="connect-actions"><button class="start-btn" type="button" data-action="connect-done">Done</button></div>`
   }
@@ -939,11 +1106,14 @@ export function connectPageHtml(v: ConnectView, nav: string): string {
 <div class="connect-actions">${go}${agent}</div>${note}`
 }
 
-/** A connected to-do's file, repo-relative, with Open; nothing for a to-do kept only in Kanso. */
-export function detailsFileHtml(todo: Todo, project: Project | undefined, file: string | null): string {
+/** A connected to-do's file, repo-relative, with Open; a list item names its list and address (`agent/todos/todo-list.md › GEN-4`), with Open and Move to its own file on a line under it; nothing for a to-do kept only in Kanso. */
+export function detailsFileHtml(todo: Todo, project: Project | undefined, file: string | null, list = false): string {
   if (!project?.folder || !isConnected(project) || !file) return ''
   const path = `${project.folder}/${file.slice(file.lastIndexOf('/') + 1)}`
-  return `<span class="file-path" title="${esc(path)}"><bdi>${esc(path)}</bdi></span><button class="text-btn file-open" type="button" data-action="file-open" data-id="${esc(todo.id)}">Open</button>`
+  const id = esc(todo.id)
+  if (!list) return `<span class="file-path" title="${esc(path)}"><bdi>${esc(path)}</bdi></span><button class="text-btn file-open" type="button" data-action="file-open" data-id="${id}">Open</button>`
+  const shown = todo.ref ? `${path} › ${todo.ref}` : path
+  return `<span class="file-path" title="${esc(shown)}"><bdi>${esc(shown)}</bdi></span><span class="file-actions"><button class="link-btn file-open" type="button" data-action="file-open" data-id="${id}">Open</button><button class="link-btn file-move" type="button" data-action="file-move" data-id="${id}">Move to its own file</button></span>`
 }
 
 /** The convert block's state: whether it is open, the Send menu (running null while loading) and Copy brief. */
@@ -975,7 +1145,7 @@ export function importLinesHtml(p: ProjectInfo, imp: ImportView | null): string 
   return lines + note
 }
 
-/** A connected project's quiet status: todo.txt files to import, then files to convert (expanding to the list and its two actions), a missing folder, or a closed repo. */
+/** A connected project's quiet status: todo.txt files to import, then its problems (expanding to the list and its two actions), a missing folder, or a closed repo. */
 /** `toggle`: false on the Connect page, whose result line already names the count, so the list shows without its toggle. */
 export function projectStatusHtml(p: ProjectInfo, c: ConvertView | null, imp: ImportView | null = null, toggle = true): string {
   const s = p.sync
@@ -987,10 +1157,22 @@ export function projectStatusHtml(p: ProjectInfo, c: ConvertView | null, imp: Im
   const imports = importLinesHtml(p, imp)
   if (s.problems.length === 0) return imports
   const open = c?.open ?? false
-  const line = `<button class="link-btn proj-problems" type="button" data-action="project-problems" data-tag="${tag}" aria-expanded="${open}">${plural(s.problems.length, 'file')} need${s.problems.length === 1 ? 's' : ''} converting</button>`
+  // Whole files that could not be read need converting, apart from the repo config and those that only need the list marker; line problems count as lines.
+  const listable = new Set(s.problems.filter((f) => f.tasks).map((f) => f.file)).size
+  const convert = new Set(s.problems.filter((f) => f.file !== CONFIG_FILE && !f.tasks && !f.line && !isWarning(f)).map((f) => f.file)).size
+  const rest = problemCounts(s.problems.filter((f) => f.file === CONFIG_FILE || f.line || isWarning(f)))
+  const said = [convert ? `${plural(convert, 'file')} need${convert === 1 ? 's' : ''} converting` : '', ...rest, listable ? `${listable} can be ${listable === 1 ? 'a list' : 'lists'}` : '']
+    .filter(Boolean)
+    .join(' · ')
+  const line = `<button class="link-btn proj-problems" type="button" data-action="project-problems" data-tag="${tag}" aria-expanded="${open}">${said}</button>`
   if (!open || !c) return `${imports}<div class="proj-status">${line}</div>`
+  // A checklist file read as several tasks can opt in as a list instead.
   const files = s.problems
-    .map((f) => `<li class="convert-file"><span class="convert-name" title="${esc(f.file)}">${esc(f.file)}</span><span class="convert-error" title="${esc(f.error)}">${esc(f.error)}</span></li>`)
+    .map((f) => {
+      const list = f.tasks ? `<button class="link-btn convert-list" type="button" data-action="make-list" data-tag="${tag}" data-value="${esc(f.file)}">Use as list</button>` : ''
+      const where = problemWhere(f)
+      return `<li class="convert-file"><span class="convert-name" title="${esc(where)}">${esc(where)}</span><span class="convert-error" title="${esc(messageText(f.error))}">${messageHtml(f.error)}</span>${list}</li>`
+    })
     .join('')
   const send = menuHtml(
     CONVERT_MENU,
@@ -1020,17 +1202,33 @@ export function repoItems(p: Project, repos: readonly string[] | null, all: read
   ]
 }
 
-/** `menu`: the open row menu with its items; `renaming`, `palette`, `confirming`, `problems`: lower-case project names. */
+/** A project's prefix and the number its next new to-do gets. */
+export type PrefixView = { prefix: string; next: number }
+
+/** `menu`: the open row menu with its items; `renaming`, `prefixing`, `palette`, `confirming`, `problems`: lower-case project names. */
 export type ProjectsView = {
   projects: readonly ProjectInfo[]
   menu: { name: string; active: number; items: readonly MenuItem[]; current: string; empty?: string } | null
   renaming: string | null
+  /** The project whose Prefix editor is open. */
+  prefixing?: string | null
   palette: string | null
   confirming: string | null
   problems?: string | null
   convert?: ConvertView | null
   /** The project (lower-case) with an import running or just done, and its state. */
   importing?: { name: string; view: ImportView } | null
+  /** Each project's prefix by lower-case name; absent for a list that shows no prefix rows. */
+  prefixes?: Record<string, PrefixView>
+  /** Why a prefix was refused, by lower-case project. */
+  prefixErrors?: Record<string, string>
+}
+
+/** A project's Prefix editor: the field, its next address, the hint and a refusal. */
+function prefixEditorHtml(p: ProjectInfo, info: PrefixView | undefined, error: string | undefined): string {
+  const next = `<span class="proj-prefix-next">${info?.prefix ? `Next: ${esc(info.prefix)}-${info.next}` : ''}</span>`
+  const problem = error ? `<div class="proj-prefix-error" role="alert">${esc(error)}</div>` : ''
+  return `<div class="proj-prefix"><input id="p-prefix" class="proj-prefix-input" value="${esc(info?.prefix ?? '')}" data-tag="${esc(p.name)}" placeholder="Auto" maxlength="6" autocomplete="off" spellcheck="false" autocapitalize="characters" aria-label="Prefix for ${esc(p.name)}" aria-describedby="p-prefix-hint" />${next}</div><div class="proj-prefix-hint" id="p-prefix-hint">New to-dos only; existing keep theirs</div>${problem}`
 }
 
 /** A row per project: mark, name, repo or folder, open count and its ⋯ menu, then its status line; or the inline rename, palette or confirm. */
@@ -1041,7 +1239,12 @@ export function projectRowsHtml(v: ProjectsView): string {
       const key = p.name.toLowerCase()
       const mark = projectMark(p.name, { [key]: p.color })
       if (v.confirming === key) {
-        const moves = p.total ? ` Its ${p.total} to-do${p.total === 1 ? '' : 's'} move${p.total === 1 ? 's' : ''} to No project.` : ''
+        const plural = p.total === 1 ? '' : 's'
+        const moves = !p.total
+          ? ''
+          : isConnected(p)
+            ? ` Its ${p.total} to-do${plural} stay${plural ? '' : 's'} in ${esc(p.folder)} and come back if you connect it again.`
+            : ` Its ${p.total} to-do${plural} move${plural ? '' : 's'} to No project.`
         return `<div class="proj-row is-confirm">${mark}<span class="confirm-text">Delete ${esc(p.name)}?${moves}</span><span class="confirm-actions"><button class="text-btn" type="button" data-action="project-delete-cancel">Cancel</button><button class="text-btn danger" type="button" data-action="project-delete" data-tag="${esc(p.name)}">Delete</button></span></div>`
       }
       const name =
@@ -1055,10 +1258,13 @@ export function projectRowsHtml(v: ProjectsView): string {
           : '<span class="proj-repo is-none">—</span>'
       const menuName = projectMenu(p.name)
       const m = v.menu?.name === menuName ? v.menu : null
-      const more = menuHtml(menuName, DOTS_ICON, m?.items ?? [], m?.current ?? '', m !== null, m?.active ?? -1, 'proj-more', `${p.name}: rename, colour, repository, folder, delete`, m?.empty ?? '')
+      const more = menuHtml(menuName, DOTS_ICON, m?.items ?? [], m?.current ?? '', m !== null, m?.active ?? -1, 'proj-more', `${p.name}: rename, prefix, colour, repository, folder, delete`, m?.empty ?? '')
       const palette = v.palette === key ? paletteHtml(p.name, p.color, 'project-color') : ''
       const status = projectStatusHtml(p, v.problems === key ? (v.convert ?? null) : null, v.importing?.name === key ? v.importing.view : null)
-      return `<div class="proj-row${v.palette === key ? ' is-picking' : ''}">${mark}${name}${repo}<span class="proj-n" title="${p.open} open">${p.open}</span>${more}</div>${status}${palette}`
+      const info = v.prefixes?.[key]
+      const tag = v.prefixes && info?.prefix && v.prefixing !== key ? `<span class="proj-prefix-tag" title="Prefix">${esc(info.prefix)}</span>` : ''
+      const editor = v.prefixing === key ? prefixEditorHtml(p, info, v.prefixErrors?.[key]) : ''
+      return `<div class="proj-row${v.palette === key ? ' is-picking' : ''}">${mark}${name}${tag}${repo}<span class="proj-n" title="${p.open} open">${p.open}</span>${more}</div>${status}${palette}${editor}`
     })
     .join('')
 }

@@ -138,18 +138,23 @@ export const repoOwner = (projects: readonly Project[], repo: string, except?: P
 export const renameTodos = (todos: readonly Todo[], from: string, to: string): Todo[] =>
   todos.map((t) => (t.project?.toLowerCase() === from.toLowerCase() ? { ...t, project: to } : t))
 
-/** Its to-dos move to No project and keep their refs; none is deleted. */
+/**
+ * Its to-dos move to No project, or, for a connected project, are deleted from Kanso (their files stay);
+ * sub-issues of a deleted to-do lose their parent. No file is deleted.
+ */
 export function removeProject(
   todos: readonly Todo[],
   projects: readonly Project[],
   project: Project
-): { todos: Todo[]; projects: Project[]; moved: number } {
+): { todos: Todo[]; projects: Project[]; moved: number; deleted: number } {
   const key = project.name.toLowerCase()
-  let moved = 0
-  const next = todos.map((t) => {
-    if (t.project?.toLowerCase() !== key) return t
-    moved++
-    return { ...t, project: null }
-  })
-  return { todos: next, projects: projects.filter((p) => p !== project), moved }
+  const gone = new Set(todos.filter((t) => t.project?.toLowerCase() === key).map((t) => t.id))
+  const next = projects.filter((p) => p !== project)
+  if (isConnected(project)) {
+    const kept = todos
+      .filter((t) => !gone.has(t.id))
+      .map((t) => (t.parentId && gone.has(t.parentId) ? { ...t, parentId: null } : t))
+    return { todos: kept, projects: next, moved: 0, deleted: gone.size }
+  }
+  return { todos: todos.map((t) => (gone.has(t.id) ? { ...t, project: null } : t)), projects: next, moved: gone.size, deleted: 0 }
 }

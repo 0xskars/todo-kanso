@@ -2,6 +2,38 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-11
+
+### Added
+
+- **List files**: a `.md` file whose front matter has `kanso: list` holds many to-dos, one checkbox line each. Sections set the status, `[x]` is done, quick-add tokens set priority, labels, links and parent, `key:value` keeps other fields, indented lines are the description and indented checkboxes are sub-issues. Editing a to-do rewrites only its own lines; new to-dos go to the end of their section, or to the folder's list file when it has one.
+- **Move to its own file** under **File** in a list item's details writes it to `<ADDRESS>.md` with the same fields. Request: `todos.moveToFile`.
+- **Use as list** on a file reported as holding several tasks adds the `kanso: list` marker and reads it as a list file. Request: `projects.makeList`.
+- **Repo-declared folders**: a committed `.kanso/config.json` (`{ "todos": "agent/todos" }`) names a repo's to-do folder; open repos that have it and no connected project are offered in a bar at the top of the list, with **Connect** and dismiss. Requests: `folders.offers`, `folders.connectOffers`, `folders.dismissOffer`.
+- **Address prefixes**: a project's prefix is 2–6 uppercase letters or digits, starting with a letter. **Settings › Projects** shows each project's prefix, and **Prefix…** in its menu changes it, with the next address as a preview; a new prefix applies to new to-dos only, and existing ones keep their addresses. Request: `projects.setPrefix`.
+- `.kanso/config.json` takes `prefix` and `project`: the prefix applies when connecting and on every read, and `project` names the project an offer creates.
+- Settings › **Default folder**: repos with this folder and no config file are offered too. Requests: `folders.default`, `folders.setDefault`.
+- Guide: a **List files** section; the instructions for agents explain adding and updating a line in a list file, and list the common mistakes.
+- **Auto-reload**: Todo Kanso reads a connected folder's changed, new and deleted files within a few seconds, once a file stops changing. Refresh still reads at once.
+- **Problems bar** at the top of the list: list-file lines Todo Kanso cannot read, and warnings for lines read maybe not as meant, with the file, line and **Open**. A to-do whose line cannot be read stays as it was. Request: `files.open`.
+- **Conflicts**: when a file changed outside while you edited its to-do, the details say so, with **Use mine** and **Keep file**. Request: `todos.resolveConflict`.
+- **Delete all** for the No project scope clears every to-do without a project in one step, after a confirm. Request: `todos.removeAll` with `scope`: `none`.
+- To-dos and notes are stored in parts, so a list past 256 KB is kept; the index is written last and an interrupted save leaves the previous data.
+- **Notes and dates in list files**: a `Notes:` line under an item's description starts its notes; `done:YYYY-MM-DD` is written when an item is done, and `created:` is kept.
+- The list can follow the workspace open in Orca: **Follow workspace** in the scope menu.
+
+### Changed
+
+- A file holding several tasks says how to read it as a list: `holds N tasks; add "kanso: list" to its front matter to read it as a list, or split it into files`.
+- The conversion brief makes a checklist a list file in place and splits only other files; the setup brief writes small tasks into `todo-list.md` and bigger ones as their own files.
+
+### Fixed
+
+- A file changed outside since Kanso last read it is read before Kanso writes it, so the file's edits stay and only the fields edited in Kanso are applied. A field changed on both sides keeps the file's value, with a conflict to choose. A file renamed or deleted outside is no longer recreated by a write; the next read decides.
+- Connecting a folder again matches its files to existing to-dos by `id`, then by address, so no duplicate to-dos are made; a matched to-do moves into the project.
+- Deleting a connected project deletes its to-dos from Kanso instead of leaving them in No project; its files stay and come back if it is connected again.
+- An address read from a file is kept as written when no project uses its prefix: it is no longer renumbered, numbering continues after it, and an edit no longer rewrites its `ref`.
+
 ## [0.4.2] - 2026-12-08
 
 ### Changed

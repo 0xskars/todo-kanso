@@ -1,5 +1,6 @@
 import { assert, test } from 'orca/testing'
 import { TAG_COLORS, tagColor, type Session, type Status, type Todo } from '../model'
+import type { FileTodo } from '../todofile'
 import { linkIcon } from './links'
 import {
   ago,
@@ -32,6 +33,9 @@ import {
   priorityMenuHtml,
   scopeItems,
   scopePickerHtml,
+  FOLLOW_WORKSPACE,
+  parseUi,
+  pickScope,
   projectActions,
   connectAgentItems,
   connectFolderFor,
@@ -44,7 +48,12 @@ import {
   connectRepoItems,
   connectResultLine,
   detailsFileHtml,
+  detailsProblemHtml,
+  conflictNoticeHtml,
+  problemsBarHtml,
   folderHint,
+  offersBarHtml,
+  parseSuggestions,
   projectsPageHtml,
   type ConnectView,
   projectStatusHtml,
@@ -194,9 +203,20 @@ test('an empty description or notes field invites editing; a filled one renders 
 })
 
 test('clearing done asks first', () => {
-  assert.deepEqual(actions(footHtml(2, false)), ['clear'])
-  assert.deepEqual(actions(footHtml(2, true)), ['clear-cancel', 'clear-confirm'])
-  assert.equal(footHtml(0, false), '')
+  assert.deepEqual(actions(footHtml({ done: 2, clearing: false })), ['clear'])
+  assert.deepEqual(actions(footHtml({ done: 2, clearing: true })), ['clear-cancel', 'clear-confirm'])
+  assert.equal(footHtml({ done: 0, clearing: false }), '')
+})
+
+test('the No project scope offers Delete all next to Clear done, after a confirm', () => {
+  const foot = footHtml({ done: 1, clearing: false, none: 3, confirmingNone: false })
+  assert.deepEqual(actions(foot), ['clear', 'delete-none'])
+  assert.match(foot, /1 done · 3 in No project/)
+  assert.match(foot, /data-action="delete-none">Delete all<\/button>/)
+  const confirm = footHtml({ done: 1, clearing: false, none: 3, confirmingNone: true })
+  assert.deepEqual(actions(confirm), ['delete-none-cancel', 'delete-none-confirm'])
+  assert.match(confirm, /Delete all 3 to-dos\?/)
+  assert.match(confirm, /class="text-btn danger" type="button" data-action="delete-none-confirm">Delete/)
 })
 
 test('titles and labels are escaped, not injected', () => {
@@ -331,6 +351,7 @@ test('projects show as a dot and name unless the view is focused on one; the pic
     items.map((i) => [i.value, i.label, i.group, i.hint]),
     [
       ['all', 'All work', undefined, '2'],
+      ['follow', 'Follow workspace', undefined, 'the open repo'],
       ['project:Atlas', 'Atlas', 'Projects', '1'],
       ['project:Nova', 'Nova', 'Projects', '1'],
       ['none', 'No project', 'Projects', '0'],
@@ -339,16 +360,16 @@ test('projects show as a dot and name unless the view is focused on one; the pic
     ]
   )
   assert.equal(items[0].mark, undefined)
-  assert.equal(items[2].mark, projectMark('Nova'))
-  assert.match(items[2].mark ?? '', new RegExp(`class="project" data-color="${tagColor('nova', {})}"`), 'the colour of its row chip')
-  assert.match(items[3].mark ?? '', /class="project is-none"/)
-  assert.equal(items[4].mark, linkIcon('repo'))
+  assert.equal(items[3].mark, projectMark('Nova'))
+  assert.match(items[3].mark ?? '', new RegExp(`class="project" data-color="${tagColor('nova', {})}"`), 'the colour of its row chip')
+  assert.match(items[4].mark ?? '', /class="project is-none"/)
+  assert.equal(items[5].mark, linkIcon('repo'))
   const closed = scopePickerHtml([t, todo({ project: 'Atlas' })], 'project:Nova')
   assert.match(closed, /class="menu scope"[^>]*><button class="menu-button" type="button" data-action="menu" data-value="scope" aria-haspopup="listbox" aria-expanded="false"/)
   assert.match(closed, /<span class="menu-button-label">Nova<\/span>/)
   assert.ok(!closed.includes('menu-list'))
-  const open = scopePickerHtml([t, todo({ project: 'Atlas' })], 'project:Nova', true, 1)
-  assert.deepEqual(picks(open), ['scope:all', 'scope:project:Atlas', 'scope:project:Nova', 'scope:none', 'scope:repo:acme/web', 'scope:manage-projects'])
+  const open = scopePickerHtml([t, todo({ project: 'Atlas' })], 'project:Nova', true, 2)
+  assert.deepEqual(picks(open), ['scope:all', 'scope:follow', 'scope:project:Atlas', 'scope:project:Nova', 'scope:none', 'scope:repo:acme/web', 'scope:manage-projects'])
   assert.match(open, /<div class="menu-sep" role="separator"><\/div><button class="menu-item"[^>]*data-value="manage-projects">/, 'last, under a hairline')
   assert.deepEqual(selectedPicks(open), ['project:Nova'])
   assert.match(open, /All work.*<div class="menu-group" role="presentation">Projects<\/div>.*Atlas.*No project.*<div class="menu-group" role="presentation">Repositories<\/div>.*acme\/web/s)
@@ -358,6 +379,7 @@ test('projects show as a dot and name unless the view is focused on one; the pic
     scopeItems([], 'project:Gone').map((i) => [i.value, i.label, i.group, i.hint]),
     [
       ['all', 'All work', undefined, '0'],
+      ['follow', 'Follow workspace', undefined, 'the open repo'],
       ['project:Gone', 'Gone', 'Projects', '0'],
       ['none', 'No project', 'Projects', '0'],
       ['manage-projects', 'Manage projects…', undefined, undefined]
@@ -373,6 +395,7 @@ test('projects show as a dot and name unless the view is focused on one; the pic
   const withRecords = scopeItems([t], 'all', records)
   assert.deepEqual(withRecords.map((i) => [i.value, i.hint]), [
     ['all', '1'],
+    ['follow', 'the open repo'],
     ['project:Docs', '0'],
     ['project:Nova', '1'],
     ['none', '0'],
@@ -380,8 +403,28 @@ test('projects show as a dot and name unless the view is focused on one; the pic
     ['repo:acme/web', '1'],
     ['manage-projects', undefined]
   ])
-  assert.match(withRecords[2].mark ?? '', /data-color="pink"/)
+  assert.match(withRecords[3].mark ?? '', /data-color="pink"/)
   assert.match(listHtml([t], 'active', '', 'any', {}, true, new Map(), { nova: 'pink' }), /class="project" data-color="pink" title="Project: Nova"/)
+})
+
+test('Follow workspace follows over the picked scope; any other pick turns it off; the title shows a mark only while following', () => {
+  assert.deepEqual(pickScope(FOLLOW_WORKSPACE), { follow: true })
+  assert.deepEqual(pickScope('project:Web'), { follow: false, scope: 'project:Web' })
+  assert.deepEqual(pickScope('all'), { follow: false, scope: 'all' })
+  assert.deepEqual(pickScope('none'), { follow: false, scope: 'none' })
+  assert.equal(parseUi({ filter: 'done', scope: 'repo:acme/web' }).follow, false, 'stored before following existed')
+  assert.equal(parseUi({ scope: 'all', follow: true }).follow, true)
+  const list = [todo({ project: 'Web' })]
+  const following = scopePickerHtml(list, 'project:Web', false, -1, [], true)
+  assert.match(following, /class="menu scope is-following"/)
+  assert.match(following, /title="Follows the open workspace"><span class="menu-button-label"><span class="scope-name">Web<\/span><span class="follow-mark"><svg/)
+  assert.match(headerHtml(list, 'light', false, following), /class="follow-mark"/)
+  assert.match(scopePickerHtml(list, 'all', false, -1, [], true), /<span class="scope-name">All work<\/span><span class="follow-mark">/, 'no repo to follow: all work, still marked')
+  assert.deepEqual(selectedPicks(scopePickerHtml(list, 'project:Web', true, -1, [], true)), ['follow'], 'the menu ticks Follow workspace')
+  const fixed = scopePickerHtml(list, 'project:Web')
+  assert.ok(!headerHtml(list, 'light', false, fixed).includes('follow-mark'))
+  assert.ok(!fixed.includes('title='))
+  assert.deepEqual(selectedPicks(scopePickerHtml(list, 'project:Web', true)), ['project:Web'])
 })
 
 test('the picker drops repos only done to-dos link to, keeps linked or focused ones, and shortens local paths', () => {
@@ -598,10 +641,10 @@ test('manage projects: a row each with its mark, repo or a dash, open count and 
   assert.match(projectRowsHtml({ ...view, projects: [] }), /No projects yet/)
 
   const menu = projectRowsHtml({ ...view, menu: { name: 'proj:Web', active: 0, items: projectActions(web), current: '' } })
-  assert.deepEqual(picks(menu), ['proj:Web:rename', 'proj:Web:color', 'proj:Web:repo', 'proj:Web:folder', 'proj:Web:delete'])
+  assert.deepEqual(picks(menu), ['proj:Web:rename', 'proj:Web:prefix', 'proj:Web:color', 'proj:Web:repo', 'proj:Web:folder', 'proj:Web:delete'])
   assert.match(menu, /<span class="menu-label">Folder<\/span><span class="menu-hint">In Kanso<\/span>/)
   assert.match(projectActions({ ...web, folder: 'agent/todos' }).find((i) => i.value === 'folder')?.hint ?? '', /^agent\/todos$/)
-  assert.deepEqual(projectActions({ ...web, folder: 'agent/todos' }).map((i) => i.value), ['rename', 'color', 'repo', 'folder', 'disconnect', 'delete'], 'a connected project can disconnect')
+  assert.deepEqual(projectActions({ ...web, folder: 'agent/todos' }).map((i) => i.value), ['rename', 'prefix', 'color', 'repo', 'folder', 'disconnect', 'delete'], 'a connected project can disconnect')
   assert.match(projectsPageHtml(''), /<h1 class="page-title">Projects<\/h1><button class="text-btn page-action" type="button" data-action="connect"><svg[^>]*>.*<\/svg>Connect folder<\/button>/)
   assert.match(menu, /<div class="menu-sep" role="separator"><\/div><button class="menu-item is-danger"/)
   assert.match(menu, /<span class="menu-label">Repository<\/span><span class="menu-hint">acme\/web<\/span>/)
@@ -615,14 +658,38 @@ test('manage projects: a row each with its mark, repo or a dash, open count and 
   const confirm = projectRowsHtml({ ...view, confirming: 'web' })
   assert.match(confirm, /Delete Web\? Its 3 to-dos move to No project\./)
   assert.deepEqual(actions(confirm).slice(-2), ['project-delete-cancel', 'project-delete'])
+  const connected = projectRowsHtml({ ...view, projects: [docs, { ...web, folder: 'agent/todos' }], confirming: 'web' })
+  assert.match(connected, /Delete Web\? Its 3 to-dos stay in agent\/todos and come back if you connect it again\./)
   assert.match(projectRowsHtml({ ...view, confirming: 'docs' }), /Delete Docs\?<\/span>/)
 
   assert.match(newProjectHtml(null), /data-action="project-new">.*New project<\/button>/)
   assert.match(newProjectHtml('green'), /<span class="project" data-color="green">.*<input id="p-new"[^>]*placeholder="Project name"/)
 })
 
+test('manage projects: a prefix is a quiet tag in the row, edited from its menu for that project only', () => {
+  const web = { name: 'Web', color: 'teal' as const, repo: 'acme/web', folder: null, createdAt: 0, open: 2, total: 3, sync: null }
+  const docs = { name: 'Docs', color: 'pink' as const, repo: null, folder: null, createdAt: 0, open: 0, total: 0, sync: null }
+  const view = { projects: [docs, web], menu: null, renaming: null, palette: null, confirming: null }
+  const prefixes = { web: { prefix: 'WEB', next: 13 }, docs: { prefix: 'DOC', next: 2 } }
+  const rows = projectRowsHtml({ ...view, prefixes })
+  assert.match(rows, /<span class="proj-name">Web<\/span><span class="proj-prefix-tag" title="Prefix">WEB<\/span><span class="proj-repo"/)
+  assert.ok(!rows.includes('proj-prefix-input'))
+  assert.ok(!rows.includes('New to-dos only'))
+
+  const open = projectRowsHtml({ ...view, prefixes, prefixing: 'web', prefixErrors: { docs: 'not shown' } })
+  assert.match(open, /<input id="p-prefix" class="proj-prefix-input" value="WEB" data-tag="Web"[^>]*\/><span class="proj-prefix-next">Next: WEB-13<\/span>/)
+  assert.match(open, /New to-dos only; existing keep theirs/)
+  assert.equal([...open.matchAll(/id="p-prefix"/g)].length, 1, 'one editor, in that row')
+  assert.ok(!open.includes('proj-prefix-error'), 'a refusal shows only in the project being edited')
+
+  const failed = projectRowsHtml({ ...view, prefixes, prefixing: 'web', prefixErrors: { web: 'Prefix WEB is used by web' } })
+  assert.match(failed, /<div class="proj-prefix-error" role="alert">Prefix WEB is used by web<\/div>/)
+  assert.match(failed, /class="proj-prefix-input" value="WEB"/)
+  assert.ok(!projectRowsHtml(view).includes('proj-prefix'), 'nothing without prefixes')
+})
 const suggestion = (path: string, files: number, todos: number, convert = 0) => ({ path, files, todos, kanso: 0, convert })
-const sync = (state: 'ok' | 'no-repo' | 'no-folder', problems: { file: string; error: string }[] = []) => ({ state, files: 9, problems, at: 0 })
+type Problem = { file: string; error: string; level?: 'error' | 'warning'; line?: number; ref?: string; tasks?: number }
+const sync = (state: 'ok' | 'no-repo' | 'no-folder', problems: Problem[] = []) => ({ state, files: 9, problems: problems.map((p) => ({ level: 'error' as const, ...p })), at: 0 })
 
 test('folder hints: what a suggested folder holds', () => {
   assert.equal(folderHint(suggestion('a', 12, 12)), '12 to-dos')
@@ -801,6 +868,23 @@ test('manage projects: a connected row shows its folder and a status line', () =
   assert.equal(projectStatusHtml({ ...web, folder: null, sync: sync('no-folder') }, null), '', 'only connected projects')
 })
 
+test('a config problem is a folder error, not a file to convert', () => {
+  const web = {
+    name: 'Web',
+    color: 'teal' as const,
+    repo: '/r/web',
+    folder: 'agent/todos',
+    createdAt: 0,
+    open: 0,
+    total: 0,
+    sync: sync('ok', [{ file: '.kanso/config.json', error: '.kanso/config.json: prefix: 2 to 6 uppercase letters or digits' }])
+  }
+  const html = projectStatusHtml(web, null)
+  assert.match(html, />1 file not read</)
+  assert.ok(!html.includes('converting'))
+  assert.ok(!html.includes('convert-list'))
+})
+
 test('convert with agent: files to convert open into the list with Send to agent and Copy brief; gone with no problems', () => {
   const problems = [
     { file: 'agent/todos/plan.md', error: 'no title' },
@@ -937,5 +1021,186 @@ test('todo.txt import: one line per file with its count and Import; busy while r
   assert.match(busy, /data-value="agent\/todos\/done.txt" disabled>Import</)
   assert.match(projectStatusHtml({ ...base, sync: sync('ok') }, null, { busy: null, note: { text: 'Imported 3 to-dos', error: false, leaving: false } }), /role="status">Imported 3 to-dos</)
   assert.ok(!projectStatusHtml({ ...base, sync: sync('ok') }, null).includes('project-import'), 'hidden without imports')
-  assert.match(projectStatusHtml({ ...web, sync: { ...web.sync, problems: [{ file: 'todo.md', error: 'holds 4 tasks; Todo Kanso reads one to-do per file' }] } }, null), /project-import[^]*proj-problems/)
+  assert.match(projectStatusHtml({ ...web, sync: { ...web.sync, problems: [{ file: 'todo.md', error: 'holds 4 tasks; Todo Kanso reads one to-do per file', level: 'error' as const }] } }, null), /project-import[^]*proj-problems/)
+})
+
+test('offers bar: one quiet line naming the repo or the count and the folder, with Connect and dismiss', () => {
+  const web = { repo: '/Users/sam/acme/web', folder: 'agent/todos', project: 'Web', source: 'config' as const }
+  const api = { repo: '/Users/sam/acme/api', folder: 'agent/todos', project: 'api', source: 'default' as const }
+  assert.equal(offersBarHtml([]), '', 'nothing to offer, no bar')
+  const one = offersBarHtml([web])
+  assert.match(one, /<span class="offers-text"[^>]*>web keeps to-dos in agent\/todos<\/span>/)
+  assert.deepEqual(actions(one), ['offers-connect', 'offers-dismiss'])
+  assert.match(one, /data-action="offers-connect">Connect<\/button>/)
+  assert.match(one, /data-action="offers-dismiss" aria-label="Dismiss"[^>]*>×<\/button>/)
+  const two = offersBarHtml([web, api])
+  assert.match(two, />2 repos keep to-dos in agent\/todos</)
+  assert.match(two, /title="web\/agent\/todos → Web\napi\/agent\/todos → api"/, 'each repo, its folder and project on hover')
+  assert.match(offersBarHtml([web, { ...api, folder: '.kanso/todos' }]), />2 repos keep to-do folders</, 'different folders')
+  const busy = offersBarHtml([web, api], true)
+  assert.match(busy, /data-action="offers-connect" disabled>Connecting…</)
+  assert.match(busy, /data-action="offers-dismiss"[^>]* disabled>/)
+})
+
+test('problems bar: lines not read and warnings with Show; hidden without problems', () => {
+  const bad = { project: 'Web', file: 'todo-list.md', level: 'error' as const }
+  const errors = [
+    { ...bad, line: 4, error: 'write `- [ ] ` for a to-do', ref: 'WEB-3' },
+    { ...bad, line: 9, error: 'duplicate address WEB-5', ref: 'WEB-5' }
+  ]
+  const warning = { ...bad, level: 'warning' as const, line: 12, error: 'parent WEB-99 not found', ref: 'WEB-12' }
+  const text = (html: string): string => html.match(/<span class="problems-text"[^>]*>([^<]*)<\/span>/)?.[1] ?? ''
+  assert.equal(problemsBarHtml([]), '', 'nothing to say, no bar')
+  assert.equal(text(problemsBarHtml(errors)), 'todo-list.md: 2 lines not read')
+  assert.equal(text(problemsBarHtml([warning])), 'todo-list.md: 1 warning')
+  assert.equal(text(problemsBarHtml([...errors, warning])), 'todo-list.md: 2 lines not read · 1 warning')
+  assert.equal(text(problemsBarHtml([{ project: 'Web', file: 'plan.md', level: 'error', error: 'title is missing' }, { ...warning, project: 'api' }])), '1 file not read · 1 warning', 'several files: no file name')
+  const closed = problemsBarHtml([...errors, warning])
+  assert.deepEqual(actions(closed), ['problems-show'])
+  assert.match(closed, /aria-expanded="false">Show<\/button>/)
+  assert.ok(!closed.includes('problem-list'), 'the lines wait for Show')
+})
+
+test('problems bar: Show lists file:line — message, each with Open', () => {
+  const html = problemsBarHtml(
+    [
+      { project: 'Web', file: 'todo-list.md', level: 'error', line: 4, error: 'write `- [ ] ` for a to-do' },
+      { project: 'Web', file: 'plan.md', level: 'error', error: 'title is missing' },
+      { project: 'Web', file: 'todo-list.md', level: 'warning', line: 12, error: 'priority is !high, !med or !low' }
+    ],
+    true
+  )
+  assert.match(html, /aria-expanded="true">Hide<\/button>/)
+  const rows = [...html.matchAll(/<li class="problem-row([^"]*)"><span class="problem-where"[^>]*>([^<]+)<\/span><span class="problem-msg" title="([^"]*)">(.*?)<\/span><button[^>]*data-action="problem-open" data-tag="Web" data-value="([^"]+)">Open<\/button><\/li>/g)].map((m) => [m[1], m[2], m[3], m[4], m[5]])
+  assert.deepEqual(rows, [
+    ['', 'todo-list.md:4', 'write - [ ]  for a to-do', '— write <code class="msg-code">- [ ] </code> for a to-do', 'todo-list.md'],
+    ['', 'plan.md', 'title is missing', '— title is missing', 'plan.md'],
+    [' is-warning', 'todo-list.md:12', 'priority is !high, !med or !low', '— priority is !high, !med or !low', 'todo-list.md']
+  ])
+  assert.match(html, /<span class="problems-text" title="todo-list\.md:4 — write - \[ \]  for a to-do\n/, 'tooltips are plain text')
+})
+
+test('problem messages: each backtick span is escaped inline code; an unpaired backtick stays', () => {
+  const one = (error: string): string => problemsBarHtml([{ project: 'Web', file: 'a.md', level: 'error', line: 1, error }], true).match(/<span class="problem-msg"[^>]*>(.*?)<\/span><button/)?.[1] ?? ''
+  assert.equal(one('`!urgent` is not a priority'), '— <code class="msg-code">!urgent</code> is not a priority')
+  assert.equal(one('write `- [ ] ` (or `- [x] `) then the title'), '— write <code class="msg-code">- [ ] </code> (or <code class="msg-code">- [x] </code>) then the title')
+  assert.equal(one('`<b>` & more'), '— <code class="msg-code">&lt;b&gt;</code> &amp; more')
+  assert.equal(one('a ` b'), '— a ` b')
+  const web = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: 'agent/todos', createdAt: 0, open: 0, total: 0, sync: sync('ok', [{ file: 'a.md', line: 2, error: '`@done` is not a status' }]) }
+  const block = projectStatusHtml(web, { open: true, running: [], active: null, sending: false, copied: null, note: null })
+  assert.match(block, /<span class="convert-error" title="@done is not a status"><code class="msg-code">@done<\/code> is not a status<\/span>/)
+})
+
+test('details: a problem line when a problem names the to-do address', () => {
+  const t = todo({ id: 'a', ref: 'WEB-12' })
+  const problems = [
+    { file: 'todo-list.md', level: 'warning' as const, line: 12, ref: 'WEB-12', error: 'parent WEB-99 not found' },
+    { file: 'todo-list.md', level: 'error' as const, line: 4, ref: 'WEB-3', error: 'write `- [ ] ` for a to-do' },
+    { file: 'todo-list.md', level: 'error' as const, line: 20, error: 'item without a title' }
+  ]
+  assert.equal(detailsProblemHtml(t, problems), '<p class="d-problem is-warning" title="Line 12 in todo-list.md: parent WEB-99 not found">Line 12 in todo-list.md: parent WEB-99 not found</p>')
+  assert.equal(
+    detailsProblemHtml(todo({ ref: 'web-3' }), problems),
+    '<p class="d-problem" title="Line 4 in todo-list.md: write - [ ]  for a to-do">Line 4 in todo-list.md: write <code class="msg-code">- [ ] </code> for a to-do</p>'
+  )
+  assert.equal(detailsProblemHtml(todo({ ref: 'WEB-7' }), problems), '', 'no problem names it')
+  assert.equal(detailsProblemHtml(todo({ ref: '' }), problems), '', 'no address')
+  assert.match(detailsHtml(t, 'panel'), /<\/textarea>\n<div id="d-sync" class="d-sync"><\/div>/)
+})
+
+test('details: a conflict notice with Use mine and Keep file', () => {
+  const mine = { ...todo({ id: 'a', ref: 'WEB-1', title: 'Fix login', status: 'doing', priority: 'med' }), parent: null }
+  const html = conflictNoticeHtml('a', { file: 'todo-list.md', mine })
+  assert.match(html, /<div class="d-conflict" role="alert">/)
+  assert.match(html, />Changed in the file while you were editing; your edit was not saved\.</)
+  assert.match(html, /data-action="conflict-mine" data-id="a">Use mine<\/button>/)
+  assert.match(html, /data-action="conflict-file" data-id="a">Keep file<\/button>/)
+  assert.deepEqual(actions(html), ['conflict-mine', 'conflict-file'])
+  assert.ok(!html.includes('conflict-edit'), 'no fields, no edit line')
+  assert.equal(conflictNoticeHtml('a', null), '', 'no conflict, no notice')
+})
+
+test('details: the conflict notice names the unsaved edit from its fields', () => {
+  const mine = { ...todo({ id: 'a', ref: 'WEB-1', title: 'Fix <login>', status: 'doing', priority: 'med', tags: ['auth', 'web'] }), parent: 'WEB-0' }
+  const parts = (fields: (keyof FileTodo)[], over: Partial<FileTodo> = {}): string[] =>
+    [...conflictNoticeHtml('a', { file: 'todo-list.md', mine: { ...mine, ...over }, fields }).matchAll(/<span class="conflict-part([^"]*)">([^<]*)<\/span>/g)].map((m) => `${m[1]}|${m[2]}`)
+  assert.deepEqual(parts(['priority', 'status', 'title']), ['|priority Medium', '|status In progress', ' is-title|title “Fix &lt;login&gt;”'])
+  assert.deepEqual(parts(['notes', 'description', 'tags', 'parent', 'links']), ['|notes changed', '|description changed', '|labels auth, web', '|parent WEB-0', '|links changed'])
+  assert.deepEqual(parts(['priority', 'tags', 'parent'], { priority: null, tags: [], parent: null }), ['|priority No priority', '|no labels', '|no parent'])
+  assert.deepEqual(parts(['updatedAt', 'status', 'status']), ['|status In progress'], 'unnamed fields skipped, each once')
+  const html = conflictNoticeHtml('a', { file: 'todo-list.md', mine, fields: ['priority', 'status'] })
+  assert.match(html, /your edit was not saved\.<\/span><span class="conflict-edit"><span class="conflict-lead">Your edit:<\/span><span class="conflict-part">priority Medium<\/span><span class="offers-sep" aria-hidden="true">·<\/span><span class="conflict-part">status In progress<\/span><\/span><\/span><span class="conflict-actions">/)
+  assert.ok(!conflictNoticeHtml('a', { file: 'todo-list.md', mine, fields: ['updatedAt'] }).includes('conflict-edit'), 'nothing to name, no line')
+})
+
+test('manage projects: line problems count as lines and warnings, apart from files to convert', () => {
+  const problems = [
+    { file: 'plan.md', error: 'no title' },
+    { file: 'todo-list.md', error: 'write `- [ ] ` for a to-do', line: 4 },
+    { file: 'todo-list.md', error: 'use [x] for done', line: 7, level: 'warning' as const }
+  ]
+  const web = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: 'agent/todos', createdAt: 0, open: 0, total: 0, sync: sync('ok', problems) }
+  assert.match(projectStatusHtml(web, null), />1 file needs converting · 1 line not read · 1 warning<\/button>/)
+  const open = projectStatusHtml(web, { open: true, running: [], active: null, sending: false, copied: null, note: null })
+  const names = [...open.matchAll(/<span class="convert-name"[^>]*>([^<]+)<\/span>/g)].map((m) => m[1])
+  assert.deepEqual(names, ['plan.md', 'todo-list.md:4', 'todo-list.md:7'])
+})
+
+test('settings: the default folder field shows the saved folder, or a placeholder', () => {
+  const html = settingsHtml({ notes: true, projects: 0, folder: 'agent/todos' }, '')
+  assert.match(html, /id="s-folder-name">Default folder<\/span><span class="setting-hint">Repos with this folder are offered to connect\.<\/span>/)
+  assert.match(html, /<input id="s-folder" class="setting-input" value="agent\/todos" placeholder="agent\/todos"/)
+  assert.match(settingsHtml({ notes: true, projects: 0, folder: null }, ''), /id="s-folder" class="setting-input" value="" placeholder="agent\/todos"/)
+  assert.match(settingsHtml({ notes: true, projects: 0, folder: 'a"b' }, ''), /value="a&quot;b"/, 'escaped')
+})
+
+test('details: a list item’s File row names its list and address, with Open and Move to its own file', () => {
+  const t = todo({ id: 'a', project: 'Web', ref: 'GEN-4' })
+  const web = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: 'agent/todos', createdAt: 0 }
+  const html = detailsFileHtml(t, web, '/Users/sam/acme/web/agent/todos/todo-list.md', true)
+  assert.match(html, /<span class="file-path" title="agent\/todos\/todo-list\.md › GEN-4"><bdi>agent\/todos\/todo-list\.md › GEN-4<\/bdi><\/span>/)
+  assert.deepEqual(actions(html), ['file-open', 'file-move'])
+  assert.match(html, /<\/span><span class="file-actions"><button class="link-btn file-open" type="button" data-action="file-open" data-id="a">Open<\/button><button class="link-btn file-move" type="button" data-action="file-move" data-id="a">Move to its own file<\/button><\/span>$/, 'both actions on one line under the path, alike')
+  const single = detailsFileHtml(t, web, '/Users/sam/acme/web/agent/todos/GEN-4.md')
+  assert.ok(!single.includes('›') && !single.includes('file-move') && !single.includes('file-actions'), 'a single file has neither')
+})
+
+test('convert block: Use as list only for a file read as several tasks', () => {
+  const problems = [
+    { file: 'plan.md', error: 'holds 4 tasks; add "kanso: list" to its front matter to read it as a list, or split it into files', tasks: 4 },
+    { file: 'notes.md', error: 'no title' }
+  ]
+  const web = { name: 'Web', color: 'teal' as const, repo: '/r/web', folder: 'agent/todos', createdAt: 0, open: 0, total: 0, sync: sync('ok', problems) }
+  const open = projectStatusHtml(web, { open: true, running: [], active: null, sending: false, copied: null, note: null })
+  const rows = [...open.matchAll(/<li class="convert-file">([^]*?)<\/li>/g)].map((m) => m[1])
+  assert.match(rows[0], /<button class="link-btn convert-list" type="button" data-action="make-list" data-tag="Web" data-value="plan\.md">Use as list<\/button>$/)
+  assert.ok(!rows[1].includes('make-list'), 'not for other problems')
+  assert.ok(!projectStatusHtml(web, null).includes('make-list'), 'closed: only the count')
+  assert.match(projectStatusHtml(web, null), />1 file needs converting · 1 can be a list<\/button>/, 'a file that only needs the marker is not counted as converting')
+  assert.match(projectStatusHtml({ ...web, sync: sync('ok', problems.slice(0, 1)) }, null), />1 can be a list<\/button>/)
+  assert.match(projectStatusHtml({ ...web, sync: sync('ok', [problems[0], { ...problems[0], file: 'b.md' }]) }, null), />2 can be lists<\/button>/)
+})
+
+test('folder hints: list files count their items', () => {
+  assert.equal(folderHint({ ...suggestion('a', 1, 12), lists: 1 }), '1 list · 12 to-dos')
+  assert.equal(folderHint({ ...suggestion('a', 5, 20), lists: 2 }), '2 lists · 20 to-dos')
+  assert.equal(folderHint({ ...suggestion('a', 3, 9, 1), lists: 1 }), '1 list · 9 to-dos · 1 needs converting')
+  assert.equal(folderHint({ ...suggestion('a', 3, 9), lists: 0 }), '9 to-dos', 'no lists, as before')
+})
+
+test('folder suggestions parse: lists and sampled survive, malformed entries go', () => {
+  const parsed = parseSuggestions([
+    { path: 'agent/todos', files: 1, todos: 12, kanso: 0, convert: 0, lists: 1 },
+    { path: 'docs', files: 19, todos: 10, kanso: 0, convert: 2, sampled: 12 },
+    { path: 'plain', files: 'x' },
+    { files: 3 },
+    null
+  ])
+  assert.deepEqual(parsed, [
+    { path: 'agent/todos', files: 1, todos: 12, kanso: 0, convert: 0, lists: 1 },
+    { path: 'docs', files: 19, todos: 10, kanso: 0, convert: 2, sampled: 12 },
+    { path: 'plain', files: 0, todos: 0, kanso: 0, convert: 0 }
+  ])
+  assert.deepEqual(parsed.map(folderHint), ['1 list · 12 to-dos', '19 files · some need converting', 'Empty — new folder'])
+  assert.deepEqual(parseSuggestions('nope'), [])
 })
