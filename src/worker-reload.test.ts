@@ -115,31 +115,40 @@ test('a malformed line with an address keeps its to-do and reports an error with
   assert.equal((await byRef('GEN-9'))?.title, 'Rotate both tokens')
 })
 
-test('a Kanso edit racing an outside edit is a conflict: the file wins; mine writes the edit, file drops it', async () => {
+test('an outside edit and a Kanso edit of another field on a list item are both kept, no conflict', async () => {
   const file = await connected()
   const id = (await byRef('GEN-9'))!.id
   await writeFile(file, LIST.replace('Rotate the token', 'Rotate both tokens'))
   await worker!.request('todos.update', { id, priority: 'low' })
-  await until(() => id in conflicts(), 'the conflict is recorded')
-  assert.deepEqual([conflicts()[id].file, conflicts()[id].mine.priority, conflicts()[id].fields], [listPath(file, 'GEN-9'), 'low', ['priority']])
-  await until(async () => (await byRef('GEN-9'))?.title === 'Rotate both tokens', 'the file wins')
-  assert.equal((await byRef('GEN-9'))?.priority, 'high')
-
-  await worker!.request('todos.resolveConflict', { id, use: 'mine' })
-  await until(async () => (await readFile(file, 'utf8')).includes('- [ ] GEN-9 Rotate both tokens !low #security\n'), 'mine is written')
+  await until(async () => (await readFile(file, 'utf8')).includes('- [ ] GEN-9 Rotate both tokens !low #security\n'), 'both are in the file')
   assert.equal(id in conflicts(), false)
   assert.deepEqual([(await byRef('GEN-9'))?.title, (await byRef('GEN-9'))?.priority], ['Rotate both tokens', 'low'])
+})
 
-  const outside = (await readFile(file, 'utf8')).replace('Rotate both tokens', 'Rotate all tokens')
-  await writeFile(file, outside)
-  await worker!.request('todos.update', { id, priority: 'med' })
+test('a Kanso edit and an outside edit to the same field are a conflict: the file wins, mine or file resolves it', async () => {
+  const file = await connected()
+  const id = (await byRef('GEN-9'))!.id
+  await writeFile(file, LIST.replace('Rotate the token', 'Rotate both tokens'))
+  await worker!.request('todos.update', { id, title: 'Rotate the tokens' })
+  await until(() => id in conflicts(), 'the conflict is recorded')
+  assert.deepEqual([conflicts()[id].file, conflicts()[id].mine.title, conflicts()[id].fields], [listPath(file, 'GEN-9'), 'Rotate the tokens', ['title']])
+  await until(async () => (await byRef('GEN-9'))?.title === 'Rotate both tokens', 'the file wins')
+
+  await worker!.request('todos.resolveConflict', { id, use: 'mine' })
+  await until(async () => (await readFile(file, 'utf8')).includes('- [ ] GEN-9 Rotate the tokens !high #security\n'), 'mine is written')
+  assert.equal(id in conflicts(), false)
+  assert.equal((await byRef('GEN-9'))?.title, 'Rotate the tokens')
+
+  await writeFile(file, (await readFile(file, 'utf8')).replace('Rotate the tokens', 'Rotate every token'))
+  await worker!.request('todos.update', { id, title: 'Rotate all tokens' })
   await until(() => id in conflicts(), 'the second conflict is recorded')
-  await until(async () => (await byRef('GEN-9'))?.title === 'Rotate all tokens', 'the file wins again')
+  await until(async () => (await byRef('GEN-9'))?.title === 'Rotate every token', 'the file wins again')
+  const kept = await readFile(file, 'utf8')
   await worker!.request('todos.resolveConflict', { id, use: 'file' })
   assert.equal(id in conflicts(), false)
   await wait(600)
-  assert.equal(await readFile(file, 'utf8'), outside, 'the file stays as written outside')
-  assert.equal((await byRef('GEN-9'))?.priority, 'low')
+  assert.equal(await readFile(file, 'utf8'), kept, 'the file stays as written outside')
+  assert.equal((await byRef('GEN-9'))?.title, 'Rotate every token')
   await assert.rejects(worker!.request('todos.resolveConflict', { id, use: 'file' }))
 })
 
@@ -147,10 +156,12 @@ test('Use mine applies only the fields edited in Kanso: a title changed in the f
   const head = '---\nkanso: list\n---\n\n'
   const file = await connected(`${head}- [ ] EEL-1 Fix login on Safari !high\n`, 'eel')
   const id = (await byRef('EEL-1'))!.id
-  await writeFile(file, `${head}- [ ] EEL-1 Fix login on Safari 17 !high\n`)
+  await writeFile(file, `${head}- [ ] EEL-1 Fix login on Safari 17 !med\n`)
   await worker!.request('todos.update', { id, priority: 'low' })
   await until(() => id in conflicts(), 'the conflict is recorded')
+  assert.deepEqual(conflicts()[id].fields, ['priority'])
   await until(async () => (await byRef('EEL-1'))?.title === 'Fix login on Safari 17', 'the file wins')
+  assert.equal((await byRef('EEL-1'))?.priority, 'med')
   await worker!.request('todos.resolveConflict', { id, use: 'mine' })
   await until(async () => (await readFile(file, 'utf8')) === `${head}- [ ] EEL-1 Fix login on Safari 17 !low\n`, 'only the priority is written over the file')
   assert.deepEqual([(await byRef('EEL-1'))?.title, (await byRef('EEL-1'))?.priority], ['Fix login on Safari 17', 'low'])

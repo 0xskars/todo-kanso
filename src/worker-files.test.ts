@@ -1,9 +1,9 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { Todo } from './model'
 import type { ProjectInfo } from './projects'
-import type { RefreshSummary } from './todofile'
+import type { Conflict, RefreshSummary } from './todofile'
 import * as workerModule from './worker'
 
 /** The folder's files once the debounced writes match `want`, or as they are after 5 s. */
@@ -16,6 +16,17 @@ async function settledFiles(folder: string, want: string[]): Promise<string[]> {
   }
 }
 
+const wait = (ms: number): Promise<unknown> => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** Waits for `done` to hold, at most 8 s: the real poller and debounced writes, as mountWorker has no fake clock. */
+async function until(done: () => Promise<boolean> | boolean, why: string): Promise<void> {
+  const deadline = Date.now() + 8000
+  while (!(await done())) {
+    if (Date.now() > deadline) assert.fail(`timed out: ${why}`)
+    await wait(50)
+  }
+}
+
 let worker: TestWorker | undefined
 let dir: string | undefined
 afterEach(async () => {
@@ -25,6 +36,8 @@ afterEach(async () => {
 })
 
 const invalid = (e: unknown): boolean => e instanceof Error && 'code' in e && e.code === 'invalid_params'
+const conflicts = (): Record<string, Conflict> =>
+  (worker!.host.data().storage['folders.conflicts'] as Record<string, Conflict> | undefined) ?? {}
 const listing = (path: string, project = 'web') => ({
   workspaces: [{ id: 'wt1', kind: 'worktree', name: 'main', project, projectId: 'p1', path, branch: 'main', hostId: 'local' }],
   truncated: false
@@ -181,6 +194,120 @@ test('connecting never rewrites files already in the folder; a Kanso edit writes
   assert.match(text, /\nowner: sam\n---\n\nWrite the guide\.\n/)
   await unchanged('when another to-do is edited', ['launch-checklist.md'])
   assert.deepEqual(worker.refusals, [])
+})
+
+test('a file edited outside is read before its to-do is written: its edits stay and its status wins', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const todos = `${dir}/.kanso/todos`
+  worker = await mountWorker(workerModule, {
+    host: mockHost({ results: { 'workspace.list': listing(dir), 'agent.launch': { terminalId: 'term_1' } } })
+  })
+  const a = (await worker.request('todos.add', { text: 'Fix login +web' })) as Todo
+  await worker.request('projects.connect', { name: 'web' })
+  await worker.request('todos.start', { id: a.id, workspaceId: 'wt1', agent: 'claude' })
+  const file = ((await worker.request('todos.get', { id: a.id })) as { file: string }).file
+  await until(async () => (await readFile(file, 'utf8')).includes('status: doing'), 'the doing status is written')
+  // The agent edits the file on disk: description, a checked box, notes and `status: review`, with an `updated` older than the event that follows.
+  const outside = [
+    '---',
+    `id: ${a.id}`,
+    `ref: ${a.ref}`,
+    'title: Fix login',
+    'status: review',
+    'priority:',
+    'labels: []',
+    'links: []',
+    'created: 2020-01-01T00:00:00.000Z',
+    'updated: 2020-01-01T00:00:00.000Z',
+    'completed:',
+    '---',
+    '',
+    'Check the callback URL on Safari.',
+    '',
+    '- [x] Reproduce the bug',
+    '',
+    '## Notes',
+    '',
+    'From the agent, with an older updated.',
+    ''
+  ].join('\n')
+  await writeFile(file, outside)
+  await worker.emit('agent.status.changed', {
+    workspaceId: 'wt1',
+    paneKey: 'pane-1',
+    terminalId: 'term_1',
+    state: 'done',
+    receivedAt: 1,
+    mainAgent: { state: 'done', stateStartedAt: 1, outcome: 'success' }
+  })
+  await until(
+    async () => ((await worker.request('todos.list')) as Todo[]).find((t) => t.id === a.id)?.description === 'Check the callback URL on Safari.\n\n- [x] Reproduce the bug',
+    'the outside description is read'
+  )
+  // The agent event's write lands within the debounce: the file must keep every outside edit.
+  await wait(1000)
+  const text = await readFile(file, 'utf8')
+  assert.match(text, /^status: review$/m)
+  assert.match(text, /Check the callback URL on Safari\./)
+  assert.match(text, /- \[x\] Reproduce the bug/)
+  assert.match(text, /From the agent, with an older updated\./)
+  const todo = (await worker.request('todos.get', { id: a.id })) as Todo
+  assert.equal(todo.status, 'review')
+  assert.equal(todo.description, 'Check the callback URL on Safari.\n\n- [x] Reproduce the bug')
+  assert.equal(todo.notes, 'From the agent, with an older updated.')
+  assert.deepEqual(conflicts(), {}, 'both sides set review: nothing to resolve')
+  assert.deepEqual(await readdir(todos), ['WEB-1.md'])
+  assert.deepEqual(worker.refusals, [])
+})
+
+test('an outside edit and a Kanso edit of another field are both kept; the same field keeps the file and a conflict', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(dir) } }) })
+  const a = (await worker.request('todos.add', { text: 'Fix login +web' })) as Todo
+  await worker.request('projects.connect', { name: 'web' })
+  const file = ((await worker.request('todos.get', { id: a.id })) as { file: string }).file
+  await until(async () => (await readFile(file, 'utf8')).includes('title: Fix login'), 'the file is written')
+  await worker.request('todos.update', { id: a.id, priority: 'med' })
+  await until(async () => (await readFile(file, 'utf8')).includes('priority: med'), 'an edit to an unchanged file is written')
+  assert.deepEqual(conflicts(), {})
+
+  const outside = (await readFile(file, 'utf8'))
+    .replace('title: Fix login', 'title: Fix login on Safari')
+    .replace(/^updated: .*$/m, 'updated: 2020-01-01T00:00:00.000Z')
+  await writeFile(file, outside)
+  await worker.request('todos.update', { id: a.id, priority: 'low' })
+  await until(async () => (await readFile(file, 'utf8')).includes('priority: low'), 'the priority is written over the read file')
+  const text = await readFile(file, 'utf8')
+  assert.match(text, /^title: Fix login on Safari$/m, 'the outside title stays')
+  assert.match(text, /^priority: low$/m, 'the Kanso priority is written')
+  assert.deepEqual(conflicts(), {}, 'the file did not change the priority: no conflict')
+  const todo = (await worker.request('todos.get', { id: a.id })) as Todo
+  assert.deepEqual([todo.title, todo.priority], ['Fix login on Safari', 'low'])
+
+  await writeFile(file, (await readFile(file, 'utf8')).replace('title: Fix login on Safari', 'title: Fix login on Safari 17'))
+  await worker.request('todos.update', { id: a.id, title: 'Fix the login' })
+  await until(() => a.id in conflicts(), 'the conflict is recorded')
+  assert.deepEqual([conflicts()[a.id].file, conflicts()[a.id].fields, conflicts()[a.id].mine.title], [file, ['title'], 'Fix the login'])
+  await until(async () => ((await worker.request('todos.get', { id: a.id })) as Todo).title === 'Fix login on Safari 17', 'the file wins')
+  assert.match(await readFile(file, 'utf8'), /^title: Fix login on Safari 17$/m, 'the same field on both sides keeps the file')
+})
+
+test('a file renamed outside is not recreated by a write; its to-do follows the new name', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const todos = `${dir}/.kanso/todos`
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(dir) } }) })
+  const a = (await worker.request('todos.add', { text: 'Fix login +web' })) as Todo
+  await worker.request('projects.connect', { name: 'web' })
+  const file = ((await worker.request('todos.get', { id: a.id })) as { file: string }).file
+  await until(async () => (await readFile(file, 'utf8')).includes('title: Fix login'), 'the file is written')
+  const renamed = `${todos}/renamed.md`
+  await rename(file, renamed)
+  await worker.request('todos.update', { id: a.id, priority: 'low' })
+  await wait(700)
+  assert.equal(await readFile(file, 'utf8').catch(() => null), null, 'the old name is not recreated')
+  await until(async () => ((await worker.request('todos.get', { id: a.id })) as { file?: string }).file === renamed, 'the to-do follows the new name')
+  assert.deepEqual(await readdir(todos), ['renamed.md'])
+  assert.match(await readFile(renamed, 'utf8'), /^title: Fix login$/m)
 })
 
 test('board.open opens the large view on an empty .kanso/To-dos of the focused workspace, kept out of git and reused', async () => {

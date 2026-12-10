@@ -419,7 +419,7 @@ const listView = <T extends FileTodo>(todo: T): T => ({
 })
 
 /** `todo` as the file at `path` holds it: a list item only its list fields. */
-const viewAt = <T extends FileTodo>(path: string, todo: T): T => (inList(path) ? listView(todo) : todo)
+export const viewAt = <T extends FileTodo>(path: string, todo: T): T => (inList(path) ? listView(todo) : todo)
 
 export function parseSynced(value: unknown): Synced {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
@@ -569,15 +569,17 @@ export function planWrites(
 
 /**
  * Why not to overwrite `existing` with `todo`: `unparseable` (a person's half-edited work), `other` (it holds
- * another to-do; Refresh imports it), `changed` (changed since last synced and its `updated` is newer); null to write.
+ * another to-do; Refresh imports it), `gone` (a file Kanso synced is missing; the next read decides), `changed`
+ * (changed outside since Kanso read it, whatever its `updated` says); null to write.
  */
-export function writeRefusal(existing: string | null, todo: FileTodo, rec: SyncRecord | undefined): 'unparseable' | 'other' | 'changed' | null {
-  if (existing === null) return null
+export function writeRefusal(existing: string | null, todo: FileTodo, rec: SyncRecord | undefined): 'unparseable' | 'other' | 'gone' | 'changed' | null {
+  if (existing === null) return rec ? 'gone' : null
   const parsed = parseTodoFile(existing)
   if (typeof parsed === 'string') return 'unparseable'
   if (parsed.id && parsed.id !== todo.id) return 'other'
   const hash = fileHash(parsed)
-  return hash === rec?.hash || hash === fileHash(todo) || parsed.updatedAt <= todo.updatedAt ? null : 'changed'
+  if (hash === fileHash(todo)) return null
+  return rec && hash !== rec.hash ? 'changed' : null
 }
 
 export const shouldWrite = (existing: string | null, todo: FileTodo, rec: SyncRecord | undefined): boolean => writeRefusal(existing, todo, rec) === null
@@ -599,7 +601,8 @@ const errorAt = (path: string, error: string): { file: string; error: string } =
  * one changed in its list since last synced wins (a list has no `updated`) and sets only the fields a
  * list holds; one without a record takes the to-do of its address that no file read holds. `held`:
  * list files with lines that did not read, whose missing items stay. `protect`: paths whose to-dos and
- * records stay while missing (an item whose line does not read).
+ * records stay while missing (an item whose line does not read). `force`: paths whose file wins
+ * whatever its `updated` says (read just before a write, so nothing is overwritten).
  */
 export function mergeFiles(
   todos: readonly Todo[],
@@ -610,7 +613,8 @@ export function mergeFiles(
   newId: () => string,
   created: ReadonlySet<string> = new Set(),
   held: ReadonlySet<string> = new Set(),
-  protect: ReadonlySet<string> = new Set()
+  protect: ReadonlySet<string> = new Set(),
+  force: ReadonlySet<string> = new Set()
 ): { todos: Todo[]; synced: Synced; summary: RefreshSummary } {
   let next = [...todos]
   const nextSynced = { ...synced }
@@ -670,8 +674,7 @@ export function mergeFiles(
     const keptSame = rec?.kept !== undefined && rec.kept === keptHash(localView)
     const fileWins =
       hash !== localHash &&
-      rec?.hash !== hash &&
-      (list || rec?.hash === localHash || keptSame || parsed.updatedAt >= local.updatedAt)
+      (force.has(file.path) || (rec?.hash !== hash && (list || rec?.hash === localHash || keptSame || parsed.updatedAt >= local.updatedAt)))
     if (hash === localHash || fileWins || !rec) {
       nextSynced[file.path] = record
       if (rec ? rec.kept !== undefined : !created.has(file.path)) kept.push(file.path)
