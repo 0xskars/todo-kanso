@@ -1,6 +1,15 @@
 import type { JsonValue } from 'orca'
 import { assert, test } from 'orca/testing'
-import { PART_BYTES, readChunked, writeChunked, type Storage } from './store'
+import { coalesceReload, PART_BYTES, readChunked, writeChunked, type Storage } from './store'
+
+/** A promise and its resolver, for gating a reload without real-time waits (lib is ES2022: no `Promise.withResolvers`). */
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void
+  const promise = new Promise<void>((resolveIt) => {
+    resolve = resolveIt
+  })
+  return { promise, resolve }
+}
 
 const fake = (): { storage: Storage; data: Map<string, JsonValue> } => {
   const data = new Map<string, JsonValue>()
@@ -75,6 +84,56 @@ test('writing again removes every part of older generations', async () => {
   const index = data.get('todos')
   assert.ok(typeof index === 'object' && index !== null && !Array.isArray(index))
   assert.equal('gen' in index ? index.gen : undefined, [...gens][0])
+})
+
+test('a reload runs one at a time, queues just one more, and swallows failures', async () => {
+  const held = deferred()
+  const twice = deferred()
+  let active = 0
+  let peak = 0
+  let runs = 0
+  const reload = coalesceReload(async () => {
+    runs++
+    active++
+    peak = Math.max(peak, active)
+    if (runs === 1) await held.promise
+    active--
+    if (runs === 2) twice.resolve()
+  })
+  reload()
+  reload()
+  reload()
+  await Promise.resolve()
+  assert.deepEqual([runs, peak], [1, 1], 'a run in flight keeps the changes waiting')
+  held.resolve()
+  await twice.promise
+  assert.deepEqual([runs, peak], [2, 1], 'one queued run, never two at once')
+
+  // A failure is reported once per run, the queue still runs, and nothing rejects.
+  const failedTwice = deferred()
+  let failed = 0
+  let tries = 0
+  const failing = coalesceReload(
+    async () => {
+      tries++
+      throw new Error('Too many requests.')
+    },
+    () => {
+      failed++
+      if (failed === 2) failedTwice.resolve()
+    }
+  )
+  failing()
+  failing()
+  await failedTwice.promise
+  assert.deepEqual([tries, failed], [2, 2])
+
+  // The default failure handler is quiet: the rejection is caught, not left unhandled.
+  const quiet = coalesceReload(async () => {
+    throw new Error('Too many requests.')
+  })
+  quiet()
+  await Promise.resolve()
 })
 
 test('one item over a part is refused with a message saying which', async () => {

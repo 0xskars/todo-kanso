@@ -120,3 +120,35 @@ export async function readChunked(storage: Storage, key: string): Promise<JsonVa
   if (previous) return previous
   throw new Error(`Could not read ${key}: one of its stored parts is missing`)
 }
+
+/**
+ * A reload driven by storage changes: one runs at a time, and changes arriving during it queue one more.
+ * A failed run goes to `fail` (quiet by default) and never rejects, so a burst leaves nothing uncaught.
+ */
+export function coalesceReload(load: () => Promise<void>, fail: (error: unknown) => void = () => undefined): () => void {
+  let running = false
+  let queued = false
+  const run = (): void => {
+    if (running) {
+      queued = true
+      return
+    }
+    running = true
+    Promise.resolve()
+      .then(load)
+      .catch((error: unknown) => {
+        try {
+          fail(error)
+        } catch {
+          // A reporter that throws must not leave the reload chain rejected.
+        }
+      })
+      .finally(() => {
+        running = false
+        if (!queued) return
+        queued = false
+        run()
+      })
+  }
+  return run
+}
