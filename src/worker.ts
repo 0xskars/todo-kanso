@@ -1186,32 +1186,45 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (at && lines !== null) base[read.path] = { ...base[read.path], lines }
       }
       next = { ...base }
-      current = await save(merged.todos)
       const readAt = new Map(reads.map((r) => [r.path, r]))
+      /** Each read to-do's edited fields to re-apply, and the ones the file changed too (a conflict). */
+      const ready = new Map<string, { w: FileWrite; keep: EditField[]; clash: EditField[] }>()
       for (const w of plan.write) {
         if (!readAt.has(w.path)) continue
         const rec = base[w.path]
-        const local = current.find((t) => t.id === rec?.id)
+        const local = merged.todos.find((t) => t.id === rec?.id)
         if (!rec || !local) continue
         // An edit not known (before a restart): every field counts, and the file's value stays.
         const values: ReadonlyMap<EditField, unknown> = edited.get(local.id) ?? new Map(EDIT_FIELDS.map((f): [EditField, unknown] => [f, undefined]))
-        const view = viewAt(w.path, fileView(current, local))
-        const clash = clashFields(w.todo, view, values)
+        const clash = clashFields(w.todo, viewAt(w.path, fileView(merged.todos, local)), values)
         const keep = [...values.keys()].filter((f) => !clash.includes(f))
-        const applied = applyMine(local, w.todo, now, keep)
-        const todo: FileTodoView = fileView(current, keep.includes('parent') ? { ...applied, parentId: w.todo.parentId } : applied)
-        const file = viewAt(w.path, todo)
-        // Written now, so no `kept`; a list item's `lines` are set by the patch.
-        const { kept: _kept, lines: _lines, ...rest } = rec
-        prepared.set(w.path, {
-          path: w.path,
-          todo,
-          text: splitListPath(w.path) ? '' : serializeTodo({ ...file, extra: rec.extra }),
-          record: { ...rest, id: todo.id, hash: fileHash(file), project: rec.project }
+        ready.set(local.id, { w, keep, clash })
+        edited.delete(local.id)
+        if (clash.length) conflicts[local.id] = { file: w.path, mine: w.todo, at: conflicts[local.id]?.at ?? now, fields: clash }
+        else delete conflicts[local.id]
+      }
+      // The file's fields with Kanso's own edits over them, stored before the write: the next pass then sees both agree.
+      current = await save(
+        merged.todos.map((t) => {
+          const r = ready.get(t.id)
+          if (!r) return t
+          const applied = applyMine(t, r.w.todo, now, r.keep)
+          return r.keep.includes('parent') ? { ...applied, parentId: r.w.todo.parentId } : applied
         })
-        edited.delete(todo.id)
-        if (clash.length) conflicts[todo.id] = { file: w.path, mine: w.todo, at: conflicts[todo.id]?.at ?? now, fields: clash }
-        else delete conflicts[todo.id]
+      )
+      for (const todo of current) {
+        const r = ready.get(todo.id)
+        if (!r) continue
+        const view: FileTodoView = fileView(current, todo)
+        const file = viewAt(r.w.path, view)
+        // Written now, so no `kept`; a list item's `lines` are set by the patch.
+        const { kept: _kept, lines: _lines, ...rest } = base[r.w.path]
+        prepared.set(r.w.path, {
+          path: r.w.path,
+          todo: view,
+          text: splitListPath(r.w.path) ? '' : serializeTodo({ ...file, extra: rest.extra }),
+          record: { ...rest, id: view.id, hash: fileHash(file), project: rest.project }
+        })
       }
     }
     /** List items to write and remove, by list file. */
