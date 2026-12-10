@@ -706,7 +706,7 @@ export function subProgress(todos: readonly Todo[], id: string): { done: number;
 }
 
 /** `WEB-12`: prefix and number. */
-export const REF_PATTERN = /^([A-Z0-9]{1,4})-([1-9]\d*)$/
+export const REF_PATTERN = /^([A-Z0-9]{1,6})-([1-9]\d*)$/
 
 const stringOrNull = (v: unknown): string | null => (typeof v === 'string' && v ? v : null)
 

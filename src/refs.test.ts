@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import type { Todo } from './model'
-import { findByRef, parseRefState, prefixCandidates, renamePrefix, retirePrefix, withRefs, type RefState } from './refs'
+import { findByRef, parseRefState, prefixCandidates, renamePrefix, retirePrefix, setPrefix, withRefs, type RefState } from './refs'
 
 const todo = (over: Partial<Todo>): Todo => ({
   id: 'x',
@@ -97,13 +97,61 @@ test('a renamed project keeps its prefix; a deleted one’s to-dos keep their re
   assert.deepEqual(parseRefState(JSON.parse(JSON.stringify(loose.state))), loose.state)
 })
 
+test('an address read from a file is kept as written, and numbering continues after it', () => {
+  const { todos, state } = withRefs(
+    [
+      todo({ id: 'a', ref: 'TASK-1', project: 'Prefix Test' }),
+      todo({ id: 'b', ref: 'TASK-2', project: 'Prefix Test', createdAt: 1 })
+    ],
+    empty
+  )
+  assert.deepEqual(refsOf(todos), { a: 'TASK-1', b: 'TASK-2' })
+  assert.equal(state.next.TASK, 3)
+  const applied = setPrefix(state, 'Prefix Test', 'TASK')
+  assert.ok(!('error' in applied))
+  const added = withRefs([...todos, todo({ id: 'c', project: 'Prefix Test', createdAt: 2 })], applied)
+  assert.equal(added.todos[2].ref, 'TASK-3')
+})
+
+test('a new prefix applies to new to-dos; the old ones stay the project’s and are kept', () => {
+  const start = withRefs([todo({ id: 'a', project: 'Web' })], empty)
+  const changed = setPrefix(start.state, 'Web', 'TASK')
+  assert.ok(!('error' in changed))
+  const state = changed as RefState
+  assert.deepEqual(state.prefixes, { web: 'TASK' })
+  assert.deepEqual(state.former, { web: ['WEB'] })
+  const more = withRefs([...start.todos, todo({ id: 'b', project: 'Web', createdAt: 1 })], state)
+  assert.deepEqual(refsOf(more.todos), { a: 'WEB-1', b: 'TASK-1' })
+  assert.deepEqual(more.state.former, { web: ['WEB'] })
+  const again = setPrefix(more.state, 'web', 'TD') as RefState
+  assert.deepEqual(again.former, { web: ['WEB', 'TASK'] })
+  assert.equal(withRefs([...more.todos, todo({ id: 'c', project: 'Web', createdAt: 2 })], again).todos[2].ref, 'TD-1')
+  const renamed = renamePrefix(again, 'Web', 'Website')
+  assert.deepEqual(renamed.former, { website: ['WEB', 'TASK'] })
+  assert.deepEqual(renamePrefix(again, 'Website', 'WEBSITE'), again, 'case only: nothing moves')
+  const retired = retirePrefix(again, 'Web')
+  assert.deepEqual(retired.retired, ['TD', 'WEB', 'TASK'])
+  assert.ok(!retired.former || !('web' in retired.former))
+})
+
+test('a prefix is refused when invalid, used by another project, or retired', () => {
+  const state = withRefs([todo({ id: 'a', project: 'Web' }), todo({ id: 'b', project: 'Api', createdAt: 1 })], empty).state
+  for (const bad of ['T', 'task', 'TASK-1', '1A', '', 'TOOLONG']) assert.ok('error' in setPrefix(state, 'Web', bad), bad)
+  const used = setPrefix(state, 'Web', 'API')
+  assert.ok('error' in used && used.error.includes('api'), 'names the project that has it')
+  const retired = retirePrefix(state, 'Api')
+  assert.ok('error' in setPrefix(state, 'Web', 'API'))
+  assert.equal(setPrefix(state, 'Web', 'WEB'), state, 'the same prefix changes nothing')
+})
+
 test('refs are found case-insensitively; bad stored state is dropped', () => {
   const todos = [todo({ id: 'a', ref: 'WEB-12' })]
   assert.equal(findByRef(todos, ' web-12 ')?.id, 'a')
   assert.equal(findByRef(todos, 'web-1'), undefined)
-  assert.deepEqual(parseRefState({ prefixes: { web: 'WEB', x: 'lower', y: 3 }, next: { WEB: 4, K: -1, A: 1.5 } }), {
+  assert.deepEqual(parseRefState({ prefixes: { web: 'WEB', x: 'lower', y: 3 }, next: { WEB: 4, K: -1, A: 1.5 }, former: { web: ['OLD', 'old', 3], api: [] } }), {
     prefixes: { web: 'WEB' },
-    next: { WEB: 4 }
+    next: { WEB: 4 },
+    former: { web: ['OLD'] }
   })
   assert.deepEqual(parseRefState(null), empty)
 })

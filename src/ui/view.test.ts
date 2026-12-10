@@ -666,6 +666,19 @@ test('manage projects: a row each with its mark, repo or a dash, open count and 
   assert.match(newProjectHtml('green'), /<span class="project" data-color="green">.*<input id="p-new"[^>]*placeholder="Project name"/)
 })
 
+test('manage projects: a Prefix row per project, with its next address, hint and a refusal inline', () => {
+  const web = { name: 'Web', color: 'teal' as const, repo: 'acme/web', folder: null, createdAt: 0, open: 2, total: 3, sync: null }
+  const docs = { name: 'Docs', color: 'pink' as const, repo: null, folder: null, createdAt: 0, open: 0, total: 0, sync: null }
+  const view = { projects: [docs, web], menu: null, renaming: null, palette: null, confirming: null }
+  const rows = projectRowsHtml({ ...view, prefixes: { web: { prefix: 'WEB', next: 13 } }, prefixErrors: { docs: 'Prefix WEB is used by web' } })
+  assert.match(rows, /<div class="proj-prefix"><label class="proj-prefix-name" for="p-prefix-0">Prefix<\/label><input id="p-prefix-0" class="proj-prefix-input" value="" data-tag="Docs"[^>]*placeholder="Auto"[^>]*\/><span class="proj-prefix-next"><\/span><\/div>/)
+  assert.match(rows, /class="proj-prefix-input" value="WEB" data-tag="Web"/)
+  assert.match(rows, /<span class="proj-prefix-next">Next: WEB-13<\/span>/)
+  assert.match(rows, /New to-dos only; existing keep theirs/)
+  assert.match(rows, /<div class="proj-prefix-error" role="alert">Prefix WEB is used by web<\/div>/)
+  assert.ok(!projectRowsHtml(view).includes('proj-prefix'), 'no rows without the prefixes')
+})
+
 const suggestion = (path: string, files: number, todos: number, convert = 0) => ({ path, files, todos, kanso: 0, convert })
 type Problem = { file: string; error: string; level?: 'error' | 'warning'; line?: number; ref?: string; tasks?: number }
 const sync = (state: 'ok' | 'no-repo' | 'no-folder', problems: Problem[] = []) => ({ state, files: 9, problems: problems.map((p) => ({ level: 'error' as const, ...p })), at: 0 })
@@ -845,6 +858,23 @@ test('manage projects: a connected row shows its folder and a status line', () =
   assert.match(projectRowsHtml({ ...view, projects: [{ ...web, sync: sync('no-folder') }] }), /<div class="proj-status">Folder not found · <button[^>]*data-action="project-reconnect" data-tag="Web">Reconnect<\/button><\/div>/)
   assert.match(projectRowsHtml({ ...view, projects: [{ ...web, sync: sync('no-repo') }] }), /<div class="proj-status">web is not open in Orca<\/div>/)
   assert.equal(projectStatusHtml({ ...web, folder: null, sync: sync('no-folder') }, null), '', 'only connected projects')
+})
+
+test('a config problem is a folder error, not a file to convert', () => {
+  const web = {
+    name: 'Web',
+    color: 'teal' as const,
+    repo: '/r/web',
+    folder: 'agent/todos',
+    createdAt: 0,
+    open: 0,
+    total: 0,
+    sync: sync('ok', [{ file: '.kanso/config.json', error: '.kanso/config.json: prefix: 2 to 6 uppercase letters or digits' }])
+  }
+  const html = projectStatusHtml(web, null)
+  assert.match(html, />1 file not read</)
+  assert.ok(!html.includes('converting'))
+  assert.ok(!html.includes('convert-list'))
 })
 
 test('convert with agent: files to convert open into the list with Send to agent and Copy brief; gone with no problems', () => {

@@ -35,6 +35,7 @@ import {
   type Todo
 } from '../model'
 import { NOTES_SETTING } from '../notes'
+import { CONFIG_FILE } from '../offers'
 import { convertBrief, setupBrief } from '../convert'
 import type { FolderSuggestion } from '../folders'
 import {
@@ -55,6 +56,7 @@ import {
   type Project,
   type ProjectInfo
 } from '../projects'
+import { parseRefState, REFS_KEY, type RefState } from '../refs'
 import { CONFLICTS_KEY, FOLDER_STATUS_KEY, parseConflicts, parseFolderStatuses, TODO_DIR, type Conflict, type FolderStatuses, type RefreshSummary } from '../todofile'
 import { readChunked } from '../store'
 import { copyText } from './clipboard'
@@ -356,6 +358,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let notesEnabled = true
   /** Project records: colours, linked repos, and the projects without to-dos. */
   let projects: Project[] = []
+  /** Stored per-project prefixes and their next numbers, for the Prefix rows. */
+  let refState: RefState = { prefixes: {}, next: {} }
+  /** Why a Prefix row's last save was refused, by lower-case project. */
+  let prefixErrors: Record<string, string> = {}
   /** The repos open in Orca, for a project's Repository menu; null until loaded. */
   let repos: string[] | null = null
   /** Manage projects: the open row menu shows its Repository list. */
@@ -521,7 +527,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const name = rest.join(':').toLowerCase()
     return projects
       .filter((p) => isConnected(p) && (scope === 'all' || (kind === 'project' && p.name.toLowerCase() === name) || (kind === 'repo' && p.repo?.toLowerCase() === name)))
-      .flatMap((p) => (statuses[p.name.toLowerCase()]?.problems ?? []).map((q) => ({ ...q, project: p.name })))
+      // A config problem is reported under the project, not in the list's bar: its file is not in the to-do folder.
+      .flatMap((p) => (statuses[p.name.toLowerCase()]?.problems ?? []).filter((q) => q.file !== CONFIG_FILE).map((q) => ({ ...q, project: p.name })))
   }
 
   /** Settings, the Guide and Connect change in place, so a switch slides and Copy crossfades; Manage projects and Connect keep a name being typed. */
@@ -556,7 +563,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (fresh) detailsView.innerHTML = projectsPageHtml(nav)
     const rows = element('#p-rows', detailsView)
     const field = rows.querySelector('#p-rename')
-    if (!(renaming && field && document.activeElement === field)) {
+    const prefixField = rows.querySelector('.proj-prefix-input')
+    if (!((renaming && field && document.activeElement === field) || (prefixField && document.activeElement === prefixField))) {
       const open = menu?.name.startsWith('proj:') ? { ...menu, ...menuOf(menu.name) } : null
       const convert = {
         open: true,
@@ -576,7 +584,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
           confirming: confirmingProject,
           problems: problemsOpen,
           convert,
-          importing: importFor ? { name: importFor, view: { busy: importFile, note: sendNote } } : null
+          importing: importFor ? { name: importFor, view: { busy: importFile, note: sendNote } } : null,
+          prefixes: prefixViews(),
+          prefixErrors
         })
       )
     }
@@ -949,6 +959,45 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     )
   }
 
+  /** Saves a project's prefix on Enter or leaving the field; a refusal shows under its row. */
+  function savePrefix(field: HTMLInputElement): void {
+    const project = projects.find((p) => p.name === field.dataset.tag)
+    if (!project) return
+    const key = project.name.toLowerCase()
+    const prefix = field.value.trim().toUpperCase()
+    field.value = prefix
+    if (prefix === (refState.prefixes[key] ?? '')) return
+    if (!prefix) {
+      prefixErrors[key] = 'Prefix must be 2 to 6 letters or digits, starting with a letter.'
+      render()
+      return
+    }
+    pending++
+    orca.plugin
+      .request('projects.setPrefix', { name: project.name, prefix })
+      .then(
+        (result) => {
+          const reply = fieldsOf(result)
+          const saved = typeof reply.prefix === 'string' ? reply.prefix : prefix
+          const next = typeof reply.next === 'number' ? reply.next : 1
+          refState = { ...refState, prefixes: { ...refState.prefixes, [key]: saved }, next: { ...refState.next, [saved]: next } }
+          delete prefixErrors[key]
+          render()
+        },
+        (error: unknown) => {
+          prefixErrors[key] = error instanceof Error ? error.message : 'The prefix could not be saved.'
+          render()
+        }
+      )
+      .finally(() => {
+        pending--
+        if (pending === 0 && staleWhilePending) {
+          staleWhilePending = false
+          void loadTodos()
+        }
+      })
+  }
+
   async function readSettings(): Promise<void> {
     notesEnabled = (await orca.settings.get(NOTES_SETTING)) !== false
     render()
@@ -966,6 +1015,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   /** Project records with their folder status. */
   const infos = (): ProjectInfo[] => projectInfos(projects, todos).map((p) => ({ ...p, sync: statuses[p.name.toLowerCase()] ?? null }))
+
+  /** Each project's stored prefix and the next number a new to-do gets, by lower-case name. */
+  const prefixViews = (): Record<string, { prefix: string; next: number }> =>
+    Object.fromEntries(
+      projects.map((p): [string, { prefix: string; next: number }] => {
+        const prefix = refState.prefixes[p.name.toLowerCase()] ?? ''
+        return [p.name.toLowerCase(), { prefix, next: prefix ? (refState.next[prefix] ?? 1) : 1 }]
+      })
+    )
 
   /** Scans the repo for folders that hold to-dos, once per repo and project; it always ends in suggestions or an error (15 s at most). */
   function scanFolders(p: Project | null, repo: string): void {
@@ -1450,16 +1508,18 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   /** The to-dos, the project records, their folder status and skipped edits, which change together. */
   async function loadTodos(): Promise<void> {
-    const [stored, records, status, skipped] = await Promise.all([
+    const [stored, records, status, skipped, refs] = await Promise.all([
       readChunked(orca.storage, STORAGE_KEY),
       orca.storage.get(PROJECTS_KEY),
       orca.storage.get(FOLDER_STATUS_KEY),
-      orca.storage.get(CONFLICTS_KEY)
+      orca.storage.get(CONFLICTS_KEY),
+      orca.storage.get(REFS_KEY)
     ])
     todos = parseTodos(stored)
     projects = parseProjects(records)
     statuses = parseFolderStatuses(status)
     conflicts = parseConflicts(skipped)
+    refState = parseRefState(refs)
     todoFile = null
     render()
   }
@@ -2077,6 +2137,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   detailsView.addEventListener('change', (event) => {
     if (event.target instanceof HTMLInputElement && event.target.id === 'd-project') saveProject(event.target)
     if (event.target instanceof HTMLInputElement && event.target.id === 's-folder') saveDefaultFolder(event.target)
+    if (event.target instanceof HTMLInputElement && event.target.classList.contains('proj-prefix-input')) savePrefix(event.target)
   })
   detailsView.addEventListener('focusin', (event) => {
     if (event.target instanceof HTMLInputElement && (event.target.id === 'd-project' || event.target.id === 'd-parent-find')) {
@@ -2087,6 +2148,18 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   detailsView.addEventListener('keydown', (event) => {
     const field = event.target
+    // Enter saves a prefix, through its change on blur.
+    if (field instanceof HTMLInputElement && field.classList.contains('proj-prefix-input')) {
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault()
+        field.blur()
+      } else if (event.key === 'Escape') {
+        event.stopPropagation()
+        field.value = refState.prefixes[field.dataset.tag?.toLowerCase() ?? ''] ?? ''
+        field.blur()
+      }
+      return
+    }
     // Enter saves the Default folder, through its change on blur.
     if (field instanceof HTMLInputElement && field.id === 's-folder') {
       if (event.key === 'Enter' && !event.isComposing) field.blur()
@@ -2228,6 +2301,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (field instanceof HTMLInputElement && (field.id === 'd-project' || field.id === 'd-parent-find')) {
       menu = { name: field.id === 'd-project' ? 'project' : 'parent', active: -1 }
       render()
+      return
+    }
+    if (field instanceof HTMLInputElement && field.classList.contains('proj-prefix-input')) {
+      const upper = field.value.toUpperCase()
+      if (field.value !== upper) field.value = upper
+      const key = (field.dataset.tag ?? '').toLowerCase()
+      const stored = refState.prefixes[key]
+      const next = field.parentElement?.querySelector('.proj-prefix-next')
+      if (next) next.textContent = upper ? `Next: ${upper}-${upper === stored ? (refState.next[upper] ?? 1) : 1}` : ''
       return
     }
     if (!(field instanceof HTMLTextAreaElement)) return
@@ -2499,7 +2581,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   // External changes wait for our in-flight writes (see `run`), so nothing flips back.
   orca.storage.onDidChange(({ key }) => {
-    if (key === STORAGE_KEY || key === PROJECTS_KEY || key === FOLDER_STATUS_KEY || key === CONFLICTS_KEY) {
+    if (key === STORAGE_KEY || key === PROJECTS_KEY || key === FOLDER_STATUS_KEY || key === CONFLICTS_KEY || key === REFS_KEY) {
       if (pending > 0) staleWhilePending = true
       else void loadTodos()
     }

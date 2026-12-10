@@ -31,6 +31,7 @@ import {
   toggledStatus,
   unlinkSession,
   updateTodo,
+  REF_PATTERN,
   repoLabel,
   repoOf,
   scopesOf,
@@ -201,6 +202,16 @@ test('stored data with the wrong shape is dropped; older records still read', ()
     todo({ id: 'c', title: 'Old to do', status: 'ready', order: 2 })
   ])
   assert.deepEqual(parseTodos('garbage'), [])
+})
+
+test('an address takes a prefix of 1 to 6 and a number from 1; stored ones are kept', () => {
+  assert.ok(REF_PATTERN.test('K-1'))
+  assert.ok(REF_PATTERN.test('TASK-12'))
+  assert.ok(REF_PATTERN.test('ABCDEF-7'))
+  assert.ok(!REF_PATTERN.test('ABCDEFG-1'), 'seven letters is too many')
+  assert.ok(!REF_PATTERN.test('TASK-0'))
+  assert.equal(parseTodos([{ id: 'a', title: 'A', ref: 'TASK-12' }])[0].ref, 'TASK-12')
+  assert.equal(parseTodos([{ id: 'a', title: 'A', ref: 'too-long-prefix-1' }])[0].ref, '')
 })
 
 test('+project in quick add, the focused project as a default, one spelling per project', () => {

@@ -57,7 +57,9 @@ test('the list files section shows a list file as Todo Kanso reads it; the files
   for (const part of ['A `Notes:` line', '`done:2026-12-06`', '`created:`', 'within a few seconds', 'a bar at the top of the list', 'Common mistakes', '`- [] `', '`!urgent`', '`@done`', 'renumbering addresses', 'deleting a finished line'])
     assert.ok(text.includes(part), part)
   const files = GUIDE_SECTIONS.find((s) => s.id === 'files')!.items.join(' ')
-  for (const part of ['`.kanso/config.json`', '**Default folder**', '**Use as list**']) assert.ok(files.includes(part), part)
+  for (const part of ['`.kanso/config.json`', '**Default folder**', '**Use as list**', '`prefix`', '`project`', 'existing ones keep their addresses']) {
+    assert.ok(files.includes(part), part)
+  }
   const example = LIST_EXAMPLE.join('\n') + '\n'
   assert.ok(isListFile(example))
   const { items, errors } = parseList(example)
@@ -98,6 +100,7 @@ test('the agent instructions match the hand-off and the file format', () => {
   assert.ok(handoffText(todo, '/r/.kanso/todos/WEB-12.md').includes('File: /r/.kanso/todos/WEB-12.md'))
   assert.ok(AGENT_BRIEF.includes('connected to a folder') && AGENT_BRIEF.includes('`<ADDRESS>.md`'), 'names the connected folder and the file names')
   assert.match(AGENT_BRIEF, /Files keep their names/)
+  assert.match(AGENT_BRIEF, /An address a file already has is kept as written/)
   const keys = [...serializeTodo(todo).matchAll(/^([a-z]+):/gm)].map((m) => m[1])
   for (const key of keys) assert.ok(AGENT_BRIEF.includes(`\`${key}\``), `front matter ${key}`)
   assert.ok(AGENT_BRIEF.includes(`(${STATUSES.join(', ')})`), 'every status')
