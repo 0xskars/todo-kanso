@@ -59,7 +59,7 @@ test('a missing part falls back to the previous complete generation, else throws
   data.set(`todos.${gen(1000)}.1`, [{ id: 'older' }])
   assert.deepEqual(await readChunked(storage, 'todos'), [{ id: 'old' }, { id: 'older' }])
   data.delete(`todos.${gen(1000)}.0`)
-  await assert.rejects(readChunked(storage, 'todos'), /part is missing/)
+  await assert.rejects(readChunked(storage, 'todos'), /one of its stored parts is missing/)
 })
 
 test('writing again removes every part of older generations', async () => {

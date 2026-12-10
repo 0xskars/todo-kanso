@@ -114,7 +114,8 @@ test('todos.removeAll with scope none deletes only to-dos without a project and 
   const child = (await worker.request('todos.add', { text: 'Web child', project: 'web', parent: parent.id })) as Todo
   const kept = (await worker.request('todos.add', { text: 'Kept task', project: 'web' })) as Todo
   assert.equal(child.parentId, parent.id)
-  for (const input of [{}, { scope: 'all' }, { scope: 'project:web' }]) {
+  const badScopes: JsonValue[] = [{}, { scope: 'all' }, { scope: 'project:web' }]
+  for (const input of badScopes) {
     await assert.rejects(worker.request('todos.removeAll', input), (e: unknown) => e instanceof Error && 'code' in e && e.code === 'invalid_params')
   }
   assert.deepEqual(await worker.request('todos.removeAll', { scope: 'none' }), { removed: 2 })
