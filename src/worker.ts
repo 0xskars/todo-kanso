@@ -1129,6 +1129,15 @@ export default function activate(orca: OrcaWorkerApi): void {
       return base === undefined || JSON.stringify(b) !== JSON.stringify(base) ? [f] : []
     })
 
+  /** `file` with Kanso's un-written edits over it, except the fields it changed too (a conflict); every field when the edit is not known. */
+  const reapplyEdits = (todos: readonly Todo[], file: Todo, mine: FileTodoView, now: number): { todo: Todo; clash: EditField[] } => {
+    const values: ReadonlyMap<EditField, unknown> = edited.get(mine.id) ?? new Map(EDIT_FIELDS.map((f): [EditField, unknown] => [f, undefined]))
+    const clash = clashFields(mine, fileView(todos, file), values)
+    const keep = [...values.keys()].filter((f) => !clash.includes(f))
+    const applied = applyMine(file, mine, now, keep)
+    return { todo: keep.includes('parent') ? { ...applied, parentId: mine.parentId } : applied, clash }
+  }
+
   /**
    * Writes changed files and deletes stale ones, then each connected folder's status. A file changed outside since
    * Kanso read it is read first, the file winning, then only the fields edited in Kanso that the file did not change
@@ -1228,31 +1237,21 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
       next = { ...base }
       const readAt = new Map(reads.map((r) => [r.path, r]))
-      /** Each read to-do's edited fields to re-apply, and the ones the file changed too (a conflict). */
-      const ready = new Map<string, { w: FileWrite; keep: EditField[]; clash: EditField[] }>()
+      /** Each read to-do as Kanso's edits leave it, with the fields the file changed too (a conflict). */
+      const ready = new Map<string, { w: FileWrite; todo: Todo; clash: EditField[] }>()
       for (const w of plan.write) {
         if (!readAt.has(w.path)) continue
         const rec = base[w.path]
         const local = merged.todos.find((t) => t.id === rec?.id)
         if (!rec || !local) continue
-        // An edit not known (before a restart): every field counts, and the file's value stays.
-        const values: ReadonlyMap<EditField, unknown> = edited.get(local.id) ?? new Map(EDIT_FIELDS.map((f): [EditField, unknown] => [f, undefined]))
-        const clash = clashFields(w.todo, viewAt(w.path, fileView(merged.todos, local)), values)
-        const keep = [...values.keys()].filter((f) => !clash.includes(f))
-        ready.set(local.id, { w, keep, clash })
+        const { todo, clash } = reapplyEdits(merged.todos, local, w.todo, now)
+        ready.set(local.id, { w, todo, clash })
         edited.delete(local.id)
         if (clash.length) conflicts[local.id] = { file: w.path, mine: w.todo, at: conflicts[local.id]?.at ?? now, fields: clash }
         else delete conflicts[local.id]
       }
-      // The file's fields with Kanso's own edits over them, stored before the write: the next pass then sees both agree.
-      current = await save(
-        merged.todos.map((t) => {
-          const r = ready.get(t.id)
-          if (!r) return t
-          const applied = applyMine(t, r.w.todo, now, r.keep)
-          return r.keep.includes('parent') ? { ...applied, parentId: r.w.todo.parentId } : applied
-        })
-      )
+      // Stored before the write, so the next pass sees the to-do and its file agree.
+      current = await save(merged.todos.map((t) => ready.get(t.id)?.todo ?? t))
       for (const todo of current) {
         const r = ready.get(todo.id)
         if (!r) continue
@@ -1489,11 +1488,32 @@ export default function activate(orca: OrcaWorkerApi): void {
       synced = again.synced
       found = again.summary.errors
     }
-    // A to-do the files changed is as they hold it: an edit of it not yet written is gone.
-    const old = new Map(loaded.map((t) => [t.id, t]))
-    for (const t of todos) {
-      const prev = old.get(t.id)
-      if (prev && edited.has(t.id) && changedFields(prev, t).length) edited.delete(t.id)
+    // A to-do the files changed keeps the fields edited in Kanso that the file did not change too: the file wins only
+    // where both changed the same field, with a conflict. The write below then lands the kept fields.
+    const was = new Map(loaded.map((t) => [t.id, t]))
+    const changed = todos.filter((t) => {
+      const prev = was.get(t.id)
+      return prev !== undefined && edited.has(t.id) && changedFields(prev, t).length > 0
+    })
+    if (changed.length) {
+      const now = Date.now()
+      const stored = await loadConflicts()
+      const conflicts = { ...stored }
+      const reapplied = new Map<string, Todo>()
+      for (const t of changed) {
+        const prev = was.get(t.id)
+        if (!prev) continue
+        const mine = fileView(todos, prev)
+        const { todo, clash } = reapplyEdits(todos, t, mine, now)
+        reapplied.set(t.id, todo)
+        edited.delete(t.id)
+        const file = Object.keys(synced).find((p) => synced[p].id === t.id)
+        if (!file) continue
+        if (clash.length) conflicts[t.id] = { file, mine, at: conflicts[t.id]?.at ?? now, fields: clash }
+        else delete conflicts[t.id]
+      }
+      todos = await save(todos.map((t) => reapplied.get(t.id) ?? t))
+      if (JSON.stringify(conflicts) !== JSON.stringify(stored)) await orca.storage.set(CONFLICTS_KEY, conflicts)
     }
     // Not read: the folders', list lines', and files that are no longer lists (the only problems so far).
     const notRead: RefreshSummary['errors'] = [...errors, ...problems.map((p) => ({ file: p.file, error: `line ${p.line}: ${p.error}` }))]

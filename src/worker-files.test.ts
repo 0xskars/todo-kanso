@@ -126,7 +126,10 @@ test('a connected project writes <REF>.md in its folder, Refresh reads edits and
   assert.match(text, /^---\nid: .+\nref: WEB-1\ntitle: "Fix: login"\nstatus: ready\npriority:\nlabels: \[auth\]\n/)
   assert.equal(((await worker.request('todos.get', { ref: 'WEB-1' })) as { file?: string }).file, `${todos}/WEB-1.md`)
 
-  await writeFile(`${todos}/WEB-1.md`, text.replace('status: ready', 'status: review').replace('## Notes\n', 'Repro steps\n\n## Notes\n\nfrom the file'))
+  await writeFile(
+    `${todos}/WEB-1.md`,
+    `${text.replace('status: ready', 'status: review')}\nRepro steps\n\n## Notes\n\nfrom the file\n`
+  )
   await rm(`${todos}/WEB-2.md`)
   await writeFile(`${todos}/idea.md`, '---\ntitle: From an agent\n---\n')
   assert.deepEqual(await worker.request('todos.refresh'), { added: 1, updated: 1, removed: 1, errors: [] })
@@ -308,6 +311,74 @@ test('a file renamed outside is not recreated by a write; its to-do follows the 
   await until(async () => ((await worker!.request('todos.get', { id: a.id })) as { file?: string }).file === renamed, 'the to-do follows the new name')
   assert.deepEqual(await readdir(todos), ['renamed.md'])
   assert.match(await readFile(renamed, 'utf8'), /^title: Fix login$/m)
+})
+
+test('an outside rewrite without priority or dates keeps the Kanso edit and the body, with no empty Notes heading', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(dir) } }) })
+  const a = (await worker.request('todos.add', { text: 'Fix login +web' })) as Todo
+  await worker.request('projects.connect', { name: 'web' })
+  const file = ((await worker.request('todos.get', { id: a.id })) as { file: string }).file
+  await until(async () => (await readFile(file, 'utf8')).includes('title: Fix login'), 'the file is written')
+  // The agent rewrites the file: no priority line, no dates, a new body.
+  await writeFile(file, `---\nid: ${a.id}\nref: ${a.ref}\ntitle: Fix login\nstatus: doing\n---\n\nAgent edit 2\n`)
+  await worker.request('todos.update', { id: a.id, priority: 'low' })
+  await until(async () => (await readFile(file, 'utf8')).includes('priority: low'), 'the Kanso priority is written over the read file')
+  await wait(700)
+  const text = await readFile(file, 'utf8')
+  assert.match(text, /^priority: low$/m, 'the file did not change the priority: Kanso keeps its own')
+  assert.match(text, /Agent edit 2/)
+  assert.equal(/1970-01-01/.test(text), false, 'never the epoch')
+  assert.equal(/^## Notes$/m.test(text), false, 'no heading for empty notes')
+  const todo = (await worker.request('todos.get', { id: a.id })) as Todo
+  assert.deepEqual([todo.priority, todo.description], ['low', 'Agent edit 2'])
+  assert.ok(todo.createdAt > 0)
+})
+
+test('reading a file without created keeps Kanso’s creation date and writes no epoch date', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const todos = `${dir}/.kanso/todos`
+  await mkdir(todos, { recursive: true })
+  await writeFile(`${todos}/WEB-1.md`, '---\nref: WEB-1\ntitle: Fix login\nstatus: doing\n---\n\nBody from the agent\n')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(dir) } }) })
+  await worker.request('projects.add', { name: 'web' })
+  await worker.request('projects.connect', { name: 'web' })
+  const [read] = (await worker.request('todos.list')) as Todo[]
+  assert.ok(read.createdAt > 0, 'reading a file without created gives the to-do Kanso’s creation date')
+  // An outside edit, then a Kanso one: the merge reads the file first and writes once.
+  await writeFile(`${todos}/WEB-1.md`, `---\nid: ${read.id}\nref: WEB-1\ntitle: Fix login\nstatus: doing\n---\n\nBody from the agent, longer.\n`)
+  await worker.request('todos.update', { id: read.id, title: 'Fix login on Safari' })
+  await until(async () => (await readFile(`${todos}/WEB-1.md`, 'utf8')).includes('title: Fix login on Safari'), 'the Kanso title is written over the read file')
+  const text = await readFile(`${todos}/WEB-1.md`, 'utf8')
+  assert.equal(/1970-01-01/.test(text), false, 'a file without created is not given the epoch')
+  assert.match(text, /^created: \d{4}-\d{2}-\d{2}/m)
+  assert.match(text, /Body from the agent, longer\./)
+  const after = (await worker.request('todos.get', { id: read.id })) as Todo
+  assert.equal(after.createdAt, read.createdAt)
+  assert.ok(after.createdAt > 0)
+})
+
+test('a Kanso edit pending when the folder is read again survives the read', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing(dir) } }) })
+  const a = (await worker.request('todos.add', { text: 'Fix login +web' })) as Todo
+  await worker.request('projects.connect', { name: 'web' })
+  const file = ((await worker.request('todos.get', { id: a.id })) as { file: string }).file
+  await until(async () => (await readFile(file, 'utf8')).includes('title: Fix login'), 'the file is written')
+  const outside = (await readFile(file, 'utf8'))
+    .replace('title: Fix login', 'title: Fix login on Safari')
+    .replace(/^updated: .*$/m, 'updated: 2020-01-01T00:00:00.000Z')
+  await writeFile(file, outside)
+  await worker.request('todos.update', { id: a.id, priority: 'low' })
+  // Refresh reads the folder before the debounced write: the read must not drop the pending edit.
+  await worker.request('todos.refresh')
+  await until(async () => (await readFile(file, 'utf8')).includes('priority: low'), 'the Kanso priority is written after the read')
+  const text = await readFile(file, 'utf8')
+  assert.match(text, /^title: Fix login on Safari$/m, 'the outside title stays')
+  assert.match(text, /^priority: low$/m, 'the Kanso edit survives the read')
+  assert.deepEqual(conflicts(), {})
+  const todo = (await worker.request('todos.get', { id: a.id })) as Todo
+  assert.deepEqual([todo.title, todo.priority], ['Fix login on Safari', 'low'])
 })
 
 test('board.open opens the large view on an empty .kanso/To-dos of the focused workspace, kept out of git and reused', async () => {
