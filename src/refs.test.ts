@@ -91,9 +91,10 @@ test('a renamed project keeps its prefix; a deleted one’s to-dos keep their re
   assert.deepEqual(retired.retired, ['WEB'])
   const loose = withRefs([...after.todos.map((t) => (t.project === 'Website' ? { ...t, project: null } : t)), todo({ id: 'd', project: 'web', createdAt: 3 })], retired)
   assert.deepEqual(refsOf(loose.todos), { a: 'WEB-1', b: 'API-1', c: 'WEB-2', d: 'WE-1' })
-  // Moving into another project still gives a new ref there.
+  // A retired prefix's address stays with its to-do in another project; a new one gets that project's next number.
   const moved = withRefs([{ ...loose.todos[0], project: 'api' }], loose.state)
-  assert.equal(moved.todos[0].ref, 'API-2')
+  assert.equal(moved.todos[0].ref, 'WEB-1')
+  assert.equal(withRefs([...moved.todos, todo({ id: 'e', project: 'api', createdAt: 4 })], moved.state).todos[1].ref, 'API-2')
   assert.deepEqual(parseRefState(JSON.parse(JSON.stringify(loose.state))), loose.state)
 })
 
@@ -111,6 +112,25 @@ test('an address read from a file is kept as written, and numbering continues af
   assert.ok(!('error' in applied))
   const added = withRefs([...todos, todo({ id: 'c', project: 'Prefix Test', createdAt: 2 })], applied)
   assert.equal(added.todos[2].ref, 'TASK-3')
+})
+
+test('a retired prefix is free for an address read from a file, and a re-created project takes it back', () => {
+  const read = withRefs(
+    [todo({ id: 'a', ref: 'FT-1', project: 'Fix Test' })],
+    { prefixes: { 'fix test': 'FI' }, next: { FI: 2, FT: 2 }, retired: ['FT'] }
+  )
+  assert.equal(read.todos[0].ref, 'FT-1')
+  assert.deepEqual(read.state.retired, ['FT'], 'an address alone does not reclaim it')
+
+  const reclaimed = withRefs(
+    [todo({ id: 'a', ref: 'FT-1', project: 'Fix Test' })],
+    { prefixes: {}, next: { FT: 2 }, retired: ['FT'] }
+  )
+  assert.equal(reclaimed.state.prefixes['fix test'], 'FT', 'the project takes back the prefix its to-do holds')
+  assert.equal(reclaimed.state.retired, undefined)
+  assert.equal(reclaimed.todos[0].ref, 'FT-1')
+  const added = withRefs([...reclaimed.todos, todo({ id: 'b', project: 'Fix Test', createdAt: 1 })], reclaimed.state)
+  assert.equal(added.todos[1].ref, 'FT-2', 'numbering continues after the retired prefix’s addresses')
 })
 
 test('a new prefix applies to new to-dos; the old ones stay the project’s and are kept', () => {

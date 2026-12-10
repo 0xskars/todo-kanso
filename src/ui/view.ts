@@ -804,6 +804,7 @@ export const projectMenu = (name: string): string => `proj:${name}`
 /** A project's ⋯ menu. */
 export const projectActions = (p: Project): MenuItem[] => [
   { value: 'rename', label: 'Rename', mark: PENCIL_ICON },
+  { value: 'prefix', label: 'Prefix…' },
   { value: 'color', label: 'Colour', mark: `<span class="menu-dot" data-color="${esc(p.color)}"></span>` },
   { value: 'repo', label: 'Repository', mark: linkIcon('repo'), hint: p.repo ? repoLabel(p.repo) : 'None' },
   { value: 'folder', label: 'Folder', mark: FOLDER_ICON, hint: p.folder ?? 'In Kanso' },
@@ -1204,11 +1205,13 @@ export function repoItems(p: Project, repos: readonly string[] | null, all: read
 /** A project's prefix and the number its next new to-do gets. */
 export type PrefixView = { prefix: string; next: number }
 
-/** `menu`: the open row menu with its items; `renaming`, `palette`, `confirming`, `problems`: lower-case project names. */
+/** `menu`: the open row menu with its items; `renaming`, `prefixing`, `palette`, `confirming`, `problems`: lower-case project names. */
 export type ProjectsView = {
   projects: readonly ProjectInfo[]
   menu: { name: string; active: number; items: readonly MenuItem[]; current: string; empty?: string } | null
   renaming: string | null
+  /** The project whose Prefix editor is open. */
+  prefixing?: string | null
   palette: string | null
   confirming: string | null
   problems?: string | null
@@ -1221,19 +1224,18 @@ export type ProjectsView = {
   prefixErrors?: Record<string, string>
 }
 
-/** A project's Prefix row: the field, its next address and its hint; a refusal shows under it. */
-function prefixRowHtml(p: ProjectInfo, i: number, info: PrefixView | undefined, error: string | undefined): string {
-  const id = `p-prefix-${i}`
+/** A project's Prefix editor: the field, its next address, the hint and a refusal. */
+function prefixEditorHtml(p: ProjectInfo, info: PrefixView | undefined, error: string | undefined): string {
   const next = `<span class="proj-prefix-next">${info?.prefix ? `Next: ${esc(info.prefix)}-${info.next}` : ''}</span>`
   const problem = error ? `<div class="proj-prefix-error" role="alert">${esc(error)}</div>` : ''
-  return `<div class="proj-prefix"><label class="proj-prefix-name" for="${id}">Prefix</label><input id="${id}" class="proj-prefix-input" value="${esc(info?.prefix ?? '')}" data-tag="${esc(p.name)}" placeholder="Auto" maxlength="6" autocomplete="off" spellcheck="false" autocapitalize="characters" aria-describedby="${id}-hint" />${next}</div><div class="proj-prefix-hint" id="${id}-hint">New to-dos only; existing keep theirs</div>${problem}`
+  return `<div class="proj-prefix"><input id="p-prefix" class="proj-prefix-input" value="${esc(info?.prefix ?? '')}" data-tag="${esc(p.name)}" placeholder="Auto" maxlength="6" autocomplete="off" spellcheck="false" autocapitalize="characters" aria-label="Prefix for ${esc(p.name)}" aria-describedby="p-prefix-hint" />${next}</div><div class="proj-prefix-hint" id="p-prefix-hint">New to-dos only; existing keep theirs</div>${problem}`
 }
 
 /** A row per project: mark, name, repo or folder, open count and its ⋯ menu, then its status line; or the inline rename, palette or confirm. */
 export function projectRowsHtml(v: ProjectsView): string {
   if (v.projects.length === 0) return empty('No projects yet', 'Create one below, or add +name to a to-do.')
   return v.projects
-    .map((p, i) => {
+    .map((p) => {
       const key = p.name.toLowerCase()
       const mark = projectMark(p.name, { [key]: p.color })
       if (v.confirming === key) {
@@ -1256,11 +1258,13 @@ export function projectRowsHtml(v: ProjectsView): string {
           : '<span class="proj-repo is-none">—</span>'
       const menuName = projectMenu(p.name)
       const m = v.menu?.name === menuName ? v.menu : null
-      const more = menuHtml(menuName, DOTS_ICON, m?.items ?? [], m?.current ?? '', m !== null, m?.active ?? -1, 'proj-more', `${p.name}: rename, colour, repository, folder, delete`, m?.empty ?? '')
+      const more = menuHtml(menuName, DOTS_ICON, m?.items ?? [], m?.current ?? '', m !== null, m?.active ?? -1, 'proj-more', `${p.name}: rename, prefix, colour, repository, folder, delete`, m?.empty ?? '')
       const palette = v.palette === key ? paletteHtml(p.name, p.color, 'project-color') : ''
       const status = projectStatusHtml(p, v.problems === key ? (v.convert ?? null) : null, v.importing?.name === key ? v.importing.view : null)
-      const prefix = v.prefixes ? prefixRowHtml(p, i, v.prefixes[key], v.prefixErrors?.[key]) : ''
-      return `<div class="proj-row${v.palette === key ? ' is-picking' : ''}">${mark}${name}${repo}<span class="proj-n" title="${p.open} open">${p.open}</span>${more}</div>${status}${palette}${prefix}`
+      const info = v.prefixes?.[key]
+      const tag = v.prefixes && info?.prefix && v.prefixing !== key ? `<span class="proj-prefix-tag" title="Prefix">${esc(info.prefix)}</span>` : ''
+      const editor = v.prefixing === key ? prefixEditorHtml(p, info, v.prefixErrors?.[key]) : ''
+      return `<div class="proj-row${v.palette === key ? ' is-picking' : ''}">${mark}${name}${tag}${repo}<span class="proj-n" title="${p.open} open">${p.open}</span>${more}</div>${status}${palette}${editor}`
     })
     .join('')
 }

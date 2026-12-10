@@ -641,10 +641,10 @@ test('manage projects: a row each with its mark, repo or a dash, open count and 
   assert.match(projectRowsHtml({ ...view, projects: [] }), /No projects yet/)
 
   const menu = projectRowsHtml({ ...view, menu: { name: 'proj:Web', active: 0, items: projectActions(web), current: '' } })
-  assert.deepEqual(picks(menu), ['proj:Web:rename', 'proj:Web:color', 'proj:Web:repo', 'proj:Web:folder', 'proj:Web:delete'])
+  assert.deepEqual(picks(menu), ['proj:Web:rename', 'proj:Web:prefix', 'proj:Web:color', 'proj:Web:repo', 'proj:Web:folder', 'proj:Web:delete'])
   assert.match(menu, /<span class="menu-label">Folder<\/span><span class="menu-hint">In Kanso<\/span>/)
   assert.match(projectActions({ ...web, folder: 'agent/todos' }).find((i) => i.value === 'folder')?.hint ?? '', /^agent\/todos$/)
-  assert.deepEqual(projectActions({ ...web, folder: 'agent/todos' }).map((i) => i.value), ['rename', 'color', 'repo', 'folder', 'disconnect', 'delete'], 'a connected project can disconnect')
+  assert.deepEqual(projectActions({ ...web, folder: 'agent/todos' }).map((i) => i.value), ['rename', 'prefix', 'color', 'repo', 'folder', 'disconnect', 'delete'], 'a connected project can disconnect')
   assert.match(projectsPageHtml(''), /<h1 class="page-title">Projects<\/h1><button class="text-btn page-action" type="button" data-action="connect"><svg[^>]*>.*<\/svg>Connect folder<\/button>/)
   assert.match(menu, /<div class="menu-sep" role="separator"><\/div><button class="menu-item is-danger"/)
   assert.match(menu, /<span class="menu-label">Repository<\/span><span class="menu-hint">acme\/web<\/span>/)
@@ -666,19 +666,27 @@ test('manage projects: a row each with its mark, repo or a dash, open count and 
   assert.match(newProjectHtml('green'), /<span class="project" data-color="green">.*<input id="p-new"[^>]*placeholder="Project name"/)
 })
 
-test('manage projects: a Prefix row per project, with its next address, hint and a refusal inline', () => {
+test('manage projects: a prefix is a quiet tag in the row, edited from its menu for that project only', () => {
   const web = { name: 'Web', color: 'teal' as const, repo: 'acme/web', folder: null, createdAt: 0, open: 2, total: 3, sync: null }
   const docs = { name: 'Docs', color: 'pink' as const, repo: null, folder: null, createdAt: 0, open: 0, total: 0, sync: null }
   const view = { projects: [docs, web], menu: null, renaming: null, palette: null, confirming: null }
-  const rows = projectRowsHtml({ ...view, prefixes: { web: { prefix: 'WEB', next: 13 } }, prefixErrors: { docs: 'Prefix WEB is used by web' } })
-  assert.match(rows, /<div class="proj-prefix"><label class="proj-prefix-name" for="p-prefix-0">Prefix<\/label><input id="p-prefix-0" class="proj-prefix-input" value="" data-tag="Docs"[^>]*placeholder="Auto"[^>]*\/><span class="proj-prefix-next"><\/span><\/div>/)
-  assert.match(rows, /class="proj-prefix-input" value="WEB" data-tag="Web"/)
-  assert.match(rows, /<span class="proj-prefix-next">Next: WEB-13<\/span>/)
-  assert.match(rows, /New to-dos only; existing keep theirs/)
-  assert.match(rows, /<div class="proj-prefix-error" role="alert">Prefix WEB is used by web<\/div>/)
-  assert.ok(!projectRowsHtml(view).includes('proj-prefix'), 'no rows without the prefixes')
-})
+  const prefixes = { web: { prefix: 'WEB', next: 13 }, docs: { prefix: 'DOC', next: 2 } }
+  const rows = projectRowsHtml({ ...view, prefixes })
+  assert.match(rows, /<span class="proj-name">Web<\/span><span class="proj-prefix-tag" title="Prefix">WEB<\/span><span class="proj-repo"/)
+  assert.ok(!rows.includes('proj-prefix-input'))
+  assert.ok(!rows.includes('New to-dos only'))
 
+  const open = projectRowsHtml({ ...view, prefixes, prefixing: 'web', prefixErrors: { docs: 'not shown' } })
+  assert.match(open, /<input id="p-prefix" class="proj-prefix-input" value="WEB" data-tag="Web"[^>]*\/><span class="proj-prefix-next">Next: WEB-13<\/span>/)
+  assert.match(open, /New to-dos only; existing keep theirs/)
+  assert.equal([...open.matchAll(/id="p-prefix"/g)].length, 1, 'one editor, in that row')
+  assert.ok(!open.includes('proj-prefix-error'), 'a refusal shows only in the project being edited')
+
+  const failed = projectRowsHtml({ ...view, prefixes, prefixing: 'web', prefixErrors: { web: 'Prefix WEB is used by web' } })
+  assert.match(failed, /<div class="proj-prefix-error" role="alert">Prefix WEB is used by web<\/div>/)
+  assert.match(failed, /class="proj-prefix-input" value="WEB"/)
+  assert.ok(!projectRowsHtml(view).includes('proj-prefix'), 'nothing without prefixes')
+})
 const suggestion = (path: string, files: number, todos: number, convert = 0) => ({ path, files, todos, kanso: 0, convert })
 type Problem = { file: string; error: string; level?: 'error' | 'warning'; line?: number; ref?: string; tasks?: number }
 const sync = (state: 'ok' | 'no-repo' | 'no-folder', problems: Problem[] = []) => ({ state, files: 9, problems: problems.map((p) => ({ level: 'error' as const, ...p })), at: 0 })

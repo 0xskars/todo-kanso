@@ -501,3 +501,33 @@ test('a config prefix used by another project is a folder problem, not a renumbe
   assert.equal(problem?.level, 'error')
   assert.match(problem?.error ?? '', /used by other/)
 })
+
+test('a to-do read back after its project was re-created keeps its retired-prefix address through an outside edit', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const folder = `${dir}/fix-test/todos`
+  await mkdir(folder, { recursive: true })
+  const file = `${folder}/FT-1.md`
+  await writeFile(file, '---\nref: FT-1\ntitle: One\n---\n')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('fix-test') } }) })
+  await worker.request('projects.add', { name: 'Fix Test' })
+  await worker.request('projects.connect', { name: 'Fix Test', repo: 'fix-test', folder: 'todos' })
+  const before = (await todos())[0]
+  assert.deepEqual([before.project, before.ref], ['Fix Test', 'FT-1'])
+
+  await worker.request('projects.remove', { name: 'Fix Test' })
+  assert.deepEqual(await todos(), [], 'a connected project’s to-dos leave Kanso; its files stay')
+  await worker.request('projects.add', { name: 'Fix Test' })
+  await worker.request('projects.connect', { name: 'Fix Test', repo: 'fix-test', folder: 'todos' })
+  const after = await todos()
+  assert.deepEqual(after.map((t) => [t.project, t.ref]), [['Fix Test', 'FT-1']], 'the file is read back, not renamed')
+
+  // An outside edit and then a Kanso write keep the file's address.
+  await writeFile(file, '---\nref: FT-1\ntitle: One\nstatus: doing\n---\n')
+  await worker.request('todos.refresh')
+  assert.equal((await todos())[0].ref, 'FT-1')
+  await worker.request('todos.update', { id: after[0].id, status: 'review' })
+  const written = await settledText(file, /\nstatus: review\n/)
+  assert.match(written, /\nref: FT-1\n/)
+  assert.equal((await todos())[0].ref, 'FT-1')
+  assert.deepEqual(worker.refusals, [])
+})

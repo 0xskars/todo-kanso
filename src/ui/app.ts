@@ -394,8 +394,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** The lower-case project showing its files to convert. */
   let problemsOpen: string | null = null
   let convertSending = false
-  /** Lower-case names of the project being renamed, showing its palette, or asking to be deleted. */
+  /** Lower-case names of the project being renamed, showing its prefix editor, palette, or asking to be deleted. */
   let renaming: string | null = null
+  let prefixing: string | null = null
   let projectPalette: string | null = null
   let confirmingProject: string | null = null
   /** The colour of the new project being named, or null when + New project shows. */
@@ -585,6 +586,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
           problems: problemsOpen,
           convert,
           importing: importFor ? { name: importFor, view: { busy: importFile, note: sendNote } } : null,
+          prefixing,
           prefixes: prefixViews(),
           prefixErrors
         })
@@ -966,7 +968,11 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const key = project.name.toLowerCase()
     const prefix = field.value.trim().toUpperCase()
     field.value = prefix
-    if (prefix === (refState.prefixes[key] ?? '')) return
+    if (prefix === (refState.prefixes[key] ?? '')) {
+      prefixing = null
+      render()
+      return
+    }
     if (!prefix) {
       prefixErrors[key] = 'Prefix must be 2 to 6 letters or digits, starting with a letter.'
       render()
@@ -982,6 +988,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
           const next = typeof reply.next === 'number' ? reply.next : 1
           refState = { ...refState, prefixes: { ...refState.prefixes, [key]: saved }, next: { ...refState.next, [saved]: next } }
           delete prefixErrors[key]
+          prefixing = null
           render()
         },
         (error: unknown) => {
@@ -1312,9 +1319,18 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (!p) return render()
     const key = p.name.toLowerCase()
     if (value === 'rename') {
+      prefixing = null
       renaming = key
       render()
       const field = detailsView.querySelector<HTMLInputElement>('#p-rename')
+      field?.focus()
+      field?.select()
+    } else if (value === 'prefix') {
+      delete prefixErrors[key]
+      renaming = null
+      prefixing = key
+      render()
+      const field = detailsView.querySelector<HTMLInputElement>('#p-prefix')
       field?.focus()
       field?.select()
     } else if (value === 'color') {
@@ -1567,6 +1583,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       shownFile = null
       problemsOpen = null
       renaming = null
+      prefixing = null
       projectPalette = null
       confirmingProject = null
       adding = null
@@ -2157,9 +2174,12 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         event.preventDefault()
         field.blur()
       } else if (event.key === 'Escape') {
+        event.preventDefault()
         event.stopPropagation()
-        field.value = refState.prefixes[field.dataset.tag?.toLowerCase() ?? ''] ?? ''
-        field.blur()
+        const name = field.dataset.tag
+        prefixing = null
+        render()
+        if (name) focusTrigger(projectMenu(name))
       }
       return
     }
@@ -2336,6 +2356,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       if (field.id === 'p-rename' && renaming) commitRename(field, false)
       else if (field.id === 'p-new' && adding && !field.value.trim()) {
         adding = null
+        render()
+      }
+      return
+    }
+    if (field instanceof HTMLInputElement && field.classList.contains('proj-prefix-input')) {
+      if (!document.hasFocus() || !prefixing) return
+      const p = projects.find((r) => r.name === field.dataset.tag)
+      if (field.value.trim().toUpperCase() === (p ? (refState.prefixes[p.name.toLowerCase()] ?? '') : '')) {
+        prefixing = null
         render()
       }
       return

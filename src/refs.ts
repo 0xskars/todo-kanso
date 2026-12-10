@@ -152,19 +152,26 @@ export function withRefs(todos: readonly Todo[], state: RefState): { todos: Todo
   const prefixOf = (project: string | null): string => {
     if (!project) return NO_PROJECT_PREFIX
     const key = project.toLowerCase()
-    const taken = new Set([...Object.values(prefixes), ...Object.values(former).flat(), ...retired])
-    prefixes[key] ??= prefixCandidates(project).find((p) => !taken.has(p)) ?? key
+    if (!prefixes[key]) {
+      // A re-created project takes back a retired prefix its own to-dos read from a file still hold.
+      const reclaimed = todos
+        .filter((t) => t.project?.toLowerCase() === key)
+        .map((t) => parseRef(t.ref)?.prefix)
+        .find((p) => p !== undefined && retired.has(p) && !Object.values(prefixes).includes(p))
+      const taken = new Set([...Object.values(prefixes), ...Object.values(former).flat(), ...retired])
+      prefixes[key] = reclaimed ?? prefixCandidates(project).find((p) => !taken.has(p)) ?? key
+      retired.delete(prefixes[key])
+    }
     return prefixes[key]
   }
-  /** A prefix another project has or had, or a deleted one's. */
-  const owned = (prefix: string): boolean => Object.values(prefixes).includes(prefix) || retired.has(prefix)
-  /** A to-do keeps its address under its project's current or former prefix, or a prefix no project owns (as a file may have). */
+  /** A prefix an active project has. A retired one is free for an address read from a file, and may be taken back. */
+  const owned = (prefix: string): boolean => Object.values(prefixes).includes(prefix)
+  /** A to-do keeps its address under its project's current or former prefix, or a prefix no active project owns (as a file may have). */
   const keeps = (t: Todo, prefix: string): boolean => {
     const own = parseRef(t.ref)?.prefix
     if (!own) return false
     if (own === prefix) return true
-    if (!t.project) return retired.has(own) || !owned(own)
-    return (former[t.project.toLowerCase()] ?? []).includes(own) || !owned(own)
+    return (t.project ? (former[t.project.toLowerCase()] ?? []) : []).includes(own) || !owned(own)
   }
   for (const t of todos) {
     const ref = parseRef(t.ref)
@@ -188,7 +195,7 @@ export function withRefs(todos: readonly Todo[], state: RefState): { todos: Todo
     prefixes,
     next,
     ...(Object.keys(former).length ? { former } : {}),
-    ...(state.retired?.length ? { retired: state.retired } : {})
+    ...(retired.size ? { retired: [...retired] } : {})
   }
   const changed = refs.size > 0 || JSON.stringify(out) !== JSON.stringify(state)
   return {
