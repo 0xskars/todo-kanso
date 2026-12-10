@@ -2,7 +2,7 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-11
 
 ### Added
 
@@ -10,7 +10,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Move to its own file** under **File** in a list item's details writes it to `<ADDRESS>.md` with the same fields. Request: `todos.moveToFile`.
 - **Use as list** on a file reported as holding several tasks adds the `kanso: list` marker and reads it as a list file. Request: `projects.makeList`.
 - **Repo-declared folders**: a committed `.kanso/config.json` (`{ "todos": "agent/todos" }`) names a repo's to-do folder; open repos that have it and no connected project are offered in a bar at the top of the list, with **Connect** and dismiss. Requests: `folders.offers`, `folders.connectOffers`, `folders.dismissOffer`.
-- **Address prefixes**: a project's prefix is 2–6 uppercase letters or digits, starting with a letter. **Settings › Projects** has a **Prefix** field per project with its next address; changing it applies to new to-dos only, and existing ones keep their addresses. Request: `projects.setPrefix`.
+- **Address prefixes**: a project's prefix is 2–6 uppercase letters or digits, starting with a letter. **Settings › Projects** shows each project's prefix, and **Prefix…** in its menu changes it, with the next address as a preview; a new prefix applies to new to-dos only, and existing ones keep their addresses. Request: `projects.setPrefix`.
 - `.kanso/config.json` takes `prefix` and `project`: the prefix applies when connecting and on every read, and `project` names the project an offer creates.
 - Settings › **Default folder**: repos with this folder and no config file are offered too. Requests: `folders.default`, `folders.setDefault`.
 - Guide: a **List files** section; the instructions for agents explain adding and updating a line in a list file, and list the common mistakes.
