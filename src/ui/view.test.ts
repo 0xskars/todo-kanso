@@ -203,9 +203,20 @@ test('an empty description or notes field invites editing; a filled one renders 
 })
 
 test('clearing done asks first', () => {
-  assert.deepEqual(actions(footHtml(2, false)), ['clear'])
-  assert.deepEqual(actions(footHtml(2, true)), ['clear-cancel', 'clear-confirm'])
-  assert.equal(footHtml(0, false), '')
+  assert.deepEqual(actions(footHtml({ done: 2, clearing: false })), ['clear'])
+  assert.deepEqual(actions(footHtml({ done: 2, clearing: true })), ['clear-cancel', 'clear-confirm'])
+  assert.equal(footHtml({ done: 0, clearing: false }), '')
+})
+
+test('the No project scope offers Delete all next to Clear done, after a confirm', () => {
+  const foot = footHtml({ done: 1, clearing: false, none: 3, confirmingNone: false })
+  assert.deepEqual(actions(foot), ['clear', 'delete-none'])
+  assert.match(foot, /1 done · 3 in No project/)
+  assert.match(foot, /data-action="delete-none">Delete all<\/button>/)
+  const confirm = footHtml({ done: 1, clearing: false, none: 3, confirmingNone: true })
+  assert.deepEqual(actions(confirm), ['delete-none-cancel', 'delete-none-confirm'])
+  assert.match(confirm, /Delete all 3 to-dos\?/)
+  assert.match(confirm, /class="text-btn danger" type="button" data-action="delete-none-confirm">Delete/)
 })
 
 test('titles and labels are escaped, not injected', () => {
@@ -647,6 +658,8 @@ test('manage projects: a row each with its mark, repo or a dash, open count and 
   const confirm = projectRowsHtml({ ...view, confirming: 'web' })
   assert.match(confirm, /Delete Web\? Its 3 to-dos move to No project\./)
   assert.deepEqual(actions(confirm).slice(-2), ['project-delete-cancel', 'project-delete'])
+  const connected = projectRowsHtml({ ...view, projects: [docs, { ...web, folder: 'agent/todos' }], confirming: 'web' })
+  assert.match(connected, /Delete Web\? Its 3 to-dos stay in agent\/todos and come back if you connect it again\./)
   assert.match(projectRowsHtml({ ...view, confirming: 'docs' }), /Delete Docs\?<\/span>/)
 
   assert.match(newProjectHtml(null), /data-action="project-new">.*New project<\/button>/)

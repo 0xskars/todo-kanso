@@ -575,14 +575,35 @@ export function menuHtml(
   return `<div class="menu${className ? ` ${className}` : ''}" data-menu="${n}"><button class="menu-button" type="button" data-action="menu" data-value="${n}" aria-haspopup="listbox" aria-expanded="${open}"${aria}${tip}><span class="menu-button-label">${labelHtml}</span>${CHEVRON_ICON}</button>${open ? menuListHtml(name, items, current, active, empty) : ''}</div>`
 }
 
-export function footHtml(done: number, confirming: boolean): string {
-  if (done === 0) return ''
-  const noun = done === 1 ? 'to-do' : 'to-dos'
-  if (confirming) {
-    return `<span class="confirm-text">Delete ${done} done ${noun}?</span>
+export type FootView = {
+  done: number
+  clearing: boolean
+  /** To-dos in the No project scope, where Delete all shows. */
+  none?: number
+  confirmingNone?: boolean
+}
+
+export function footHtml(v: FootView): string {
+  const none = v.none ?? 0
+  if (v.clearing && v.done > 0) {
+    return `<span class="confirm-text">Delete ${v.done} done ${v.done === 1 ? 'to-do' : 'to-dos'}?</span>
 <span class="confirm-actions"><button class="text-btn" type="button" data-action="clear-cancel">Cancel</button><button class="text-btn danger" type="button" data-action="clear-confirm">Delete</button></span>`
   }
-  return `<span class="muted">${done} done</span><button class="text-btn" type="button" data-action="clear">Clear done</button>`
+  if (v.confirmingNone && none > 0) {
+    return `<span class="confirm-text">Delete all ${none} ${none === 1 ? 'to-do' : 'to-dos'}?</span>
+<span class="confirm-actions"><button class="text-btn" type="button" data-action="delete-none-cancel">Cancel</button><button class="text-btn danger" type="button" data-action="delete-none-confirm">Delete</button></span>`
+  }
+  const counts: string[] = []
+  const actions: string[] = []
+  if (v.done > 0) {
+    counts.push(`${v.done} done`)
+    actions.push(`<button class="text-btn" type="button" data-action="clear">Clear done</button>`)
+  }
+  if (none > 0) {
+    counts.push(`${none} in No project`)
+    actions.push(`<button class="text-btn" type="button" data-action="delete-none">Delete all</button>`)
+  }
+  return counts.length ? `<span class="muted">${counts.join(' · ')}</span><span class="foot-actions">${actions.join('')}</span>` : ''
 }
 
 /** app.ts fills in the editable parts. */
@@ -1200,7 +1221,12 @@ export function projectRowsHtml(v: ProjectsView): string {
       const key = p.name.toLowerCase()
       const mark = projectMark(p.name, { [key]: p.color })
       if (v.confirming === key) {
-        const moves = p.total ? ` Its ${p.total} to-do${p.total === 1 ? '' : 's'} move${p.total === 1 ? 's' : ''} to No project.` : ''
+        const plural = p.total === 1 ? '' : 's'
+        const moves = !p.total
+          ? ''
+          : isConnected(p)
+            ? ` Its ${p.total} to-do${plural} stay${plural ? '' : 's'} in ${esc(p.folder)} and come back if you connect it again.`
+            : ` Its ${p.total} to-do${plural} move${plural ? '' : 's'} to No project.`
         return `<div class="proj-row is-confirm">${mark}<span class="confirm-text">Delete ${esc(p.name)}?${moves}</span><span class="confirm-actions"><button class="text-btn" type="button" data-action="project-delete-cancel">Cancel</button><button class="text-btn danger" type="button" data-action="project-delete" data-tag="${esc(p.name)}">Delete</button></span></div>`
       }
       const name =

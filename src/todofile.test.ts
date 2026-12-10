@@ -620,6 +620,28 @@ test('a protected list item stays with its record while its line does not read, 
   assert.deepEqual(gone.synced, {})
 })
 
+test('a file read without a record finds its to-do by id, then by address, and moves it into the project', () => {
+  const dir = '/repo/web/todos'
+  const text = '---\nref: WEB-1\ntitle: Fix login\nstatus: ready\n---\n'
+  const loose = todo({ id: 'a1', project: null })
+  const first = mergeFiles([loose], [{ path: `${dir}/fix-login.md`, project: 'web', text }], [dir], {}, T0, () => 'new')
+  assert.deepEqual([first.summary.added, first.todos.length], [0, 1])
+  assert.deepEqual([first.todos[0].id, first.todos[0].project], ['a1', 'web'])
+  // Read again with its record: still one.
+  const again = mergeFiles(first.todos, [{ path: `${dir}/fix-login.md`, project: 'web', text }], [dir], first.synced, T0 + 10, () => 'newer')
+  assert.deepEqual([again.summary.added, again.todos.length], [0, 1])
+
+  // By id alone, without an address in the file.
+  const byId = mergeFiles([loose], [{ path: `${dir}/a1.md`, project: 'web', text: '---\nid: a1\ntitle: Fix login\n---\n' }], [dir], {}, T0, () => 'new')
+  assert.deepEqual([byId.summary.added, byId.todos.map((t) => [t.id, t.project])], [0, [['a1', 'web']]])
+
+  // A to-do in another project does not give its address away.
+  const other = todo({ id: 'b2', project: 'api' })
+  const unmatched = mergeFiles([other], [{ path: `${dir}/fix-login.md`, project: 'web', text }], [dir], {}, T0, () => 'new')
+  assert.equal(unmatched.summary.added, 1)
+  assert.deepEqual(unmatched.todos.map((t) => [t.id, t.project]), [['b2', 'api'], ['new', 'web']])
+})
+
 test('conflicts read back with the edit that was not written; malformed ones are dropped', () => {
   const mine = { ...fileFields(todo({ id: 'a1', title: 'Mine', status: 'done', doneAt: T0 + 5 })), parent: 'WEB-9', extra: 'owner: sam' }
   const read = parseConflicts({

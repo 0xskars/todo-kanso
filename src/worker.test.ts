@@ -1,3 +1,4 @@
+import type { JsonValue } from 'orca'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { Todo } from './model'
 import type { Note } from './notes'
@@ -81,6 +82,11 @@ test('projects: add into one, list by project or repo, clear done in one only', 
   await worker.request('todos.update', { id: b.id, status: 'done' })
   assert.deepEqual(await worker.request('todos.clearDone', { ids: [a.id] }), { removed: 1 })
   assert.deepEqual((await titles({})).sort(), ['Atlas task', 'Loose task'])
+
+  // No folder: its to-dos move to No project and keep their addresses.
+  assert.deepEqual(await worker.request('projects.remove', { name: 'Atlas' }), { removed: 1, moved: 1 })
+  const moved = ((await worker.request('todos.list')) as Todo[]).find((t) => t.id === b.id)
+  assert.deepEqual([moved?.project, moved?.ref], [null, b.ref])
 })
 
 test('an AI can pick a pastel colour for a label', async () => {
@@ -99,6 +105,44 @@ test('dragging through todos.move reorders and changes status', async () => {
   const moved = (await worker.request('todos.move', { id: a.id, status: 'doing' })) as Todo
   assert.equal(moved.status, 'doing')
   await assert.rejects(worker.request('todos.move', { id: a.id, status: 'later' }))
+})
+
+test('todos.removeAll with scope none deletes only to-dos without a project and keeps their sub-issues', async () => {
+  worker = await mountWorker(workerModule, { host: mockHost() })
+  const parent = (await worker.request('todos.add', { text: 'Loose parent' })) as Todo
+  const loose = (await worker.request('todos.add', { text: 'Loose task' })) as Todo
+  const child = (await worker.request('todos.add', { text: 'Web child', project: 'web', parent: parent.id })) as Todo
+  const kept = (await worker.request('todos.add', { text: 'Kept task', project: 'web' })) as Todo
+  assert.equal(child.parentId, parent.id)
+  for (const input of [{}, { scope: 'all' }, { scope: 'project:web' }]) {
+    await assert.rejects(worker.request('todos.removeAll', input), (e: unknown) => e instanceof Error && 'code' in e && e.code === 'invalid_params')
+  }
+  assert.deepEqual(await worker.request('todos.removeAll', { scope: 'none' }), { removed: 2 })
+  const left = (await worker.request('todos.list')) as Todo[]
+  assert.deepEqual(left.map((t) => [t.id, t.project, t.parentId]).sort(), [[child.id, 'web', null], [kept.id, 'web', null]].sort())
+  assert.ok(!left.some((t) => t.id === parent.id || t.id === loose.id))
+  assert.deepEqual(worker.refusals, [])
+})
+
+test('a list past one key is saved in parts and loads back whole', async () => {
+  const stored = Array.from({ length: 40 }, (_, i) => ({
+    id: `t${i}`,
+    ref: `WEB-${i + 1}`,
+    title: `Task ${i}`,
+    status: 'ready',
+    description: 'x'.repeat(10_000)
+  }))
+  worker = await mountWorker(workerModule, { host: mockHost({ storage: { todos: stored } }) })
+  assert.equal(((await worker.request('todos.list')) as Todo[]).length, 40)
+  await worker.request('todos.update', { id: 't0', status: 'doing' })
+  const data = worker.host.data().storage
+  const index = data.todos
+  assert.ok(typeof index === 'object' && index !== null && !Array.isArray(index) && 'chunked' in index)
+  assert.ok(Object.keys(data).filter((key) => key.startsWith('todos.')).length > 1, 'the list spans several keys')
+  await worker.deactivate()
+  worker = await mountWorker(workerModule, { host: mockHost({ storage: data as Record<string, JsonValue> }) })
+  const back = (await worker.request('todos.list')) as Todo[]
+  assert.deepEqual([back.length, back.find((t) => t.id === 't0')?.status], [40, 'doing'])
 })
 
 test('the status bar item follows every change', async () => {

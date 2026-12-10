@@ -640,15 +640,20 @@ export function mergeFiles(
     const rec = synced[file.path]
     const project = canonicalProject(next, file.project)
     const lower = project.toLowerCase()
+    // Read without a record, a file is matched by id (above) or else by address among the to-dos without a project or in this one.
     const addressed =
-      list && !rec && parsed.ref
-        ? next.find((t) => t.ref === parsed.ref && t.project?.toLowerCase() === lower && !seenIds.has(t.id) && !recorded.has(t.id))
+      !rec && parsed.ref
+        ? next.find(
+            (t) => t.ref === parsed.ref && (!t.project || t.project.toLowerCase() === lower) && !seenIds.has(t.id) && !recorded.has(t.id)
+          )
         : undefined
     const id = parsed.id || rec?.id || addressed?.id || newId()
     seenIds.add(id)
     const hash = fileHash(viewAt(file.path, parsed))
     const record = withExtra({ id, hash, project: lower }, parsed.extra)
     const local = next.find((t) => t.id === id)
+    // A matched to-do moves into the project, even when the file holds it unchanged.
+    if (!rec && local && local.project !== project) next = next.map((t) => (t.id === id ? { ...t, project } : t))
     const parentRef = parsed.parent ?? null
     if (!local) {
       parents.push({ id, file: file.path, ref: parentRef })

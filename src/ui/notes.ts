@@ -1,6 +1,6 @@
 // The Notes pane under the panel's to-dos: reads storage, writes through the worker's notes.* requests.
 import { toggleChecklistItem } from '../model'
-import { clampSplit, isMarkdownFile, NOTES_KEY, NOTES_SETTING, NOTES_UI_KEY, parseNotes, parseNotesUi, type Note, type NotesUi } from '../notes'
+import { clampSplit, isMarkdownFile, NOTES_KEY, NOTES_SETTING, NOTES_UI_KEY, parseNotesUi, readNotes, type Note, type NotesUi } from '../notes'
 import { back, canBack, canForward, currentId, forward, LIST, previous, prune, push, startHistory, type History } from './history'
 import { copyText } from './clipboard'
 import { esc } from './html'
@@ -189,7 +189,7 @@ export function startNotes(): NotesNav {
   const closeNote = (): void => navigate(previous(history)?.kind === 'list' ? back(history) : push(history, LIST), 'back')
 
   async function load(): Promise<void> {
-    notes = parseNotes(await orca.storage.get(NOTES_KEY))
+    notes = await readNotes(orca.storage)
     history = prune(history, exists)
     render()
   }

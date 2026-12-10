@@ -51,7 +51,7 @@ Statuses are `backlog`, `ready`, `doing`, `review`, `done`.
 - **Rename**: its to-dos follow, keep their addresses, and new ones keep its prefix (`WEB-12` stays `WEB-12`). A project filed in the repo named like it stays linked to that repo.
 - **Colour** and **Repository**: the repository is an Orca workspace's repo (`project` in `workspaces.list`). Focusing on that repo shows the project's to-dos.
 - **Folder**: **In Kanso** (the to-dos live only in Orca), a folder in the repo, or **Other folder…**. See [Connect folder](#connect-folder).
-- **Delete**: its to-dos move to No project and keep their addresses; no to-do is deleted.
+- **Delete**: a connected project's to-dos are deleted from Kanso and its files stay in the folder, so connecting again reads them back; a project without a folder moves its to-dos to No project. **Delete all** in the No project list clears the leftovers.
 
 `+name` in quick add and the details' Project field create a project when it is new.
 
