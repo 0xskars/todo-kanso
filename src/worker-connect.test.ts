@@ -140,10 +140,37 @@ test('disconnect and delete keep the files; reconnecting matches by id', async (
   const back = (await worker.request('projects.connect', { name: 'web' })) as Connected
   assert.deepEqual([back.read.added, back.written, (await todos()).length], [0, 0, 1])
 
-  assert.deepEqual(await worker.request('projects.remove', { name: 'web' }), { removed: 1, moved: 1 })
+  // Connected: the to-do leaves Kanso, the file stays.
+  assert.deepEqual(await worker.request('projects.remove', { name: 'web' }), { removed: 1, moved: 0 })
   await pastDebounce()
   assert.deepEqual(await readdir(folder), ['WEB-1.md'])
+  assert.deepEqual(await todos(), [])
   assert.deepEqual([worker.host.data().storage.files, statusOf(worker)], [{}, {}])
+  assert.deepEqual(worker.refusals, [])
+})
+
+test('connecting matches files without records by id, then by address, and reading the folder again adds no duplicates', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const folder = `${dir}/web/agent/todos`
+  await mkdir(folder, { recursive: true })
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
+  const byId = (await worker.request('todos.add', { text: 'By id +web' })) as Todo
+  const byAddress = (await worker.request('todos.add', { text: 'By address +web' })) as Todo
+  const listed = (await worker.request('todos.add', { text: 'From the list +web' })) as Todo
+  assert.deepEqual([byId.ref, byAddress.ref, listed.ref], ['WEB-1', 'WEB-2', 'WEB-3'])
+  await writeFile(`${folder}/by-id.md`, `---\nid: ${byId.id}\nref: WEB-1\ntitle: By id\nstatus: ready\n---\n`)
+  await writeFile(`${folder}/by-address.md`, '---\nref: WEB-2\ntitle: By address\nstatus: ready\n---\n')
+  await writeFile(`${folder}/todo-list.md`, '---\nkanso: list\n---\n\n## Ready\n- [ ] WEB-3 From the list\n')
+
+  const first = (await worker.request('projects.connect', { name: 'web', folder: 'agent/todos' })) as Connected
+  assert.deepEqual([first.read.added, first.written, (await todos()).length], [0, 0, 3])
+  assert.deepEqual((await todos()).map((t) => [t.id, t.project]).sort(), [[byAddress.id, 'web'], [byId.id, 'web'], [listed.id, 'web']].sort())
+
+  // Its records are gone after a disconnect: the files are matched again, not imported a second time.
+  await worker.request('projects.disconnect', { name: 'web' })
+  const again = (await worker.request('projects.connect', { name: 'web', folder: 'agent/todos' })) as Connected
+  assert.deepEqual([again.read.added, again.read.updated, again.written, (await todos()).length], [0, 0, 0, 3])
+  assert.deepEqual((await readdir(folder)).sort(), ['by-address.md', 'by-id.md', 'todo-list.md'])
   assert.deepEqual(worker.refusals, [])
 })
 

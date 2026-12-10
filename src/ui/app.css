@@ -1058,11 +1058,29 @@ html.dark[data-appearance='auto'] [data-color] {
   font-size: 12px;
 }
 
+.foot .muted {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.foot-actions {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
 .confirm-text {
   color: var(--text-2);
 }
 
 .confirm-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.foot-actions {
   display: flex;
   gap: 2px;
 }

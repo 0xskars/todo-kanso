@@ -15,6 +15,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Auto-reload**: Todo Kanso reads a connected folder's changed, new and deleted files within a few seconds, once a file stops changing. Refresh still reads at once.
 - **Problems bar** at the top of the list: list-file lines Todo Kanso cannot read, and warnings for lines read maybe not as meant, with the file, line and **Open**. A to-do whose line cannot be read stays as it was. Request: `files.open`.
 - **Conflicts**: when a file changed outside while you edited its to-do, the details say so, with **Use mine** and **Keep file**. Request: `todos.resolveConflict`.
+- **Delete all** for the No project scope clears every to-do without a project in one step, after a confirm. Request: `todos.removeAll` with `scope`: `none`.
+- To-dos and notes are stored in parts, so a list past 256 KB is kept; the index is written last and an interrupted save leaves the previous data.
 - **Notes and dates in list files**: a `Notes:` line under an item's description starts its notes; `done:YYYY-MM-DD` is written when an item is done, and `created:` is kept.
 - The list can follow the workspace open in Orca: **Follow workspace** in the scope menu.
 
@@ -26,6 +28,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Fixed
 
 - A Todo Kanso edit skipped because its file changed outside is no longer lost silently; it shows as a conflict.
+- Connecting a folder again matches its files to existing to-dos by `id`, then by address, so no duplicate to-dos are made; a matched to-do moves into the project.
+- Deleting a connected project deletes its to-dos from Kanso instead of leaving them in No project; its files stay and come back if it is connected again.
 
 ## [0.4.2] - 2026-12-08
 

@@ -83,9 +83,17 @@ test('counts, repos, rename and delete', () => {
   assert.deepEqual([...projectRepos(projects)], [['web', 'acme/web']])
   assert.deepEqual(renameTodos(list, 'WEB', 'Site').map((t) => t.project), ['Site', 'Site', 'API'])
   const removed = removeProject(list, projects, projects[1])
-  assert.equal(removed.moved, 1)
+  assert.deepEqual([removed.moved, removed.deleted], [1, 0])
   assert.deepEqual(removed.todos.map((t) => [t.project, t.ref]), [['Web', ''], ['web', ''], [null, 'API-1']])
   assert.deepEqual(removed.projects.map((p) => p.name), ['Web', 'Docs'])
+
+  // Connected: its to-dos leave Kanso; a sub-issue outside keeps existing without a parent.
+  const web = project('Web', { repo: 'acme/web', folder: 'agent/todos' })
+  const withChild = [...list, todo({ id: 'd', project: 'WEB', parentId: 'a' })]
+  const gone = removeProject(withChild, [web], web)
+  assert.deepEqual([gone.moved, gone.deleted], [0, 3])
+  assert.deepEqual(gone.todos.map((t) => [t.id, t.project, t.parentId]), [['c', 'API', null]])
+  assert.deepEqual(gone.projects, [])
 })
 
 test('connected folders: cleaned or refused with a reason, read only with a repo, one project per folder', () => {

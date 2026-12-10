@@ -37,7 +37,7 @@ import {
   type TagColor,
   type Todo
 } from './model'
-import { makeNote, NOTE_MAX, NOTES_KEY, parseNotes, updateNote, type Note } from './notes'
+import { makeNote, NOTE_MAX, NOTES_KEY, readNotes, updateNote, type Note } from './notes'
 import { CONFIG_FILE, decideOffers, declaredFolder, DEFAULT_FOLDER_KEY, DISMISSED_KEY, parseDefaultFolder, parseDismissed, type RepoFolder } from './offers'
 import { findByRef, parseRefState, REFS_KEY, renamePrefix, retirePrefix, withRefs, type RefState } from './refs'
 import {
@@ -103,6 +103,7 @@ import {
   type SyncRecord
 } from './todofile'
 import { kebabName, parseTodoTxt } from './todotxt'
+import { readChunked, writeChunked } from './store'
 
 export const STATUS_ITEM = 'open-count'
 const PASTE_CHUNK = 4000
@@ -189,7 +190,7 @@ export async function deactivate(): Promise<void> {
 
 export default function activate(orca: OrcaWorkerApi): void {
   let queue: Promise<unknown> = Promise.resolve()
-  const load = async (): Promise<Todo[]> => parseTodos(await orca.storage.get(STORAGE_KEY))
+  const load = async (): Promise<Todo[]> => parseTodos(await readChunked(orca.storage, STORAGE_KEY))
   const loadProjects = async (): Promise<Project[]> => parseProjects(await orca.storage.get(PROJECTS_KEY))
   const loadRefs = async (): Promise<RefState> => parseRefState(await orca.storage.get(REFS_KEY))
 
@@ -204,7 +205,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const synced = syncProjects(todos, projects ?? (await loadProjects()))
     if (projects || synced.added) await orca.storage.set(PROJECTS_KEY, synced.projects)
     const refs = withRefs(synced.todos, await loadRefs())
-    await orca.storage.set(STORAGE_KEY, refs.todos)
+    await writeChunked(orca.storage, STORAGE_KEY, refs.todos)
     if (refs.changed) await orca.storage.set(REFS_KEY, refs.state)
     scheduleFiles()
     return refs.todos
@@ -391,7 +392,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  // Its to-dos move to No project and keep their refs; its prefix is not given again; its folder's files stay.
+  // A connected project's to-dos are deleted from Kanso (their files stay); else they move to No project. Its prefix is not given again.
   orca.panels.handle('projects.remove', (input) =>
     serial(async () => {
       const projects = await loadProjects()
@@ -607,6 +608,19 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (!todos.some((t) => t.id === id)) throw invalid(`no to-do with id ${id}`)
       const kept = todos.filter((t) => t.id !== id).map((t) => (t.parentId === id ? { ...t, parentId: null } : t))
       return { todos: kept, result: { removed: 1 } }
+    })
+  })
+
+  // `none`: deletes every to-do without a project; sub-issues of a deleted one keep theirs as plain to-dos.
+  orca.panels.handle('todos.removeAll', (input) => {
+    const { scope } = fields(input)
+    if (scope !== 'none') throw invalid(`scope must be 'none'`)
+    return change((todos) => {
+      const gone = new Set(todos.filter((t) => !t.project).map((t) => t.id))
+      const kept = todos
+        .filter((t) => !gone.has(t.id))
+        .map((t) => (t.parentId && gone.has(t.parentId) ? { ...t, parentId: null } : t))
+      return { todos: kept, result: { removed: gone.size } }
     })
   })
 
@@ -1806,11 +1820,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     if ((await loadProjects()).some(isConnected)) startPoll()
   }).catch((error: unknown) => orca.log(`Could not look at the connected folders: ${message(error)}`))
 
-  const loadNotes = async (): Promise<Note[]> => parseNotes(await orca.storage.get(NOTES_KEY))
+  const loadNotes = (): Promise<Note[]> => readNotes(orca.storage)
   const changeNotes = <T>(fn: (notes: Note[]) => { notes: Note[]; result: T }): Promise<T> =>
     serial(async () => {
       const { notes, result } = fn(await loadNotes())
-      await orca.storage.set(NOTES_KEY, notes)
+      await writeChunked(orca.storage, NOTES_KEY, notes)
       return result
     })
   const noteId = (input: unknown): string => {

@@ -56,6 +56,7 @@ import {
   type ProjectInfo
 } from '../projects'
 import { CONFLICTS_KEY, FOLDER_STATUS_KEY, parseConflicts, parseFolderStatuses, TODO_DIR, type Conflict, type FolderStatuses, type RefreshSummary } from '../todofile'
+import { readChunked } from '../store'
 import { copyText } from './clipboard'
 import { AGENT_BRIEF, guideHtml } from './guide'
 import { continueList, lineEndOffset } from './markdown'
@@ -311,6 +312,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** Back/forward through the list and details views. */
   let history: History = startHistory()
   let confirmingClear = false
+  let confirmingDeleteAll = false
   let paletteTag: string | null = null
   let editing: TextField | null = null
   let caretLine: number | null = null
@@ -507,7 +509,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       const focused = scope.startsWith('project:') ? projects.find((p) => `project:${p.name}`.toLowerCase() === scope.toLowerCase()) : undefined
       const offer = focused && !isConnected(focused) ? focused.name : null
       paint(list, offersBarHtml(offers, offersBusy) + problemsBarHtml(scopedProblems(scope), problemsShown) + listHtml(inScope, ui.filter, query, priority, colors, showProject, leaving, marks, ui.subs === 'parent', todos, offer))
-      const footer = asBoard ? '' : footHtml(inScope.filter((t) => t.status === 'done').length, confirmingClear)
+      const footer = asBoard ? '' : footHtml({ done: inScope.filter((t) => t.status === 'done').length, clearing: confirmingClear, none: scope === 'none' ? inScope.length : 0, confirmingNone: confirmingDeleteAll })
       paint(foot, footer)
       foot.hidden = footer === ''
     }
@@ -1449,7 +1451,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** The to-dos, the project records, their folder status and skipped edits, which change together. */
   async function loadTodos(): Promise<void> {
     const [stored, records, status, skipped] = await Promise.all([
-      orca.storage.get(STORAGE_KEY),
+      readChunked(orca.storage, STORAGE_KEY),
       orca.storage.get(PROJECTS_KEY),
       orca.storage.get(FOLDER_STATUS_KEY),
       orca.storage.get(CONFLICTS_KEY)
@@ -1495,6 +1497,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       paletteTag = null
       editing = null
       confirmingClear = false
+      confirmingDeleteAll = false
       repoMenu = false
       if (to !== 'connect') connectPage = null
       else if (!connectPage) connectPage = freshConnect(null)
@@ -1667,6 +1670,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       }
     } else if (name === 'scope' && (value === FOLLOW_WORKSPACE ? !ui.follow : ui.follow || value !== ui.scope)) {
       confirmingClear = false
+      confirmingDeleteAll = false
       // A new focus starts unfiltered.
       priority = 'any'
       saveUi(pickScope(value))
@@ -1843,6 +1847,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         saveUi({ filter: parseUi({ filter: value }).filter })
         break
       case 'clear':
+        confirmingDeleteAll = false
         confirmingClear = true
         render()
         break
@@ -1857,6 +1862,25 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         todos = todos.filter((t) => !ids.includes(t.id))
         render()
         run(orca.plugin.request('todos.clearDone', { ids }))
+        break
+      }
+      case 'delete-none':
+        confirmingClear = false
+        confirmingDeleteAll = true
+        render()
+        break
+      case 'delete-none-cancel':
+        confirmingDeleteAll = false
+        render()
+        break
+      case 'delete-none-confirm': {
+        const gone = new Set(todos.filter((t) => !t.project).map((t) => t.id))
+        confirmingDeleteAll = false
+        todos = todos
+          .filter((t) => !gone.has(t.id))
+          .map((t) => (t.parentId && gone.has(t.parentId) ? { ...t, parentId: null } : t))
+        render()
+        run(orca.plugin.request('todos.removeAll', { scope: 'none' }))
         break
       }
       case 'search':
@@ -2510,6 +2534,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         if (scopeNow() !== before) {
           priority = 'any'
           confirmingClear = false
+          confirmingDeleteAll = false
         }
         render()
       })
