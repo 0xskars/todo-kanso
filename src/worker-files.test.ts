@@ -241,7 +241,7 @@ test('a file edited outside is read before its to-do is written: its edits stay 
     mainAgent: { state: 'done', stateStartedAt: 1, outcome: 'success' }
   })
   await until(
-    async () => ((await worker.request('todos.list')) as Todo[]).find((t) => t.id === a.id)?.description === 'Check the callback URL on Safari.\n\n- [x] Reproduce the bug',
+    async () => ((await worker!.request('todos.list')) as Todo[]).find((t) => t.id === a.id)?.description === 'Check the callback URL on Safari.\n\n- [x] Reproduce the bug',
     'the outside description is read'
   )
   // The agent event's write lands within the debounce: the file must keep every outside edit.
@@ -288,7 +288,7 @@ test('an outside edit and a Kanso edit of another field are both kept; the same 
   await worker.request('todos.update', { id: a.id, title: 'Fix the login' })
   await until(() => a.id in conflicts(), 'the conflict is recorded')
   assert.deepEqual([conflicts()[a.id].file, conflicts()[a.id].fields, conflicts()[a.id].mine.title], [file, ['title'], 'Fix the login'])
-  await until(async () => ((await worker.request('todos.get', { id: a.id })) as Todo).title === 'Fix login on Safari 17', 'the file wins')
+  await until(async () => ((await worker!.request('todos.get', { id: a.id })) as Todo).title === 'Fix login on Safari 17', 'the file wins')
   assert.match(await readFile(file, 'utf8'), /^title: Fix login on Safari 17$/m, 'the same field on both sides keeps the file')
 })
 
@@ -305,7 +305,7 @@ test('a file renamed outside is not recreated by a write; its to-do follows the 
   await worker.request('todos.update', { id: a.id, priority: 'low' })
   await wait(700)
   assert.equal(await readFile(file, 'utf8').catch(() => null), null, 'the old name is not recreated')
-  await until(async () => ((await worker.request('todos.get', { id: a.id })) as { file?: string }).file === renamed, 'the to-do follows the new name')
+  await until(async () => ((await worker!.request('todos.get', { id: a.id })) as { file?: string }).file === renamed, 'the to-do follows the new name')
   assert.deepEqual(await readdir(todos), ['renamed.md'])
   assert.match(await readFile(renamed, 'utf8'), /^title: Fix login$/m)
 })
