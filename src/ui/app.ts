@@ -58,7 +58,7 @@ import {
 } from '../projects'
 import { parseRefState, REFS_KEY, type RefState } from '../refs'
 import { CONFLICTS_KEY, FOLDER_STATUS_KEY, parseConflicts, parseFolderStatuses, TODO_DIR, type Conflict, type FolderStatuses, type RefreshSummary } from '../todofile'
-import { readChunked } from '../store'
+import { coalesceReload, readChunked } from '../store'
 import { copyText } from './clipboard'
 import { AGENT_BRIEF, guideHtml } from './guide'
 import { continueList, lineEndOffset } from './markdown'
@@ -993,7 +993,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         pending--
         if (pending === 0 && staleWhilePending) {
           staleWhilePending = false
-          void loadTodos()
+          reloadTodos()
         }
       })
   }
@@ -1145,7 +1145,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (connectPage) connectPage = { ...connectPage, busy: null, result: { read, written: typeof reply.written === 'number' ? reply.written : 0 } }
     problemsOpen = read.errors.length ? p.name.toLowerCase() : null
     showError(null)
-    void loadTodos()
+    reloadTodos()
   }
 
   function connectFailed(message: string): void {
@@ -1399,7 +1399,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         pending--
         if (pending === 0 && staleWhilePending) {
           staleWhilePending = false
-          void loadTodos()
+          reloadTodos()
         }
       })
   }
@@ -1523,6 +1523,9 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     todoFile = null
     render()
   }
+
+  /** One reload at a time: a save's burst of storage changes queues just one more, and none rejects uncaught. */
+  const reloadTodos = coalesceReload(loadTodos)
 
   async function loadColors(): Promise<void> {
     colors = parseTagColors(await orca.storage.get(TAG_COLORS_KEY))
@@ -2581,9 +2584,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   // External changes wait for our in-flight writes (see `run`), so nothing flips back.
   orca.storage.onDidChange(({ key }) => {
+    // Only the to-dos' index key; a part's write or delete is not watched.
     if (key === STORAGE_KEY || key === PROJECTS_KEY || key === FOLDER_STATUS_KEY || key === CONFLICTS_KEY || key === REFS_KEY) {
       if (pending > 0) staleWhilePending = true
-      else void loadTodos()
+      else reloadTodos()
     }
     // A project connected elsewhere is no longer offered.
     if (key === PROJECTS_KEY) loadOffers()
