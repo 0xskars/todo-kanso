@@ -38,8 +38,8 @@ import {
   type Todo
 } from './model'
 import { makeNote, NOTE_MAX, NOTES_KEY, parseNotes, updateNote, type Note } from './notes'
-import { CONFIG_FILE, decideOffers, declaredFolder, DEFAULT_FOLDER_KEY, DISMISSED_KEY, parseDefaultFolder, parseDismissed, type RepoFolder } from './offers'
-import { findByRef, parseRefState, REFS_KEY, renamePrefix, retirePrefix, withRefs, type RefState } from './refs'
+import { CONFIG_FILE, decideOffers, DEFAULT_FOLDER_KEY, DISMISSED_KEY, parseConfig, parseDefaultFolder, parseDismissed, type RepoFolder } from './offers'
+import { findByRef, parseRefState, REFS_KEY, renamePrefix, retirePrefix, setPrefix, withRefs, type RefState } from './refs'
 import {
   checkProjectName,
   cleanFolder,
@@ -350,6 +350,44 @@ export default function activate(orca: OrcaWorkerApi): void {
     return cleaned
   }
 
+  /** Writes `prefix` into the repo's `.kanso/config.json`, keeping other keys and their order; creates the file. */
+  const writeConfigPrefix = async (root: string, prefix: string): Promise<void> => {
+    const path = `${root.replace(/[\\/]+$/, '')}/${CONFIG_FILE}`
+    const text = await readText(path)
+    let value: unknown = {}
+    if (text !== null) {
+      try {
+        value = JSON.parse(text)
+      } catch {
+        throw invalid(`${CONFIG_FILE} is not valid JSON`)
+      }
+    }
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      throw invalid(`${CONFIG_FILE} must be an object, such as { "prefix": "TASK" }`)
+    }
+    await writeAtomic(path, `${JSON.stringify({ ...(value as Record<string, unknown>), prefix }, null, 2)}\n`)
+  }
+
+  // Sets the prefix new to-dos get; the old one stays the project's, so its to-dos keep their addresses. A connected
+  // project writes the prefix into its repo's config.
+  orca.panels.handle('projects.setPrefix', (input) =>
+    serial(async () => {
+      const projects = await loadProjects()
+      const project = projectIn(projects, input)
+      const { prefix } = fields(input)
+      if (typeof prefix !== 'string') throw invalid('prefix must be 2 to 6 uppercase letters or digits, starting with a letter')
+      const state = setPrefix(await loadRefs(), project.name, prefix)
+      if ('error' in state) throw invalid(state.error)
+      const value = state.prefixes[project.name.toLowerCase()]
+      if (isConnected(project)) {
+        const { root } = placeIn(project, project.repo, project.folder, await checkouts())
+        await writeConfigPrefix(root, value)
+      }
+      await orca.storage.set(REFS_KEY, state)
+      return { name: project.name, prefix: value, next: state.next[value] ?? 1 }
+    })
+  )
+
   // A rename moves its to-dos and keeps their refs and the prefix; `repo: null` unlinks (and disconnects); a new repo reconnects the same folder there.
   orca.panels.handle('projects.update', (input) => {
     const { rename } = fields(input)
@@ -472,13 +510,16 @@ export default function activate(orca: OrcaWorkerApi): void {
       const place = resolveFolders([{ name: repo, color: 'gray', repo, folder: TODO_DIR, createdAt: 0 }], list).get(repo.toLowerCase())
       if (!place) continue
       const root = place.root.replace(/[\\/]+$/, '')
-      const declared = declaredFolder(await readText(`${root}/${CONFIG_FILE}`).catch(() => null), fallback)
-      if (!declared) continue
-      const exists = await listMarkdown(`${root}/${declared.folder}`).then(
+      const text = await readText(`${root}/${CONFIG_FILE}`).catch(() => null)
+      const declared = text === null ? { todos: null } : parseConfig(text)
+      if ('error' in declared) continue
+      const folder = declared.todos ?? fallback
+      if (!folder) continue
+      const exists = await listMarkdown(`${root}/${folder}`).then(
         (names) => names !== null,
         () => false
       )
-      found.push({ repo, ...declared, exists })
+      found.push({ repo, folder, source: declared.todos ? 'config' : 'default', exists, ...('project' in declared && declared.project ? { project: declared.project } : {}) })
     }
     return found
   }
@@ -1251,8 +1292,26 @@ export default function activate(orca: OrcaWorkerApi): void {
     const errors: RefreshSummary['errors'] = []
     /** Problems of files that are not read as lists, and of lists' lines; `file` absolute until the status takes them. */
     const problems: Problems = []
+    /** The repo config's problems, already relative to the repo. */
+    const configProblems = new Map<string, Problems>()
+    let refs = await loadRefs()
+    let refsChanged = false
     for (const [key, folder] of map) {
       if (only !== undefined && key !== only) continue
+      const root = folder.root.replace(/[\\/]+$/, '')
+      const text = await readText(`${root}/${CONFIG_FILE}`).catch(() => null)
+      if (text !== null) {
+        const config = parseConfig(text)
+        if ('error' in config) configProblems.set(key, [{ file: CONFIG_FILE, error: config.error, level: 'error' }])
+        else if (config.prefix) {
+          const applied = setPrefix(refs, folder.name, config.prefix)
+          if ('error' in applied) configProblems.set(key, [{ file: CONFIG_FILE, error: applied.error, level: 'error' }])
+          else if (applied !== refs) {
+            refs = applied
+            refsChanged = true
+          }
+        }
+      }
       try {
         const names = await listFolder(folder.dir)
         // A missing folder is skipped, never read as every file deleted.
@@ -1291,6 +1350,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         errors.push({ file: folder.dir, error: message(error) })
       }
     }
+    if (refsChanged) await orca.storage.set(REFS_KEY, refs)
     const files = (): { path: string; project: string; text: string }[] => [
       ...plain,
       ...[...lists].flatMap(([file, list]) => list.items.map((item) => ({ path: listPath(file, item.key), project: list.project, text: listItemFile(item) })))
@@ -1334,6 +1394,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (!dirs.includes(folder.dir)) continue
       byProject.set(key, problems.filter((p) => inDir(p.file, folder.dir)).map((p) => ({ ...p, file: baseName(p.file) })))
     }
+    for (const [key] of map) byProject.set(key, [...(byProject.get(key) ?? []), ...(configProblems.get(key) ?? [])])
     const written = await writeFiles(todos, synced, map, byProject, only)
     return { summary: { ...merged.summary, errors: notRead }, written }
   }

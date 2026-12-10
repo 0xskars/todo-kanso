@@ -16,6 +16,15 @@ test('config: a folder by cleanFolder rules, none when unnamed, and a reason for
   assert.ok('error' in parseConfig('{ "todos": "/abs/todos" }'))
 })
 
+test('config: the prefix and the project an offer creates; a bad one is a reason', () => {
+  assert.deepEqual(parseConfig('{ "prefix": "TASK", "project": " Acme  Web " }'), { todos: null, prefix: 'TASK', project: 'Acme Web' })
+  assert.deepEqual(parseConfig('{ "todos": "plans", "prefix": "TD" }'), { todos: 'plans', prefix: 'TD' })
+  for (const text of ['{ "prefix": "T" }', '{ "prefix": "task" }', '{ "prefix": 3 }', '{ "prefix": "TASK-1" }', '{ "prefix": "TOOLONG" }']) {
+    assert.ok('error' in parseConfig(text), text)
+  }
+  for (const text of ['{ "project": "  " }', '{ "project": 3 }']) assert.ok('error' in parseConfig(text), text)
+})
+
 test('declared folder: the config wins, the default fills in for a repo without one, a broken config declares nothing', () => {
   assert.deepEqual(declaredFolder('{ "todos": "plans" }', 'agent/todos'), { folder: 'plans', source: 'config' })
   assert.deepEqual(declaredFolder(null, 'agent/todos'), { folder: 'agent/todos', source: 'default' })
@@ -51,4 +60,9 @@ test('an offer names the linked project, else an unlinked one named like the rep
   assert.equal(offerProject([], 'acme-web'), 'acme-web')
   assert.equal(offerProject([project('web', 'other')], 'web'), 'web 2')
   assert.equal(offerProject([project('web', 'other'), project('web 2')], 'web'), 'web 3')
+  assert.equal(offerProject([], 'web', 'Site'), 'Site', 'the config names the project')
+  assert.equal(offerProject([project('Site')], 'web', 'Site'), 'Site', 'an unlinked project of that name is connected')
+  assert.equal(offerProject([project('Site', 'other')], 'web', 'Site'), 'Site 2', 'a name linked elsewhere is numbered')
+  const offers = decideOffers([{ ...repo('web', 'todos'), project: 'Site' }], [project('Site', 'other')], [])
+  assert.equal(offers[0].project, 'Site 2')
 })

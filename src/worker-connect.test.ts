@@ -418,3 +418,59 @@ test('todos.openFile opens the file in its checkout and refuses a to-do without 
   await assert.rejects(worker.request('todos.openFile', { id: local.id }), invalid)
   assert.equal(worker.host.callsOf('editor.open').length, 1)
 })
+
+test('addresses read from a connected folder are kept as written, and an edit leaves the file’s ref', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const folder = `${dir}/prefix-test/todos`
+  await mkdir(folder, { recursive: true })
+  await writeFile(`${folder}/task-one.md`, '---\nref: TASK-1\ntitle: One\n---\n')
+  const listText = '---\nkanso: list\n---\n\n## Ready\n- [ ] TASK-2 Two\n'
+  await writeFile(`${folder}/list.md`, listText)
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('prefix-test') } }) })
+  await worker.request('projects.add', { name: 'Prefix Test' })
+  await worker.request('projects.connect', { name: 'Prefix Test', repo: 'prefix-test', folder: 'todos' })
+
+  const refs = Object.fromEntries((await todos()).map((t) => [t.title, t.ref]))
+  assert.deepEqual(refs, { One: 'TASK-1', Two: 'TASK-2' })
+  const one = (await todos()).find((t) => t.title === 'One')!
+  await worker.request('todos.update', { id: one.id, status: 'doing' })
+  const edited = await settledText(`${folder}/task-one.md`, /\nstatus: doing\n/)
+  assert.match(edited, /\nref: TASK-1\n/)
+  assert.match(edited, /\nstatus: doing\n/)
+  assert.equal(await readFile(`${folder}/list.md`, 'utf8'), listText)
+})
+
+test('a config prefix applies on connect; Settings writes it back keeping the config’s keys and order', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const folder = `${dir}/acme/todos`
+  await mkdir(folder, { recursive: true })
+  await writeFile(`${folder}/one.md`, '---\ntitle: One\n---\n')
+  await mkdir(`${dir}/acme/.kanso`, { recursive: true })
+  const config = `${dir}/acme/.kanso/config.json`
+  await writeFile(config, '{\n  "todos": "todos",\n  "other": true,\n  "prefix": "TASK"\n}\n')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('acme') } }) })
+  await worker.request('projects.add', { name: 'Acme' })
+  await worker.request('projects.connect', { name: 'Acme', folder: 'todos' })
+
+  assert.equal((await todos())[0].ref, 'TASK-1')
+  const saved = (await worker.request('projects.setPrefix', { name: 'Acme', prefix: 'TD' })) as { name: string; prefix: string; next: number }
+  assert.deepEqual(saved, { name: 'Acme', prefix: 'TD', next: 1 })
+  assert.equal(await readFile(config, 'utf8'), '{\n  "todos": "todos",\n  "other": true,\n  "prefix": "TD"\n}\n')
+  assert.equal(((await worker.request('todos.add', { text: 'New +Acme' })) as Todo).ref, 'TD-1')
+  assert.deepEqual(worker.refusals, [])
+})
+
+test('a config prefix used by another project is a folder problem, not a renumbering', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  await mkdir(`${dir}/acme/todos`, { recursive: true })
+  await mkdir(`${dir}/acme/.kanso`, { recursive: true })
+  await writeFile(`${dir}/acme/.kanso/config.json`, '{ "todos": "todos", "prefix": "TASK" }')
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('acme') } }) })
+  await worker.request('projects.add', { name: 'Acme' })
+  await worker.request('projects.add', { name: 'Other' })
+  await worker.request('projects.setPrefix', { name: 'Other', prefix: 'TASK' })
+  const connected = (await worker.request('projects.connect', { name: 'Acme', folder: 'todos' })) as Connected
+  const problem = connected.project.sync?.problems.find((p) => p.file === '.kanso/config.json')
+  assert.equal(problem?.level, 'error')
+  assert.match(problem?.error ?? '', /used by other/)
+})

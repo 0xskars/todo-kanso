@@ -3436,6 +3436,64 @@ html.dark[data-appearance='auto'] .segmented::before {
   white-space: normal;
 }
 
+/* A project's prefix: new to-dos only. */
+.proj-prefix {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  margin: -2px 6px 2px 28px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.proj-prefix-name {
+  flex: 0 0 auto;
+}
+
+.proj-prefix-input {
+  flex: 0 1 88px;
+  min-width: 48px;
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius);
+  outline: none;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.proj-prefix-input:focus-visible {
+  box-shadow:
+    0 0 0 1px var(--border-strong),
+    0 0 0 3px var(--ring);
+}
+
+.proj-prefix-next {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proj-prefix-hint,
+.proj-prefix-error {
+  margin: 0 6px 6px 28px;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proj-prefix-error {
+  color: var(--danger);
+}
+
 /* Open, the line still truncates while the Send menu floats over the rows below. */
 .proj-status.is-open .proj-problems {
   display: block;
