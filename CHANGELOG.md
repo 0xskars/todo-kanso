@@ -2,6 +2,12 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- A new to-do file, or one made by **Move to its own file**, no longer takes the name of a file that differs only in case (`web-3.md` for `WEB-3.md`): on Windows and macOS that wrote over the other file. It gets `WEB-3-2.md` instead.
+
 ## [0.5.0] - 2026-12-11
 
 ### Added
