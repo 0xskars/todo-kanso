@@ -31,6 +31,7 @@ import type { FolderSuggestion } from '../folders'
 import { CONFIG_FILE } from '../offers'
 import { folderOwner, isConnected, projectColors, type Project, type ProjectInfo } from '../projects'
 import { TODO_DIR, type FileTodo, type FolderStatus, type RefreshSummary } from '../todofile'
+import type { CheckFailure, UpdateCheck } from '../version'
 import { linkIcon, linkChip } from './links'
 import { esc, renderMarkdown } from './markdown'
 
@@ -746,7 +747,61 @@ export function pageNavHtml(mode: 'panel' | 'board', from: 'Settings' | 'Project
 
 /** Where sub-issues show in the list: their own status group, or under their parent. */
 export type SubsMode = 'status' | 'parent'
-export type SettingsView = { notes: boolean; projects: number; subs?: SubsMode; appearance?: 'light' | 'auto'; folder?: string | null }
+export type SettingsView = { notes: boolean; projects: number; subs?: SubsMode; appearance?: 'light' | 'auto'; folder?: string | null; version?: VersionView }
+
+/** The Version row: the shipped version (null until read) and the check the person last asked for, if any. */
+export type VersionView = { version: string | null; check: UpdateCheck | 'checking' | null }
+
+const FAILURES: Record<CheckFailure, string> = {
+  offline: 'Couldn’t reach GitHub. Check your connection.',
+  timeout: 'GitHub took too long to answer.',
+  'rate-limited': 'GitHub’s hourly limit for this network is used up',
+  'not-found': 'GitHub has no release of Todo Kanso yet.',
+  malformed: 'GitHub’s answer was not a release Todo Kanso can read.',
+  unstable: 'GitHub’s latest release is not a stable version.',
+  http: 'GitHub couldn’t answer just now.',
+  unavailable: 'The check couldn’t run.'
+}
+
+/** What the Version row says: the version, then the last check's outcome. */
+export function versionStatus(v: VersionView, timeOf: (at: number) => string): string {
+  const check = v.check
+  const current = (check && check !== 'checking' && check.current) || v.version
+  const shown = current ? `v${current}` : ''
+  const join = (text: string): string => (shown ? `${shown} · ${text}` : text)
+  if (check === null) return shown
+  if (check === 'checking') return join('Checking GitHub…')
+  if (check.state !== 'failed') {
+    if (check.state === 'current') return join('Up to date')
+    return join(check.state === 'newer' ? `v${check.latest} is out` : `Ahead of the latest release, v${check.latest}`)
+  }
+  if (check.reason === 'rate-limited') return join(`${FAILURES['rate-limited']}; try again ${check.retryAt ? `after ${timeOf(check.retryAt)}` : 'later'}.`)
+  return join(FAILURES[check.reason])
+}
+
+const clock = (at: number): string => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+/** The last Settings row: the version and Check for updates; a newer release adds Get update and Release notes. */
+export function versionHtml(v: VersionView, timeOf: (at: number) => string = clock): string {
+  const check = v.check
+  const checking = check === 'checking'
+  const failed = check !== null && check !== 'checking' && check.state === 'failed'
+  const label = checking ? 'Checking…' : check === null ? 'Check for updates' : failed ? 'Try again' : 'Check again'
+  // aria-disabled, not disabled, so the button keeps keyboard focus while the check runs.
+  const button = `<button class="version-check" type="button" data-action="check-update" aria-describedby="s-version-status"${checking ? ' aria-disabled="true" aria-busy="true"' : ''}>${label}</button>`
+  const newer = check !== null && check !== 'checking' && check.state === 'newer'
+  const offer = newer
+    ? `
+  <div class="update-offer">
+    <span class="update-actions"><button class="start-btn" type="button" data-action="get-update" title="Opens Todo Kanso in Orca’s plugin directory">Get update</button><button class="link-btn" type="button" data-action="release-notes" title="Opens the release on GitHub">Release notes</button></span>
+    <span class="update-note">Update it in Orca under Settings › Plugins. Orca’s directory can list a release up to an hour after GitHub; a copy loaded from a folder or Git updates from its source.</span>
+  </div>`
+    : ''
+  return `<div class="setting setting-version">
+    <span class="setting-text"><span class="setting-name" id="s-version-name">Version</span><span class="setting-hint${failed ? ' is-error' : ''}" id="s-version-status" role="status" aria-live="polite">${esc(versionStatus(v, timeOf))}</span></span>
+    ${button}${offer}
+  </div>`
+}
 
 /** One row per setting: its name, a one-line hint and its control. */
 export function settingsHtml(s: SettingsView, nav: string): string {
@@ -792,6 +847,7 @@ export function settingsHtml(s: SettingsView, nav: string): string {
     <span class="setting-text"><span class="setting-name">Guide</span><span class="setting-hint">How it works, and instructions for your agent.</span></span>
     <span class="setting-value">${NEXT_ICON}</span>
   </button>
+  ${versionHtml(s.version ?? { version: null, check: null })}
 </div>`
 }
 

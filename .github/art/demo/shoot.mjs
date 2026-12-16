@@ -114,6 +114,24 @@ const SCENES = {
       await tab.fit('[data-menu="connect-folder"] .menu-list')
     }
   },
+  // Check for updates on synthetic answers (host.ts); uv-checking's never comes.
+  'uv-idle': { page: 'panel', notesUi: { collapsed: true }, steps: openVersion },
+  'uv-checking': { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => checkUpdates(tab, false) },
+  'uv-current': { page: 'panel', update: 'current', notesUi: { collapsed: true }, steps: checkUpdates },
+  'uv-newer': { page: 'panel', update: 'newer', notesUi: { collapsed: true }, steps: checkUpdates },
+  'uv-ahead': { page: 'panel', update: 'ahead', notesUi: { collapsed: true }, steps: checkUpdates },
+  'uv-offline': { page: 'panel', update: 'offline', notesUi: { collapsed: true }, steps: checkUpdates },
+  'uv-rate-limited': { page: 'panel', update: 'rate-limited', notesUi: { collapsed: true }, steps: checkUpdates },
+  'uv-newer-300': { page: 'panel', update: 'newer', size: [300, 800], notesUi: { collapsed: true }, steps: checkUpdates },
+  'uv-newer-320': { page: 'panel', update: 'newer', size: [320, 800], notesUi: { collapsed: true }, steps: checkUpdates },
+  'uv-checking-300': { page: 'panel', size: [300, 800], notesUi: { collapsed: true }, steps: (tab) => checkUpdates(tab, false) },
+  'uv-offline-300': { page: 'panel', update: 'offline', size: [300, 800], notesUi: { collapsed: true }, steps: checkUpdates },
+  'uv-rate-limited-320': { page: 'panel', update: 'rate-limited', size: [320, 800], notesUi: { collapsed: true }, steps: checkUpdates },
+  'uv-ahead-300': { page: 'panel', update: 'ahead', size: [300, 800], notesUi: { collapsed: true }, steps: checkUpdates },
+  'uv-keyboard': { page: 'panel', update: 'newer', notesUi: { collapsed: true }, steps: keyboardUpdate },
+  'uv-keyboard-300': { page: 'panel', update: 'newer', size: [300, 800], notesUi: { collapsed: true }, steps: keyboardUpdate },
+  'uv-board-newer': { page: 'board', update: 'newer', size: [1280, 800], steps: checkUpdates },
+  'uv-board-offline': { page: 'board', update: 'offline', size: [1280, 800], steps: checkUpdates },
   board: { page: 'board', size: [1280, 800] },
   list: { page: 'panel', size: TALL, notesUi: { split: 0.35 } },
   details: {
@@ -304,6 +322,48 @@ async function followingWeb(tab) {
   await tab.waitFor(() => document.querySelector('.scope-name')?.textContent === 'Web')
 }
 
+/** Settings, scrolled to its Version row. */
+async function openVersion(tab) {
+  await tab.click('[data-action="settings"]', '.setting-version')
+  await tab.waitFor(() => document.querySelector('#s-version-status')?.textContent.startsWith('v'))
+  await tab.fit('.setting-version')
+}
+
+/** Check for updates, clicked twice while it runs; one request goes out. `settle` waits for the answer. */
+async function checkUpdates(tab, settle = true) {
+  await openVersion(tab)
+  await tab.click('[data-action="check-update"]', '[data-action="check-update"][aria-busy="true"]')
+  await tab.click('[data-action="check-update"]')
+  if (settle) await tab.waitFor(() => !document.querySelector('[data-action="check-update"][aria-busy]'))
+  await tab.fit('.setting-version')
+  const checks = await tab.call(() => globalThis.demo.checks)
+  if (checks !== 1) throw new Error(`${checks} update checks for two clicks`)
+}
+
+/** Keyboard only: Tab to Check for updates, Enter, then Tab to Get update and Enter; focus stays put while it checks. */
+async function keyboardUpdate(tab) {
+  await openVersion(tab)
+  await tab.call(() => document.querySelector('.setting-link[data-action="guide"]').focus())
+  await tab.key('Tab')
+  await tab.waitFor(() => document.activeElement?.dataset.action === 'check-update')
+  await tab.key('Enter')
+  await tab.waitFor(() => document.querySelector('[data-action="check-update"][aria-busy]') && document.activeElement?.dataset.action === 'check-update')
+  await tab.waitFor(() => document.querySelector('[data-action="get-update"]'))
+  if ((await tab.call(() => document.activeElement?.dataset.action)) !== 'check-update') throw new Error('focus left Check for updates')
+  await tab.key('Tab')
+  await tab.waitFor(() => document.activeElement?.dataset.action === 'get-update')
+  await tab.key('Enter')
+  await tab.waitFor(() => globalThis.demo.opened.length === 1)
+  await tab.key('Tab')
+  await tab.waitFor(() => document.activeElement?.dataset.action === 'release-notes')
+  await tab.key('Enter')
+  await tab.waitFor(() => globalThis.demo.opened.length === 2)
+  const opened = await tab.call(() => globalThis.demo.opened)
+  if (opened[0] !== 'https://orca.dev/plugins/0xskars/todo-kanso') throw new Error(`Get update opened ${opened[0]}`)
+  if (opened[1] !== 'https://github.com/0xskars/todo-kanso/releases/latest') throw new Error(`Release notes opened ${opened[1]}`)
+  await tab.fit('.setting-version')
+}
+
 /** The Guide from the header's ? button. */
 async function openGuide(tab) {
   await tab.click('[data-action="guide"]', '.guide')
@@ -406,6 +466,13 @@ async function openChrome() {
     },
     /** Types into the focused field. */
     type: (text) => send('Input.insertText', { text }),
+    /** Presses a key (Tab, Enter) in the focused element, as a keyboard does. */
+    async key(name) {
+      const keys = { Tab: { code: 'Tab', windowsVirtualKeyCode: 9 }, Enter: { code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' } }
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: name, ...keys[name] })
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, ...keys[name], text: undefined })
+      await sleep(100)
+    },
     /** Scrolls the nearest scrolling ancestor, else the page, so `selector` starts at its top. */
     top: (selector) =>
       call((s) => {
@@ -462,7 +529,7 @@ async function captures(bundles, out, only = []) {
     for (const [name, scene] of Object.entries(SCENES)) {
       if (only.length && !only.includes(name)) continue
       for (const theme of THEMES) {
-        const seed = encodeURIComponent(JSON.stringify({ theme, ui: scene.ui, notesUi: scene.notesUi, offers: scene.offers, live: scene.live }))
+        const seed = encodeURIComponent(JSON.stringify({ theme, ui: scene.ui, notesUi: scene.notesUi, offers: scene.offers, live: scene.live, update: scene.update }))
         await tab.open(`${pages[scene.page]}#${seed}`, scene.size ?? PANEL, scene.scale)
         if (!scene.ready) await tab.waitFor(() => document.querySelector('[data-action="open"]'))
         else await tab.waitFor((s) => document.querySelector(s), scene.ready)

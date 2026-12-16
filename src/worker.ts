@@ -58,11 +58,12 @@ import {
   type Project,
   type ProjectInfo
 } from './projects'
-import { readdir } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { ensureFile, fileStamp, isMainCheckout, listMarkdown, readText, removeFile, scanTree, writeAtomic } from './filesync'
 import { rankFolders } from './folders'
 import { isListFile, itemHash, listItemFile, listPath, parseList, patchList, splitListPath, type ListChange, type ListItem, type ListTodo } from './listfile'
 import { convertBrief, setupBrief } from './convert'
+import { checkLatest, manifestVersion, type UpdateCheck } from './version'
 import {
   applyMine,
   CONFLICTS_KEY,
@@ -2123,6 +2124,30 @@ export default function activate(orca: OrcaWorkerApi): void {
       await orca.storage.set(GUIDE_SEEN_KEY, true)
       return { show }
     })
+  )
+
+  // The version is the shipped orca-plugin.json's, read once; a failed read is tried again next time.
+  let shipped: Promise<string> | null = null
+  const version = (): Promise<string> =>
+    (shipped ??= readFile(new URL('../orca-plugin.json', import.meta.url), 'utf8').then((text) => {
+      const found = manifestVersion(text)
+      if (!found) throw new Error('orca-plugin.json has no valid version')
+      return found
+    })).catch((error: unknown) => {
+      shipped = null
+      orca.log(`Could not read the version: ${error instanceof Error ? error.message : 'failed'}`)
+      throw Object.assign(new Error('Could not read this version of Todo Kanso.'), { code: 'unavailable' })
+    })
+  handle('version.get', async () => ({ version: await version() }))
+
+  // Only when the person asks: one GET of GitHub's latest release; clicks while it runs share it.
+  let checking: Promise<UpdateCheck> | null = null
+  handle('version.check', () =>
+    (checking ??= version()
+      .then((current) => checkLatest(current, { fetch: (url, init) => fetch(url, init) }))
+      .finally(() => {
+        checking = null
+      }))
   )
 
   const refreshStatus = (): void => {

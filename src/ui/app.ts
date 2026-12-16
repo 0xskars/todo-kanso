@@ -59,6 +59,7 @@ import {
 import { parseRefState, REFS_KEY, type RefState } from '../refs'
 import { CONFLICTS_KEY, FOLDER_STATUS_KEY, parseConflicts, parseFolderStatuses, TODO_DIR, type Conflict, type FolderStatuses, type RefreshSummary } from '../todofile'
 import { coalesceReload, readChunked } from '../store'
+import { CATALOG_URL, parseUpdateCheck, RELEASES_URL, type UpdateCheck } from '../version'
 import { copyText } from './clipboard'
 import { AGENT_BRIEF, guideHtml } from './guide'
 import { continueList, lineEndOffset } from './markdown'
@@ -141,6 +142,7 @@ import {
   type RunningAgent,
   type SendNote,
   type Ui,
+  type VersionView,
   type WorkspaceOption
 } from './view'
 import { back, canBack, canForward, current, currentId, forward, LIST, previous, prune, push, startHistory, type Entry, type History, type Page } from './history'
@@ -391,6 +393,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   let offerLoads = 0
   /** `folders.default`, shown on the Settings page. */
   let defaultFolder: string | null = null
+  /** The Version row: this build's version, and the update check the person last asked for. */
+  let version: VersionView = { version: null, check: null }
   /** The lower-case project showing its files to convert. */
   let problemsOpen: string | null = null
   let convertSending = false
@@ -548,7 +552,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
           ? guideHtml(nav, copied?.what === 'brief' ? copied.result : null)
           : kind === 'connect'
             ? connectHtml(nav)
-            : settingsHtml({ notes: notesEnabled, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder }, nav)
+            : settingsHtml({ notes: notesEnabled, projects: projects.length, subs: ui.subs, appearance: ui.appearance, folder: defaultFolder, version }, nav)
       if (fresh) {
         detailsView.innerHTML = html
         // A long page starts at its top, wherever the view before was scrolled.
@@ -933,6 +937,35 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     offers = []
     render()
     run(Promise.all(repos.map((repo) => orca.plugin.request('folders.dismissOffer', { repo }))), loadOffers)
+  }
+
+  async function loadVersion(): Promise<void> {
+    const shipped = fieldsOf(await orca.plugin.request('version.get').catch(() => null)).version
+    version = { ...version, version: typeof shipped === 'string' ? shipped : null }
+    render()
+  }
+
+  /** Check for updates: one check at a time; the worker shares it with the other view's. */
+  function checkUpdate(): void {
+    if (version.check === 'checking') return
+    version = { ...version, check: 'checking' }
+    render()
+    orca.plugin
+      .request('version.check', {}, { timeoutMs: 20_000 })
+      .then(
+        (answer) => parseUpdateCheck(answer, version.version),
+        (): UpdateCheck => ({ state: 'failed', current: version.version ?? '', reason: 'unavailable' })
+      )
+      .then((check) => {
+        version = { version: check.current || version.version, check }
+        render()
+      })
+  }
+
+  /** Opens one of the fixed update pages; without a browser bridge it names the page instead. */
+  async function openUpdatePage(url: string): Promise<void> {
+    const result = await orca.shell?.openExternal(url).catch(() => null)
+    if (!result?.opened && result?.reason !== 'cancelled') showError(`Open ${url} in a browser.`)
   }
 
   async function loadDefaultFolder(): Promise<void> {
@@ -2078,6 +2111,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       case 'set-notes':
         setSetting(NOTES_SETTING, !notesEnabled)
         break
+      case 'check-update':
+        checkUpdate()
+        break
+      case 'get-update':
+        void openUpdatePage(CATALOG_URL)
+        break
+      case 'release-notes':
+        void openUpdatePage(RELEASES_URL)
+        break
       case 'project-reconnect':
         openPage('connect', target.dataset.tag)
         break
@@ -2672,6 +2714,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     await loadTodos()
     loadOffers()
     void loadDefaultFolder()
+    void loadVersion()
     // A fresh install opens the Guide once; the worker decides and keeps the flag.
     if (mode === 'panel' && fieldsOf(await orca.plugin.request('guide.firstRun').catch(() => null)).show === true) openPage('guide')
   }
