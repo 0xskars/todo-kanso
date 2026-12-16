@@ -98,7 +98,8 @@ test("Kanso's own write does not make it read the file again; an outside one doe
 
   await writeFile(file, (await readFile(file, 'utf8')).replace('Water the plants', 'Water the ferns'))
   await until(async () => (await byRef('GEN-10'))?.title === 'Water the ferns', 'an outside edit is read')
-  assert.ok(status().at > at)
+  // The folder status is written after the to-dos, so wait for it rather than racing it.
+  await until(() => status().at > at, 'the read updates the folder status')
 })
 
 test('a malformed line with an address keeps its to-do and reports an error with its line and address until fixed', async () => {
