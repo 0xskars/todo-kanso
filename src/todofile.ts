@@ -518,7 +518,7 @@ export type FileWrite = { path: string; todo: Todo & { parent: string | null }; 
  * Files to write (changed since last written) and to delete. A to-do keeps its recorded file in its
  * project's folder; a new one gets an item in the folder's list file (`lists`, by folder) when it has one,
  * else `<REF>.md`, or `<REF>-2.md` and so on when `taken` (paths present in the folders) or another record
- * holds that name. A kept file is written only once its to-do changed in Kanso. Deleted: files of to-dos
+ * holds that name in any case. A kept file is written only once its to-do changed in Kanso. Deleted: files of to-dos
  * gone or moved to another project, only in connected folders; a project not connected for now keeps its
  * files. A list item's `text` is empty: the worker patches it into its list.
  */
@@ -531,6 +531,8 @@ export function planWrites(
 ): { write: FileWrite[]; remove: string[] } {
   const desired = new Map<string, Todo & { parent: string | null }>()
   const claimed = new Set(Object.keys(synced))
+  // Any case: on Windows and macOS `web-3.md` and `WEB-3.md` are one file.
+  const used = new Set([...taken, ...claimed].map((p) => p.toLowerCase()))
   for (const t of todos) {
     const folder = t.project && t.ref ? folders.get(t.project.toLowerCase()) : undefined
     if (!folder) continue
@@ -542,10 +544,11 @@ export function planWrites(
       const base = todoPath(folder.dir, t.ref).slice(0, -3)
       for (let n = 1; !path; n++) {
         const candidate = n === 1 ? `${base}.md` : `${base}-${n}.md`
-        if (!taken.has(candidate) && !claimed.has(candidate) && !desired.has(candidate)) path = candidate
+        if (!used.has(candidate.toLowerCase())) path = candidate
       }
     }
     desired.set(path, fileView(todos, t))
+    used.add(path.toLowerCase())
   }
   const extraOf = (path: string, id: string): string | undefined =>
     synced[path]?.id === id ? synced[path].extra : Object.values(synced).find((r) => r.id === id && r.extra)?.extra

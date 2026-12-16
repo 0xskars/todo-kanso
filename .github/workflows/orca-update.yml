@@ -36,18 +36,20 @@ jobs:
           current="$(jq -r .version .github/orca.json)"
           release="$(gh api repos/stablyai/orca/releases/latest)"
           version="$(jq -r '.tag_name | ltrimstr("v")' <<<"$release")"
-          sha256="$(jq -r --arg n "orca-ide_${version}_amd64.deb" '.assets[] | select(.name == $n) | .digest | ltrimstr("sha256:")' <<<"$release")"
+          digest() { jq -r --arg n "$1" '.assets[] | select(.name == $n) | .digest | ltrimstr("sha256:")' <<<"$release"; }
+          sha256="$(digest "orca-ide_${version}_amd64.deb")"
+          windows="$(digest orca-windows-setup.exe)"
           echo "current=$current" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if [ "$version" = "$current" ]; then
             echo "Orca $current is still the latest"
             exit 0
           fi
-          if [ -z "$sha256" ]; then
-            echo "::error::Orca $version has no checksum for its Linux package"
+          if [ -z "$sha256" ] || [ -z "$windows" ]; then
+            echo "::error::Orca $version has no checksum for its Linux package or its Windows installer"
             exit 1
           fi
-          jq --arg v "$version" --arg s "$sha256" '.version = $v | .sha256 = $s' .github/orca.json > orca.json.new
+          jq --arg v "$version" --arg s "$sha256" --arg w "$windows" '.version = $v | .sha256 = $s | .windowsSha256 = $w' .github/orca.json > orca.json.new
           mv orca.json.new .github/orca.json
           echo "changed=true" >> "$GITHUB_OUTPUT"
 

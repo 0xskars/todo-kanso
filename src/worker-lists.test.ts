@@ -155,6 +155,15 @@ test('Move to its own file takes the item out of its list into <REF>.md with the
   assert.deepEqual(worker!.refusals, [])
 })
 
+test('Move to its own file never takes a name that differs from a present file only in case', async () => {
+  const { folder } = await connected({ 'todo-list.md': LIST, 'gen-2.md': '---\ntitle: Keep this note\n---\n' })
+  const ship = await byRef('GEN-2')
+  assert.deepEqual(await worker!.request('todos.moveToFile', { id: ship.id }), { file: `${folder}/GEN-2-2.md` })
+  assert.match(await readFile(`${folder}/gen-2.md`, 'utf8'), /Keep this note/)
+  assert.equal((parseTodoFile(await readFile(`${folder}/GEN-2-2.md`, 'utf8')) as FileTodo).title, 'Ship dark mode')
+  assert.deepEqual(worker!.refusals, [])
+})
+
 test('Use as list opts a file reported as holding tasks in, and reads its items', async () => {
   const tasks = '# Tasks\n\n## Doing\n- [ ] Migrate the database #infra\n\n## Later\n- [ ] Dark mode\n'
   const { folder, project } = await connected({ 'TODO.md': tasks })

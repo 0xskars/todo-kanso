@@ -98,7 +98,8 @@ test("Kanso's own write does not make it read the file again; an outside one doe
 
   await writeFile(file, (await readFile(file, 'utf8')).replace('Water the plants', 'Water the ferns'))
   await until(async () => (await byRef('GEN-10'))?.title === 'Water the ferns', 'an outside edit is read')
-  assert.ok(status().at > at)
+  // The folder status is written after the to-dos, so wait for it rather than racing it.
+  await until(() => status().at > at, 'the read updates the folder status')
 })
 
 test('a malformed line with an address keeps its to-do and reports an error with its line and address until fixed', async () => {
@@ -176,6 +177,79 @@ test('a warning on a line Kanso just addressed names its new address', async () 
     status().problems.map((p) => [p.file, p.level, p.line, p.ref]),
     [['todo-list.md', 'warning', 13, 'GEN-11']]
   )
+})
+
+/** A clock the test moves: `advance` runs the timers due on the way, letting each look finish. */
+function fakeClock(): workerModule.PollClock & { advance(ms: number): Promise<void> } {
+  let now = 0
+  let ids = 0
+  const timers = new Map<number, { at: number; fn: () => void }>()
+  return {
+    now: () => now,
+    setTimeout: (fn, ms) => (timers.set(++ids, { at: now + ms, fn }), ids),
+    clearTimeout: (id) => void timers.delete(id),
+    async advance(ms) {
+      const end = now + ms
+      for (;;) {
+        const [id, timer] = [...timers].sort((a, b) => a[1].at - b[1].at)[0] ?? []
+        if (!timer || timer.at > end) break
+        timers.delete(id!)
+        now = timer.at
+        timer.fn()
+        await wait(0)
+      }
+      now = end
+    }
+  }
+}
+
+/** A pacer on a fake clock whose look records its time and runs `seen` (a change it finds). */
+function paced(seen: (at: number) => void = () => {}) {
+  const clock = fakeClock()
+  const looks: number[] = []
+  const pacer = workerModule.pollPacer(
+    async () => {
+      looks.push(clock.now())
+      seen(clock.now())
+      return Infinity
+    },
+    () => assert.fail('no look fails'),
+    clock
+  )
+  pacer.start()
+  return { clock, looks, pacer, gaps: () => looks.slice(1).map((at, i) => at - looks[i]) }
+}
+
+test('folders are looked at every 2 s, every 5 s after a minute without a change or request', async () => {
+  const { clock, looks, gaps } = paced()
+  await clock.advance(80_000)
+  assert.equal(looks[0], 2000)
+  assert.deepEqual(new Set(gaps().slice(0, 29)), new Set([2000]))
+  assert.equal(looks[29], 60_000)
+  assert.deepEqual(looks.slice(30), [65_000, 70_000, 75_000, 80_000])
+})
+
+test('a change seen while idle brings the looks back to every 2 s at once', async () => {
+  const { clock, looks, pacer } = paced((at) => at === 70_000 && pacer.wake())
+  await clock.advance(80_000)
+  assert.deepEqual(looks.filter((at) => at > 60_000), [65_000, 70_000, 72_000, 74_000, 76_000, 78_000, 80_000])
+})
+
+test('a request while idle moves the next look to 2 s away; one just before a look does not delay it', async () => {
+  const { clock, looks, pacer } = paced()
+  await clock.advance(66_000)
+  pacer.wake()
+  await clock.advance(4000)
+  assert.deepEqual(looks.filter((at) => at > 60_000), [65_000, 68_000, 70_000])
+
+  await clock.advance(70_000)
+  const last = looks.at(-1)!
+  assert.equal(last - looks.at(-2)!, 5000, 'idle again after a minute')
+  pacer.wake()
+  await clock.advance(1000)
+  assert.equal(looks.at(-1), last + 5000, 'the look due in 1 s keeps its time')
+  await clock.advance(2000)
+  assert.equal(looks.at(-1), last + 7000)
 })
 
 test('files.open opens a connected folder file in the editor', async () => {
