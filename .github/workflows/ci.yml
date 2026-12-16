@@ -38,3 +38,32 @@ jobs:
 
       - name: Check
         run: .github/scripts/check.sh
+
+  # File sync differs on Windows (paths, renames, file times); the types are checked once, in Check.
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Cache the Orca package
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/orca-cache
+          key: orca-windows-${{ hashFiles('.github/orca.json') }}
+
+      - name: Install the Orca CLI
+        run: .github/scripts/setup-orca.sh
+
+      - name: Test
+        run: orca plugin test .

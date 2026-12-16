@@ -216,6 +216,14 @@ test('writes only changed files, keeps recorded names, deletes removed and moved
   assert.deepEqual(two.write.map((w) => w.path), ['/repo/web/todos/WEB-3.md', '/repo/web/todos/WEB-3-2.md'])
 })
 
+test('a new file never takes a name that differs from a present or recorded one only in case', () => {
+  const e = todo({ id: 'e', ref: 'WEB-3' })
+  const f = todo({ id: 'f', ref: 'WEB-4' })
+  const synced = { '/repo/web/todos/web-4.md': { id: 'other', hash: 'x', project: 'web' } }
+  const plan = planWrites([e, f], folders, synced, new Set(['/repo/web/todos/web-3.md']))
+  assert.deepEqual(plan.write.map((w) => w.path), ['/repo/web/todos/WEB-3-2.md', '/repo/web/todos/WEB-4-2.md'])
+})
+
 test('a file is not overwritten when it holds another to-do, changed outside, or is gone', () => {
   const a = todo({ id: 'a', updatedAt: T0 + 10 })
   const rec = { id: 'a', hash: fileHash(todo({ id: 'a' })), project: 'web' }

@@ -1767,10 +1767,11 @@ export default function activate(orca: OrcaWorkerApi): void {
         throw invalid(`${todo.ref} changed in ${baseName(at.file)} since it was read; Refresh first`)
       }
       const dir = at.file.slice(0, at.file.lastIndexOf('/'))
-      const taken = new Set(((await listMarkdown(dir)) ?? []).map((name) => `${dir}/${name}`))
+      // Any case: on Windows and macOS `gen-2.md` and `GEN-2.md` are one file.
+      const taken = new Set([...((await listMarkdown(dir)) ?? []).map((name) => `${dir}/${name}`), ...Object.keys(synced)].map((p) => p.toLowerCase()))
       const base = todoPath(dir, todo.ref).slice(0, -3)
       let file = `${base}.md`
-      for (let n = 2; taken.has(file) || file in synced; n++) file = `${base}-${n}.md`
+      for (let n = 2; taken.has(file.toLowerCase()); n++) file = `${base}-${n}.md`
       const view = fileView(todos, todo)
       await writeOwn(file, serializeTodo({ ...view, extra: rec.extra }))
       const patched = patchList(text, [{ kind: 'remove', key: at.key }])
