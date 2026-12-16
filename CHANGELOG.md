@@ -11,6 +11,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Fixed
 
 - A new to-do file, or one made by **Move to its own file**, no longer takes the name of a file that differs only in case (`web-3.md` for `WEB-3.md`): on Windows and macOS that wrote over the other file. It gets `WEB-3-2.md` instead.
+- The Agent row in a to-do's details fits a narrow panel: Start, Link a past session, Send to session and Copy for agent stack under the pickers, a session's state drops under its agent, and the workspace and session lines show their full text on hover.
 
 ## [0.5.0] - 2026-12-11
 

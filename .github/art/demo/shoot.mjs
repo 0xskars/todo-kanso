@@ -177,6 +177,9 @@ const SCENES = {
     }
   },
   'guide-board': { page: 'board', size: [1280, 800], steps: openGuide },
+  'ag-details': { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => openAgent(tab, 'web-3') },
+  'ag-details-300': { page: 'panel', size: [300, 800], notesUi: { collapsed: true }, steps: (tab) => openAgent(tab, 'web-3') },
+  'ag-details-300-linked': { page: 'panel', size: [300, 800], notesUi: { collapsed: true }, steps: (tab) => openAgent(tab, 'web-7') },
   'sub-list': { page: 'panel', notesUi: { collapsed: true } },
   'sub-list-300': { page: 'panel', size: [300, 800], notesUi: { collapsed: true } },
   'sub-board': { page: 'board', size: [1280, 800], scale: 1 },
@@ -286,6 +289,14 @@ async function openConvert(tab) {
 /** A to-do's details, opened from the list. */
 async function openTodo(tab, id) {
   await tab.click(`#list [data-action="open"][data-id="${id}"] .title-text`, '#d-agent')
+}
+
+/** A to-do's Agent section once its lists have loaded; the pointer rests on its label. */
+async function openAgent(tab, id) {
+  await openTodo(tab, id)
+  await tab.waitFor(() => !document.querySelector('#d-agent')?.textContent.includes('Loading'))
+  await tab.top('#d-agent')
+  await tab.hover('.prop:has(#d-agent) .prop-name')
 }
 
 /** Following the demo's focused workspace, ws-web: its repo acme/web is Web's. */

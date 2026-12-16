@@ -1354,7 +1354,9 @@ export function detailsAgentHtml(todo: Todo, p: AgentPanel, now: number): string
         .map((s) => {
           const key = esc(sessionKey(s))
           const agent = esc(agentName(s.agent))
-          return `<li class="session">${agentDot(s)}<span class="session-text"><span class="session-head"><span class="session-agent">${agent}</span><span class="session-state">${esc(STATE_NAME[stateOf(s)])}</span></span><span class="session-sub">${esc(whereOf(s))} · ${ago(s.at, now)}</span></span><button class="text-btn session-open" type="button" data-action="session-open" data-id="${id}" data-key="${key}">Open</button><button class="label-x" type="button" data-action="session-unlink" data-id="${id}" data-key="${key}" aria-label="Unlink the ${agent} session" title="Unlink">${X_ICON}</button></li>`
+          const state = esc(STATE_NAME[stateOf(s)])
+          const sub = `${esc(whereOf(s))} · ${ago(s.at, now)}`
+          return `<li class="session">${agentDot(s)}<span class="session-text" title="${agent} · ${state} · ${sub}"><span class="session-head"><span class="session-agent">${agent}</span><span class="session-state">${state}</span></span><span class="session-sub">${sub}</span></span><button class="text-btn session-open" type="button" data-action="session-open" data-id="${id}" data-key="${key}">Open</button><button class="label-x" type="button" data-action="session-unlink" data-id="${id}" data-key="${key}" aria-label="Unlink the ${agent} session" title="Unlink">${X_ICON}</button></li>`
         })
         .join('')}</ul>`
     : '<p class="agent-empty">No agent on this yet.</p>'
@@ -1363,7 +1365,9 @@ export function detailsAgentHtml(todo: Todo, p: AgentPanel, now: number): string
   const workspace = p.workspaces?.find((w) => w.id === p.workspaceId)
   const workspaceLabel = workspace ? esc(workspace.name) : p.workspaces === null ? 'Loading…' : 'No workspace'
   const items = workspaceItems(p.workspaces ?? [])
-  const start = `<div class="agent-start">${menuHtml('agent', esc(agentName(p.agent)), agentItems(), p.agent, open('agent'), active('agent'), 'agent-pick', 'Agent')}<span class="agent-in">in</span>${menuHtml('workspace', workspaceLabel, items, p.workspaceId ?? '', open('workspace'), active('workspace'), 'workspace-pick', 'Workspace', p.workspaces === null ? 'Loading…' : 'No workspaces open in Orca')}</div>`
+  const workspaceEmpty = p.workspaces === null ? 'Loading…' : 'No workspaces open in Orca'
+  const workspacePick = menuHtml('workspace', workspaceLabel, items, p.workspaceId ?? '', open('workspace'), active('workspace'), 'workspace-pick', 'Workspace', workspaceEmpty, workspace ? whereOf({ workspace: workspace.name, branch: workspace.branch }) : '')
+  const start = `<div class="agent-start">${menuHtml('agent', esc(agentName(p.agent)), agentItems(), p.agent, open('agent'), active('agent'), 'agent-pick', 'Agent')}<span class="agent-in">in</span>${workspacePick}</div>`
   const startButton = `<button class="start-btn" type="button" data-action="session-start" data-id="${id}"${p.starting || !workspace ? ' disabled' : ''}>${PLAY_ICON}${p.starting ? 'Starting…' : 'Start'}</button>`
   const link = menuHtml(
     'link-session',
