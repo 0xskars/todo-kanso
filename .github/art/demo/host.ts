@@ -1,9 +1,10 @@
 // A stand-in for Orca's frame API with neutral demo data; the page's hash picks the theme and the stored view state.
+import { version as current } from '../../../orca-plugin.json'
 import type { Note, NotesUi } from '../../../src/notes'
 import type { Project } from '../../../src/projects'
 import type { Todo } from '../../../src/model'
 
-type Seed = { theme?: 'light' | 'dark'; ui?: Record<string, unknown>; notesUi?: Partial<NotesUi>; offers?: boolean; live?: boolean }
+type Seed = { theme?: 'light' | 'dark'; ui?: Record<string, unknown>; notesUi?: Partial<NotesUi>; offers?: boolean; live?: boolean; update?: string }
 const seed: Seed = location.hash.length > 1 ? JSON.parse(decodeURIComponent(location.hash.slice(1))) : {}
 document.documentElement.classList.add(seed.theme === 'dark' ? 'dark' : 'light')
 
@@ -150,6 +151,18 @@ let offers = seed.offers === true ? [
   { repo: 'acme/docs', folder: 'agent/todos', project: 'Docs', source: 'config' }
 ] : []
 let defaultFolder: string | null = 'agent/todos'
+// Synthetic answers for Check for updates, by the scene's `update`; without one, the check never answers (Checking…).
+const [major, minor] = current.split('.')
+const UPDATES: Record<string, unknown> = {
+  current: { state: 'current', current, latest: current },
+  newer: { state: 'newer', current, latest: `${major}.${Number(minor) + 1}.0` },
+  ahead: { state: 'ahead', current, latest: '0.5.1' },
+  offline: { state: 'failed', current, reason: 'offline' },
+  'rate-limited': { state: 'failed', current, reason: 'rate-limited', retryAt: new Date(now).setHours(14, 5, 0, 0) }
+}
+/** What the demo did that leaves it: update checks asked, and pages opened. */
+const demo = { checks: 0, opened: [] as string[] }
+Object.assign(globalThis, { demo })
 const replies: Record<string, (input: Record<string, unknown>) => unknown> = {
   'projects.folders': async () => {
     await new Promise((r) => setTimeout(r, 1500))
@@ -186,7 +199,14 @@ const replies: Record<string, (input: Record<string, unknown>) => unknown> = {
   },
   'folders.dismissOffer': ({ repo }) => void (offers = offers.filter((o) => o.repo !== repo)),
   'folders.default': () => ({ folder: defaultFolder }),
-  'folders.setDefault': ({ folder }) => ({ folder: (defaultFolder = typeof folder === 'string' ? folder : null) })
+  'folders.setDefault': ({ folder }) => ({ folder: (defaultFolder = typeof folder === 'string' ? folder : null) }),
+  'version.get': () => ({ version: current }),
+  'version.check': async () => {
+    demo.checks++
+    const answer = seed.update ? UPDATES[seed.update] : undefined
+    await new Promise((r) => (answer ? setTimeout(r, 900) : undefined))
+    return answer
+  }
 }
 
 const quiet = { dispose: () => undefined }
@@ -208,7 +228,7 @@ Object.assign(globalThis, {
       if (event === 'workspace.changed') setTimeout(() => handler({ context: { workspaceId: 'ws-web', branch: 'feat/login', displayName: 'web', terminals: [{ id: 'term-claude' }] } }))
       return quiet
     },
-    shell: { openExternal: async () => undefined },
+    shell: { openExternal: async (url: string) => (demo.opened.push(url), { opened: true }) },
     document: { get: async () => '' }
   }
 })

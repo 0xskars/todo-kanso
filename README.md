@@ -31,6 +31,7 @@
 - **Repo-declared folders**: a committed `.kanso/config.json` names a repo's to-do folder, and Todo Kanso offers to connect it in one click. [Repo-declared folders →](docs/guide.md#repo-declared-folders)
 - **Back and forward**: swipe, Cmd+[ / Cmd+], or the mouse buttons.
 - **Guide**: the **?** in the header explains it in short, with instructions to paste into your agent's AGENTS.md. [Guide →](docs/guide.md)
+- **Version and updates**: Settings shows the installed version; **Check for updates** asks GitHub only when clicked and points to Orca for the update. [Version and updates →](docs/guide.md#version-and-updates)
 
 ## Install
 

@@ -66,8 +66,10 @@ import {
   runningItems,
   settingsHtml,
   tabsHtml,
+  versionHtml,
   type AgentPanel,
-  type RunningAgent
+  type RunningAgent,
+  type VersionView
 } from './view'
 
 const todo = (over: Partial<Todo>): Todo => ({
@@ -617,7 +619,7 @@ test('the header’s ? opens the Guide and its gear Settings, each lit while its
 
 test('settings: one row each with a hint and its control; a page goes back to the list or to Settings', () => {
   const html = settingsHtml({ notes: false, projects: 3 }, pageNavHtml('panel', null))
-  assert.deepEqual(actions(html), ['close', 'set-notes', 'set-subs', 'set-subs', 'set-theme', 'set-theme', 'open-projects', 'guide'])
+  assert.deepEqual(actions(html), ['close', 'set-notes', 'set-subs', 'set-subs', 'set-theme', 'set-theme', 'open-projects', 'guide', 'check-update'])
   assert.match(html, /id="s-theme">Theme<\/span><span class="setting-hint">Light or dark for this panel\.<\/span>/)
   assert.match(html, /aria-checked="true" data-action="set-theme" data-value="auto">Match Orca<.*aria-checked="false" data-action="set-theme" data-value="light">Light</s)
   const light = settingsHtml({ notes: false, projects: 0, appearance: 'light' }, '')
@@ -1154,6 +1156,52 @@ test('settings: the default folder field shows the saved folder, or a placeholde
   assert.match(html, /<input id="s-folder" class="setting-input" value="agent\/todos" placeholder="agent\/todos"/)
   assert.match(settingsHtml({ notes: true, projects: 0, folder: null }, ''), /id="s-folder" class="setting-input" value="" placeholder="agent\/todos"/)
   assert.match(settingsHtml({ notes: true, projects: 0, folder: 'a"b' }, ''), /value="a&quot;b"/, 'escaped')
+})
+
+test('settings: the Version row shows the shipped version and each check’s outcome, offering updates only for a newer release', () => {
+  const at = (check: VersionView['check'], version: string | null = '0.5.1'): string => versionHtml({ version, check }, () => '14:05')
+  const status = (html: string): string => /id="s-version-status" role="status" aria-live="polite">([^<]*)</.exec(html)?.[1] ?? ''
+  const button = (html: string): string => /data-action="check-update"[^>]*>([^<]*)</.exec(html)?.[1] ?? ''
+
+  const idle = at(null)
+  assert.equal(status(idle), 'v0.5.1')
+  assert.equal(button(idle), 'Check for updates')
+  assert.match(idle, /<button class="version-check" type="button" data-action="check-update" aria-describedby="s-version-status">/)
+  assert.equal(status(at(null, null)), '', 'nothing until the version is read')
+  assert.match(settingsHtml({ notes: true, projects: 0, version: { version: '0.5.1', check: null } }, ''), /Version<\/span><span class="setting-hint" id="s-version-status"[^>]*>v0\.5\.1</)
+
+  const checking = at('checking')
+  assert.equal(status(checking), 'v0.5.1 · Checking GitHub…')
+  assert.equal(button(checking), 'Checking…')
+  assert.match(checking, /aria-disabled="true" aria-busy="true"/)
+  assert.ok(!/ disabled[ >]/.test(checking), 'still focusable while checking')
+
+  const current = at({ state: 'current', current: '0.5.1', latest: '0.5.1' })
+  assert.equal(status(current), 'v0.5.1 · Up to date')
+  assert.equal(button(current), 'Check again')
+  assert.ok(!current.includes('get-update'))
+
+  const ahead = at({ state: 'ahead', current: '0.6.0-beta.1', latest: '0.5.1' })
+  assert.equal(status(ahead), 'v0.6.0-beta.1 · Ahead of the latest release, v0.5.1')
+  assert.ok(!ahead.includes('get-update'))
+
+  const newer = at({ state: 'newer', current: '0.5.1', latest: '0.6.0' })
+  assert.equal(status(newer), 'v0.5.1 · v0.6.0 is out')
+  assert.deepEqual(actions(newer), ['check-update', 'get-update', 'release-notes'])
+  assert.match(newer, />Get update<\/button><button class="link-btn" type="button" data-action="release-notes"[^>]*>Release notes</)
+  assert.match(newer, /Settings › Plugins\. Orca’s directory can list a release up to an hour after GitHub; a copy loaded from a folder or Git updates from its source\./)
+
+  const offline = at({ state: 'failed', current: '0.5.1', reason: 'offline' })
+  assert.equal(status(offline), 'v0.5.1 · Couldn’t reach GitHub. Check your connection.')
+  assert.equal(button(offline), 'Try again')
+  assert.match(offline, /class="setting-hint is-error"/)
+  assert.ok(!offline.includes('get-update'))
+  assert.equal(status(at({ state: 'failed', current: '0.5.1', reason: 'rate-limited', retryAt: 1 })), 'v0.5.1 · GitHub’s hourly limit for this network is used up; try again after 14:05.')
+  assert.equal(status(at({ state: 'failed', current: '0.5.1', reason: 'rate-limited' })), 'v0.5.1 · GitHub’s hourly limit for this network is used up; try again later.')
+  assert.equal(status(at({ state: 'failed', current: '0.5.1', reason: 'unstable' })), 'v0.5.1 · GitHub’s latest release is not a stable version.')
+  assert.equal(status(at({ state: 'failed', current: '0.5.1', reason: 'malformed' })), 'v0.5.1 · GitHub’s answer was not a release Todo Kanso can read.')
+  assert.equal(status(at({ state: 'failed', current: '0.5.1', reason: 'timeout' })), 'v0.5.1 · GitHub took too long to answer.')
+  assert.equal(status(at({ state: 'failed', current: '', reason: 'unavailable' })), 'v0.5.1 · The check couldn’t run.', 'keeps the version it read')
 })
 
 test('details: a list item’s File row names its list and address, with Open and Move to its own file', () => {

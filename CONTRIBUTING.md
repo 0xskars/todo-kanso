@@ -45,6 +45,7 @@ A second job, **Windows**, runs the unit tests on Windows against the same Orca 
 | `src/refs.ts` | Addresses such as `WEB-12`. |
 | `src/projects.ts` | Project records: names, colours, linked repos, rename and delete. |
 | `src/notes.ts` | Pure note rules: titles, limits, which files count as markdown. |
+| `src/version.ts` | The shipped version, SemVer order and the one update check (GitHub's latest stable release). |
 | `src/todofile.ts` | File storage, pure side: the `.md` format and what to write, read or delete. |
 | `src/filesync.ts` | File storage, Node side: reads, atomic writes, deletes. |
 | `src/node.d.ts` | Types for the few Node built-ins the worker uses. |
@@ -63,7 +64,8 @@ A second job, **Windows**, runs the unit tests on Windows against the same Orca 
 ## Conventions
 
 - The worker is the only writer of storage; the UI asks it through requests.
-- Keep logic pure and in testable modules (`model`, `refs`, `projects`, `notes`, `todofile`, `view`, `guide`, `history`, `swipe`), with a `*.test.ts` beside each.
+- Keep logic pure and in testable modules (`model`, `refs`, `projects`, `notes`, `todofile`, `version`, `view`, `guide`, `history`, `swipe`), with a `*.test.ts` beside each.
+- The only network request is the update check in `src/version.ts`, run on a click; a new one needs a reason in `SECURITY.md`.
 - No native `<select>` or `<datalist>`; use the existing menus.
 - Comments are one line.
 - Keep the UI minimal: a new control has to earn its place.

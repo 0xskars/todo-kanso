@@ -187,6 +187,19 @@ Change them in Orca's Settings or on Todo Kanso's own Settings page, behind the 
 
 **Default folder** on Todo Kanso's own Settings page: repos with this folder and no `.kanso/config.json` are offered for connecting (see [Repo-declared folders](#repo-declared-folders)).
 
+### Version and updates
+
+The last row of Todo Kanso's Settings, in the sidebar and the large view, shows the installed version, as written in the `orca-plugin.json` it shipped with. **Check for updates** asks GitHub for this repository's latest stable release (pre-releases and drafts never count) and says:
+
+- **Up to date**: this copy is the latest release.
+- **vX.Y.Z is out**: a newer release exists. **Get update** opens Todo Kanso's page in Orca's plugin directory, whose **Open in Orca** leads to the plugin in Orca; Orca updates it under **Settings › Plugins**. **Release notes** opens the release on GitHub.
+- **Ahead of the latest release**: a development or pre-release build, newer than any release.
+- Why it failed (no connection, no answer within 8 seconds, GitHub's hourly limit with the time to try again, an answer that is not a stable release), with **Try again**.
+
+It checks only when you click, never in the background, and sends nothing about you. GitHub has a release before Orca's directory does: the directory can take up to an hour to list it, so Orca may not offer the update yet. A copy loaded from a folder (`orca plugin dev load`) or installed from Git or a local path does not update from the directory; update it where it came from. Todo Kanso never downloads or installs anything itself.
+
+Requests: `version.get` answers `{ version }`; `version.check` answers `{ state, current, latest }` with `state` `current`, `newer` or `ahead`, or `{ state: "failed", current, reason, retryAt? }`.
+
 ## Moving from the Storage setting
 
 The **Storage** setting is gone; each project now has its own folder. If Storage was `files`, every project that wrote to `<repo>/.kanso/todos` is connected to `.kanso/todos` on update, with no file rewritten. If it was `orca`, nothing changes.

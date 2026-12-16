@@ -2,6 +2,12 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.2] - 2026-12-16
+
+### Added
+
+- Settings now shows your installed version. **Check for updates** asks GitHub for the latest stable release only when you click. If a newer version is available, you can read the release notes or open Todo Kanso in Orca’s plugin directory to update.
+
 ## [0.5.1] - 2026-12-16
 
 ### Changed
