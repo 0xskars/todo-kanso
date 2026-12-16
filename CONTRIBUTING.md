@@ -31,6 +31,8 @@ orca plugin test .                              # unit tests (*.test.ts)
 orca plugin release-entry .                     # the catalog entry builds
 ```
 
+A second job, **Windows**, runs the unit tests on Windows against the same Orca version, as file paths, renames and case differ there.
+
 `orca plugin check .` also renders the panel and checks the board editor; it needs the Orca app, so run it locally.
 
 ## Code map
