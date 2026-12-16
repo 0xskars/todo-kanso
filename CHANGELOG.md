@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Changed
+
+- Connected folders are checked every 5 seconds instead of 2 after a minute with no changed file and no use of Todo Kanso; a change, a request or an agent event goes back to every 2 seconds at once.
+
 ### Fixed
 
 - A new to-do file, or one made by **Move to its own file**, no longer takes the name of a file that differs only in case (`web-3.md` for `WEB-3.md`): on Windows and macOS that wrote over the other file. It gets `WEB-3-2.md` instead.

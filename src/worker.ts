@@ -1,6 +1,6 @@
 // The list's only writer: panels, the board and AI agents all go through these requests.
 import type { HostParams, HostResult } from 'orca/host'
-import type { HostCallError, OrcaWorkerApi } from 'orca/worker'
+import type { HostCallError, OrcaWorkerApi, PanelRequestContext } from 'orca/worker'
 import {
   addTodo,
   agentPrompt,
@@ -168,8 +168,10 @@ const BOARD_IGNORE = '.kanso/.gitignore'
 const BOARD_IGNORE_TEXT = '# Todo Kanso: the large view opens To-dos as a tab; it stays empty and out of git.\nTo-dos\n.gitignore\n'
 
 const FILES_DEBOUNCE_MS = 300
-/** How often connected folders are looked at, and how long a changed file must be still before it is read. */
+/** How often connected folders are looked at while files change or Kanso is used, how often after IDLE_MS of neither, and how long a changed file must be still before it is read. */
 const POLL_MS = 2000
+const IDLE_POLL_MS = 5000
+const IDLE_MS = 60_000
 const STABLE_MS = 500
 /** The file fields a Kanso edit can change; status carries its completion date. */
 const EDIT_FIELDS = ['title', 'status', 'priority', 'tags', 'links', 'description', 'notes', 'parent'] as const satisfies readonly (keyof FileTodo)[]
@@ -183,6 +185,61 @@ export const GUIDE_SEEN_KEY = 'guide.seen'
 const newId = (): string => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
+export type PollClock = { now(): number; setTimeout(fn: () => void, ms: number): number; clearTimeout(id: number): void }
+const realClock: PollClock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) }
+
+/**
+ * Runs `look` POLL_MS apart, IDLE_POLL_MS apart after IDLE_MS without `wake`; sooner when it returns a shorter delay, and not again after it returns null.
+ * `wake` marks a change or a request: a look due later than POLL_MS from now moves up.
+ */
+export function pollPacer(
+  look: () => Promise<number | null>,
+  onError: (error: unknown) => void,
+  clock: PollClock = realClock
+): { start(): void; wake(): void; stop(): void } {
+  let active = clock.now()
+  let timer: number | undefined
+  let due = 0
+  let running = false
+  let stopped = false
+  const pace = (): number => (clock.now() - active < IDLE_MS ? POLL_MS : IDLE_POLL_MS)
+  const schedule = (delay: number): void => {
+    due = clock.now() + delay
+    timer = clock.setTimeout(run, delay)
+  }
+  function run(): void {
+    timer = undefined
+    running = true
+    look().then(
+      (next) => {
+        running = false
+        if (next !== null && !stopped) schedule(Math.min(next, pace()))
+      },
+      (error: unknown) => {
+        running = false
+        onError(error)
+        if (!stopped) schedule(pace())
+      }
+    )
+  }
+  return {
+    start: () => {
+      if (!stopped && !running && timer === undefined) schedule(pace())
+    },
+    wake: () => {
+      active = clock.now()
+      if (timer === undefined || due <= active + POLL_MS) return
+      clock.clearTimeout(timer)
+      schedule(POLL_MS)
+    },
+    stop: () => {
+      stopped = true
+      if (timer !== undefined) clock.clearTimeout(timer)
+      timer = undefined
+    }
+  }
+}
+
 let stopFiles: (() => Promise<void>) | undefined
 let stopPoll: (() => void) | undefined
 
@@ -194,6 +251,12 @@ export async function deactivate(): Promise<void> {
 
 export default function activate(orca: OrcaWorkerApi): void {
   let queue: Promise<unknown> = Promise.resolve()
+  /** `orca.panels.handle`; a to-do or project request brings the folder looks back to POLL_MS. */
+  const handle = ((name: string, handler: (input: unknown, context: PanelRequestContext) => unknown) =>
+    orca.panels.handle(name, (input, context) => {
+      if (/^(todos|projects)\./.test(name)) poller.wake()
+      return handler(input, context)
+    })) as OrcaWorkerApi['panels']['handle']
   const load = async (): Promise<Todo[]> => parseTodos(await readChunked(orca.storage, STORAGE_KEY))
   const loadProjects = async (): Promise<Project[]> => parseProjects(await orca.storage.get(PROJECTS_KEY))
   const loadRefs = async (): Promise<RefState> => parseRefState(await orca.storage.get(REFS_KEY))
@@ -246,7 +309,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       return (saved.find((t) => t.id === id) ?? result) as T
     })
 
-  orca.panels.handle('todos.list', async (input) => {
+  handle('todos.list', async (input) => {
     const repos = projectRepos(await loadProjects())
     const { filter, priority, query, project, repo } = fields(input)
     const scope: Scope =
@@ -260,7 +323,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   // Every project, even one without to-dos; a project's linked repo counts among the repos.
-  orca.panels.handle('todos.projects', async () => scopesOf(await load(), await loadProjects()))
+  handle('todos.projects', async () => scopesOf(await load(), await loadProjects()))
 
   /** The project `name` in `input` names, or a refusal. */
   const projectIn = (projects: readonly Project[], input: unknown): Project => {
@@ -293,9 +356,9 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   // By name, with open and total to-dos, folder and sync status.
-  orca.panels.handle('projects.list', () => serial(async () => infos(await loadProjects(), await load())))
+  handle('projects.list', () => serial(async () => infos(await loadProjects(), await load())))
 
-  orca.panels.handle('projects.add', (input) =>
+  handle('projects.add', (input) =>
     serial(async () => {
       const projects = await loadProjects()
       const checked = checkProjectName(projects, fields(input).name)
@@ -376,7 +439,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   // Sets the prefix new to-dos get; the old one stays the project's, so its to-dos keep their addresses. A connected
   // project writes the prefix into its repo's config.
-  orca.panels.handle('projects.setPrefix', (input) =>
+  handle('projects.setPrefix', (input) =>
     serial(async () => {
       const projects = await loadProjects()
       const project = projectIn(projects, input)
@@ -395,7 +458,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   )
 
   // A rename moves its to-dos and keeps their refs and the prefix; `repo: null` unlinks (and disconnects); a new repo reconnects the same folder there.
-  orca.panels.handle('projects.update', (input) => {
+  handle('projects.update', (input) => {
     const { rename } = fields(input)
     if (rename !== undefined && typeof rename !== 'string') throw invalid('rename must be the new name')
     if ('folder' in fields(input)) throw invalid('use projects.connect to change the folder')
@@ -436,7 +499,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   // A connected project's to-dos are deleted from Kanso (their files stay); else they move to No project. Its prefix is not given again.
-  orca.panels.handle('projects.remove', (input) =>
+  handle('projects.remove', (input) =>
     serial(async () => {
       const projects = await loadProjects()
       const project = projectIn(projects, input)
@@ -450,7 +513,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   )
 
   // The repo's folders that look like to-dos, best first; `repo` alone is enough, `name` adds that project's folder as current.
-  orca.panels.handle('projects.folders', async (input) => {
+  handle('projects.folders', async (input) => {
     const { name, repo: given } = fields(input)
     if (name === undefined && (typeof given !== 'string' || !given.trim())) {
       throw invalid('repo must be a repository (`project`) from workspaces.list, or name a project from projects.list')
@@ -484,13 +547,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       const next = projects.map((p) => (p === project ? updated : p))
       await orca.storage.set(PROJECTS_KEY, next)
       const { summary, written } = await readFolders(resolveFolders(next, list), key)
-      startPoll()
+      poller.start()
       return { project: (await infos([updated], await load()))[0], read: summary, written }
     })
-  orca.panels.handle('projects.connect', connect)
+  handle('projects.connect', connect)
 
   // Stops syncing: the project, its to-dos and the folder's files all stay.
-  orca.panels.handle('projects.disconnect', (input) =>
+  handle('projects.disconnect', (input) =>
     serial(async () => {
       const projects = await loadProjects()
       const project = projectIn(projects, input)
@@ -531,10 +594,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
   const offers = async () => decideOffers(await repoFolders(), await loadProjects(), await loadDismissed())
 
-  orca.panels.handle('folders.offers', async () => ({ offers: await offers() }))
+  handle('folders.offers', async () => ({ offers: await offers() }))
 
   // Connects every offer, or those of `repos`, as projects.connect does: the folder is read, its files are not rewritten; a missing project is created.
-  orca.panels.handle('folders.connectOffers', async (input) => {
+  handle('folders.connectOffers', async (input) => {
     const { repos } = fields(input)
     if (repos !== undefined && (!Array.isArray(repos) || repos.some((r) => typeof r !== 'string' || !r.trim()))) {
       throw invalid('repos must be repo names from folders.offers')
@@ -555,7 +618,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { connected }
   })
 
-  orca.panels.handle('folders.dismissOffer', (input) => {
+  handle('folders.dismissOffer', (input) => {
     const repo = textOf(input, 'repo', 'a repo name from folders.offers')
     return serial(async () => {
       const dismissed = await loadDismissed()
@@ -567,7 +630,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   // An empty folder clears it.
-  orca.panels.handle('folders.setDefault', (input) => {
+  handle('folders.setDefault', (input) => {
     const { folder } = fields(input)
     if (folder !== null && typeof folder !== 'string') throw invalid('folder must be a folder inside the repo, such as agent/todos, or null')
     const cleaned = typeof folder === 'string' && folder.trim() ? cleanFolder(folder) : null
@@ -578,7 +641,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  orca.panels.handle('folders.default', async () => ({ folder: await loadDefaultFolder() }))
+  handle('folders.default', async () => ({ folder: await loadDefaultFolder() }))
 
   /** The to-do an id or address (any case) names. */
   const byIdOrRef = (todos: readonly Todo[], key: string): Todo | undefined =>
@@ -593,7 +656,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return parent
   }
 
-  orca.panels.handle('todos.add', (input) => {
+  handle('todos.add', (input) => {
     const { text, project, status, parent } = fields(input)
     if (typeof text !== 'string') throw invalid('text must be a string, such as "Fix login #auth !high +nova"')
     if (project !== undefined && project !== null && typeof project !== 'string') throw invalid('project must be a name or null')
@@ -611,7 +674,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  orca.panels.handle('todos.update', (input) => {
+  handle('todos.update', (input) => {
     const id = idOf(input)
     const patch = parsePatch(input)
     if (typeof patch === 'string') throw invalid(patch)
@@ -632,7 +695,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  orca.panels.handle('todos.move', (input) => {
+  handle('todos.move', (input) => {
     const id = idOf(input)
     const { status, beforeId } = fields(input)
     if (status !== undefined && !isStatus(status)) throw invalid(`status must be one of ${STATUSES.join(', ')}`)
@@ -648,7 +711,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  orca.panels.handle('todos.remove', (input) => {
+  handle('todos.remove', (input) => {
     const id = idOf(input)
     return change((todos) => {
       if (!todos.some((t) => t.id === id)) throw invalid(`no to-do with id ${id}`)
@@ -658,7 +721,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   // `none`: deletes every to-do without a project; sub-issues of a deleted one keep theirs as plain to-dos.
-  orca.panels.handle('todos.removeAll', (input) => {
+  handle('todos.removeAll', (input) => {
     const { scope } = fields(input)
     if (scope !== 'none') throw invalid(`scope must be 'none'`)
     return change((todos) => {
@@ -671,7 +734,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   // Without `ids`, clears every done to-do.
-  orca.panels.handle('todos.clearDone', (input) => {
+  handle('todos.clearDone', (input) => {
     const { ids } = fields(input)
     if (ids !== undefined && (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string'))) {
       throw invalid('ids must be a list of to-do ids')
@@ -704,7 +767,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
 
   // `focused` is the focused workspace's `workspace.list` id.
-  orca.panels.handle('workspaces.list', async () => {
+  handle('workspaces.list', async () => {
     const [list, context] = await Promise.all([
       workspaces(),
       orca.host.call('workspace.readContext').catch(() => null)
@@ -713,7 +776,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   // The large view: the board editor in a tab of the focused workspace, on an empty `.kanso/To-dos` kept out of git.
-  orca.panels.handle('board.open', async () => {
+  handle('board.open', async () => {
     const [{ workspaces: rows }, context] = await Promise.all([
       host('list workspaces', orca.host.call('workspace.list')),
       orca.host.call('workspace.readContext').catch(() => null)
@@ -727,7 +790,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return host('open the large view', orca.host.call('editor.open', { workspaceId: w.id, path: BOARD_FILE }))
   })
 
-  orca.panels.handle('sessions.recent', async (input) => {
+  handle('sessions.recent', async (input) => {
     const { workspaceId } = fields(input)
     if (workspaceId !== undefined && (typeof workspaceId !== 'string' || !workspaceId)) {
       throw invalid('workspaceId must be a workspace id from workspaces.list')
@@ -747,7 +810,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     }))
   })
 
-  orca.panels.handle('todos.start', async (input) => {
+  handle('todos.start', async (input) => {
     const id = idOf(input)
     const workspaceId = textOf(input, 'workspaceId', 'a workspace id from workspaces.list')
     const agent = textOf(input, 'agent', 'an agent name, such as "claude" or "codex"')
@@ -762,7 +825,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   // For an agent already running in Orca: it passes its ORCA_WORKSPACE_ID and ORCA_TERMINAL_HANDLE.
-  orca.panels.handle('todos.claim', async (input) => {
+  handle('todos.claim', async (input) => {
     const id = idOf(input)
     const workspaceId = textOf(input, 'workspace', 'the ORCA_WORKSPACE_ID of the agent’s terminal')
     const terminalId = textOf(input, 'terminal', 'the ORCA_TERMINAL_HANDLE of the agent’s terminal')
@@ -796,7 +859,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  orca.panels.handle('todos.linkSession', async (input) => {
+  handle('todos.linkSession', async (input) => {
     const id = idOf(input)
     const sessionId = textOf(input, 'sessionId', 'a session id from sessions.recent')
     await todoOf(id)
@@ -816,7 +879,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  orca.panels.handle('todos.unlinkSession', (input) => {
+  handle('todos.unlinkSession', (input) => {
     const id = idOf(input)
     const key = textOf(input, 'key', 'a session key from the to-do’s sessions')
     return change((todos) => {
@@ -828,7 +891,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   // Focuses the session's terminal, else resumes it by session id, else shows its workspace.
-  orca.panels.handle('sessions.open', async (input) => {
+  handle('sessions.open', async (input) => {
     const id = idOf(input)
     const key = textOf(input, 'key', 'a session key from the to-do’s sessions')
     const session = (await todoOf(id)).sessions.find((s) => sessionKey(s) === key)
@@ -857,8 +920,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { how: 'workspace' }
   })
 
-  orca.events.on('agent.status.changed', (event) =>
-    serial(async () => {
+  orca.events.on('agent.status.changed', (event) => {
+    poller.wake()
+    return serial(async () => {
       const before = await load()
       const next = applyAgentEvent(
         before,
@@ -874,11 +938,11 @@ export default function activate(orca: OrcaWorkerApi): void {
       noteEdits(before, next)
       await save(next)
     }).catch((error: unknown) => orca.log(`Could not record an agent status: ${error instanceof Error ? error.message : 'failed'}`))
-  )
+  })
 
-  orca.panels.handle('tags.colors', async () => parseTagColors(await orca.storage.get(TAG_COLORS_KEY)))
+  handle('tags.colors', async () => parseTagColors(await orca.storage.get(TAG_COLORS_KEY)))
 
-  orca.panels.handle('tags.setColor', (input) => {
+  handle('tags.setColor', (input) => {
     const { tag, color } = fields(input)
     const name = typeof tag === 'string' ? tag.replace(/^#+/, '').trim().toLowerCase() : ''
     if (!name) throw invalid('tag must be a tag name, such as "auth"')
@@ -1542,13 +1606,13 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   let pollError = ''
-  /** Reads each connected folder with files changed outside once they have been still for STABLE_MS; the delay to the next look, null when nothing is connected. Runs inside `serial`. */
+  /** Reads each connected folder with files changed outside once they have been still for STABLE_MS; how soon a settling file needs another look (Infinity: none), null when nothing is connected. Runs inside `serial`. */
   const poll = async (): Promise<number | null> => {
     const projects = await loadProjects()
     if (!projects.some(isConnected)) return null
     const map = resolveFolders(projects, await checkouts())
     const now = Date.now()
-    let next = POLL_MS
+    let next = Infinity
     let failed = ''
     for (const [key, folder] of map) {
       try {
@@ -1567,6 +1631,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         }
         for (const path of known.keys()) if (inDir(path, folder.dir) && !present.has(path)) changes.push({ path, sig: 'gone', mtime: now })
         if (!changes.length) continue
+        poller.wake()
         // Still since its mtime, or since the poller first saw it as it is: a file being written is not read half done.
         let wait = 0
         for (const c of changes) {
@@ -1592,32 +1657,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     return next
   }
 
-  let pollTimer: number | undefined
-  let polling = true
-  /** Looks at the connected folders after `delay`, then again until none is connected. */
-  function startPoll(delay = POLL_MS): void {
-    if (!polling || pollTimer !== undefined) return
-    pollTimer = setTimeout(() => {
-      serial(poll).then(
-        (next) => {
-          pollTimer = undefined
-          if (next !== null) startPoll(next)
-        },
-        (error: unknown) => {
-          pollTimer = undefined
-          const failed = message(error)
-          if (failed !== pollError) orca.log(`Could not look at the connected folders: ${failed}`)
-          pollError = failed
-          startPoll()
-        }
-      )
-    }, delay)
-  }
-  stopPoll = () => {
-    polling = false
-    clearTimeout(pollTimer)
-    pollTimer = undefined
-  }
+  /** Looks at the connected folders until none is connected. */
+  const poller = pollPacer(
+    () => serial(poll),
+    (error) => {
+      const failed = message(error)
+      if (failed !== pollError) orca.log(`Could not look at the connected folders: ${failed}`)
+      pollError = failed
+    }
+  )
+  stopPoll = poller.stop
 
   /** One write pass over every connected folder; runs inside `serial`. */
   const writePass = async (): Promise<void> => {
@@ -1681,13 +1730,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
 
   // `project` reads only that project's folder.
-  orca.panels.handle('todos.refresh', async (input) => {
+  handle('todos.refresh', async (input) => {
     const { project } = fields(input)
     const name = typeof project === 'string' ? project.trim() : undefined
     if (project !== undefined && !name) throw invalid('project must be a project name from projects.list')
     return (await refreshFiles(name)).summary
   })
   orca.commands.register('kanso.refresh', async () => {
+    poller.wake()
     const { summary, map } = await refreshFiles()
     const { added, updated, removed, errors } = summary
     const groups = new Map<string, string[]>()
@@ -1701,7 +1751,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   // Writes one new .md per task of a listed todo.txt into the project's folder, never touching the .txt, then reads the folder.
-  orca.panels.handle('projects.importTodoTxt', (input) =>
+  handle('projects.importTodoTxt', (input) =>
     serial(async () => {
       await migrate()
       const projects = await loadProjects()
@@ -1749,7 +1799,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   )
 
   // Takes a to-do out of its list file into `<REF>.md` with the same fields; refused for a to-do not in a list.
-  orca.panels.handle('todos.moveToFile', (input) => {
+  handle('todos.moveToFile', (input) => {
     const id = idOf(input)
     return serial(async () => {
       await flush()
@@ -1792,7 +1842,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   // Opts a file the project status reports as holding tasks in as a list file (`kanso: list` in its front matter), then reads the folder.
-  orca.panels.handle('projects.makeList', (input) =>
+  handle('projects.makeList', (input) =>
     serial(async () => {
       await migrate()
       const projects = await loadProjects()
@@ -1819,7 +1869,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   )
 
   // `ref` such as "WEB-12" (any case) or `id`; `file` is its path when its project is connected to a folder, a list item's list file with `list: true`.
-  orca.panels.handle('todos.get', async (input) => {
+  handle('todos.get', async (input) => {
     const { ref, id } = fields(input)
     if (typeof ref !== 'string' && typeof id !== 'string') throw invalid('pass ref (such as "WEB-12") or id')
     const todos = await load()
@@ -1860,7 +1910,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return found.flat()
   }
 
-  orca.panels.handle('agents.running', async () => (await runningAgents()).map(({ sessionId: _, ...agent }) => agent))
+  handle('agents.running', async () => (await runningAgents()).map(({ sessionId: _, ...agent }) => agent))
 
   /** Pastes `text` into the agent's terminal and submits it; Orca types only into the focused workspace's terminals, so another workspace's agent is shown first. */
   const pasteInto = async (agent: Running, text: string, what: string): Promise<void> => {
@@ -1888,7 +1938,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   // Pastes the hand-off into an agent already running in a terminal, submits it, then links that session.
-  orca.panels.handle('todos.send', async (input) => {
+  handle('todos.send', async (input) => {
     const id = idOf(input)
     const terminalId = textOf(input, 'terminalId', 'a terminal id from agents.running')
     const todo = await todoOf(id)
@@ -1906,7 +1956,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   // Pastes a brief for converting the connected folder's files that do not parse into an agent already running in a terminal.
-  orca.panels.handle('projects.convert', async (input) => {
+  handle('projects.convert', async (input) => {
     const project = projectIn(await loadProjects(), input)
     const terminalId = textOf(input, 'terminalId', 'a terminal id from agents.running')
     if (!isConnected(project)) throw invalid(`${project.name} is not connected to a folder`)
@@ -1921,7 +1971,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   // Connects the folder like projects.connect, then pastes a brief for gathering the repo's existing to-do lists into an agent already running in a terminal.
-  orca.panels.handle('projects.setup', async (input) => {
+  handle('projects.setup', async (input) => {
     const terminalId = textOf(input, 'terminalId', 'a terminal id from agents.running')
     const agent = await agentIn(terminalId)
     const { project, read, written } = await connect(input)
@@ -1942,7 +1992,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   // Opens a to-do's file in an editor tab of the checkout that holds it.
-  orca.panels.handle('todos.openFile', async (input) => {
+  handle('todos.openFile', async (input) => {
     const todo = await todoOf(idOf(input))
     const file = await fileOf(todo)
     if (!file) throw invalid('this to-do has no file: its project is not connected to a folder')
@@ -1950,7 +2000,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   // Opens a file of a connected folder (`file` relative to it, as problems name it) in an editor tab.
-  orca.panels.handle('files.open', async (input) => {
+  handle('files.open', async (input) => {
     const { project: name, file } = fields(input)
     if (typeof name !== 'string' || !name.trim()) throw invalid('project must be a project name from projects.list')
     if (typeof file !== 'string' || !file.trim() || /^[\\/]/.test(file.trim()) || file.split(/[\\/]/).includes('..')) {
@@ -1967,7 +2017,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   // A Kanso edit a changed file kept from being written: `mine` applies the fields it changed over the file's version and writes them, `file` keeps the file's version.
-  orca.panels.handle('todos.resolveConflict', (input) => {
+  handle('todos.resolveConflict', (input) => {
     const id = idOf(input)
     const { use } = fields(input)
     if (use !== 'mine' && use !== 'file') throw invalid('use must be "mine" or "file"')
@@ -2007,7 +2057,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   }).catch((error: unknown) => orca.log(`Could not give the to-dos their refs and projects: ${message(error)}`))
   serial(migrate).catch((error: unknown) => orca.log(`Could not connect the folders of file storage yet: ${message(error)}`))
   serial(async () => {
-    if ((await loadProjects()).some(isConnected)) startPoll()
+    if ((await loadProjects()).some(isConnected)) poller.start()
   }).catch((error: unknown) => orca.log(`Could not look at the connected folders: ${message(error)}`))
 
   const loadNotes = (): Promise<Note[]> => readNotes(orca.storage)
@@ -2031,9 +2081,9 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   // Newest first.
-  orca.panels.handle('notes.list', () => loadNotes())
+  handle('notes.list', () => loadNotes())
 
-  orca.panels.handle('notes.add', (input) => {
+  handle('notes.add', (input) => {
     const body = noteText(input, 'body', true) ?? ''
     const title = noteText(input, 'title', false)
     const { source } = fields(input)
@@ -2045,7 +2095,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  orca.panels.handle('notes.update', (input) => {
+  handle('notes.update', (input) => {
     const id = noteId(input)
     const title = noteText(input, 'title', false)
     const body = noteText(input, 'body', false)
@@ -2057,7 +2107,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  orca.panels.handle('notes.remove', (input) => {
+  handle('notes.remove', (input) => {
     const id = noteId(input)
     return changeNotes((notes) => {
       if (!notes.some((n) => n.id === id)) throw invalid(`no note with id ${id}`)
@@ -2066,7 +2116,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   // Asked once by the panel: a fresh install (no to-dos, no notes) gets the Guide; an upgrade only gets the flag.
-  orca.panels.handle('guide.firstRun', () =>
+  handle('guide.firstRun', () =>
     serial(async () => {
       if ((await orca.storage.get(GUIDE_SEEN_KEY)) === true) return { show: false }
       const show = (await load()).length === 0 && (await loadNotes()).length === 0
