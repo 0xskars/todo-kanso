@@ -2,6 +2,12 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Connected folders are checked every 5 seconds instead of 2 after a minute with no changed file and no use of Todo Kanso; a change, a request or an agent event goes back to every 2 seconds at once.
+
 ## [0.5.0] - 2026-12-11
 
 ### Added
