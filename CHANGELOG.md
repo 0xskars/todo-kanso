@@ -2,6 +2,12 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- The Agent row in a to-do's details fits a narrow panel: Start, Link a past session, Send to session and Copy for agent stack under the pickers, a session's state drops under its agent, and the workspace and session lines show their full text on hover.
+
 ## [0.5.0] - 2026-12-11
 
 ### Added

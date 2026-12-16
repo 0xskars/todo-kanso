@@ -2164,6 +2164,7 @@ html.dark[data-appearance='auto'] [data-color] {
   align-items: stretch;
   gap: 6px;
   padding: 4px 0 2px;
+  container: agent / inline-size;
 }
 
 .sessions {
@@ -2199,17 +2200,23 @@ html.dark[data-appearance='auto'] [data-color] {
   min-width: 0;
 }
 
+/* The state drops under the agent when the line is short. */
 .session-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 6px;
+  gap: 0 6px;
   min-width: 0;
 }
 
 .session-head .session-agent {
+  min-width: 0;
+  overflow: hidden;
   color: var(--text);
   font-size: 13px;
   font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .session-state {
@@ -2528,6 +2535,28 @@ html.dark[data-appearance='auto'] [data-color] {
 .send-pick .menu-label {
   flex: none;
   margin-right: 8px;
+}
+
+/* Narrow section: Start, then Link, Send and Copy in one column under the pickers. */
+@container agent (max-width: 260px) {
+  .agent-actions,
+  .agent-handoff {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .agent-actions .link-pick {
+    margin-left: -8px;
+  }
+
+  .agent-handoff {
+    margin-top: -4px;
+  }
+
+  .workspace-pick .menu-button {
+    max-width: none;
+  }
 }
 
 /* What the last send said; it fades and folds away. */
