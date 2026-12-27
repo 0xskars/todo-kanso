@@ -3884,6 +3884,18 @@ html.dark[data-appearance='auto'] .segmented::before {
   gap: 12px;
 }
 
+.connect-path {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.connect-path .proj-input {
+  flex: none;
+  margin: 4px 0;
+}
+
 .connect-control {
   display: flex;
   flex: 0 1 auto;

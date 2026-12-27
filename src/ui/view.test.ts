@@ -538,6 +538,7 @@ test('details: Start waits for a workspace and is disabled while starting; no se
   assert.match(loading, /data-menu="workspace">.*<span class="menu-button-label">Loading…<\/span>/)
   assert.match(loading, /data-action="session-start" data-id="a" disabled>/)
   assert.match(detailsAgentHtml(t, panel({ workspaces: [], workspaceId: null }), 0), /<span class="menu-button-label">No workspace<\/span>/)
+  assert.match(detailsAgentHtml(t, panel({ workspaces: [], workspaceId: null }), 0), /Start and Send need a workspace Orca can list/)
 })
 
 test('details: Send to session lists running agents with their state and place; Copy for agent copies', () => {
@@ -762,6 +763,7 @@ const connectView = (over: Partial<ConnectView> = {}): ConnectView => {
     suggestions: [suggestion('agent/todos', 12, 12)],
     scanError: null,
     newProject: null,
+    byPath: false,
     otherField: false,
     menu: null,
     running: null,
@@ -809,6 +811,22 @@ test('connect page: no repo disables Folder and Connect; a repo with no project 
   assert.match(fresh, /data-menu="connect-project"><button[^>]*><span class="menu-button-label">New project: api</)
   assert.match(fresh, /data-action="connect-go">Connect</, 'a new project still connects')
   assert.match(connectPageHtml(connectView({ folder: null }), ''), /data-action="connect-go" disabled>/, 'no folder, no Connect')
+})
+
+test('Connect offers an existing folder without a repo, but keeps the picker when repos are available', () => {
+  const empty = connectView({ repos: [], repo: null, folder: null, suggestions: null })
+  const html = connectPageHtml(empty, '')
+  assert.match(html, /id="c-path"/)
+  assert.ok(html.includes('\\\\wsl.localhost\\Ubuntu\\home\\user\\repo\\todos'))
+  assert.ok(!html.includes('Choose a repo first'))
+  assert.match(html, /data-action="connect-go" disabled/)
+  const ready = connectPageHtml({ ...empty, folder: '/tmp/my tasks' }, '')
+  assert.match(ready, /data-action="connect-go">Connect/)
+  assert.ok(!ready.includes('Let an agent set it up'))
+  const listed = connectPageHtml(connectView(), '')
+  assert.match(listed, /data-menu="connect-repo"/)
+  assert.ok(!listed.includes('id="c-path"'))
+  assert.match(connectPageHtml(connectView({ byPath: true, repo: null, folder: '/tmp/todos' }), ''), /id="c-path"/)
 })
 
 test('connect page: a failed scan shows its message and Retry, not Scanning…', () => {

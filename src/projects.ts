@@ -4,7 +4,7 @@ import type { FolderStatus } from './todofile'
 
 export const PROJECTS_KEY = 'projects'
 
-/** `repo`: an Orca workspace's repository, as `workspaces.list` names it; null guesses it from the name. `folder`: repo-relative, `/`-separated; null keeps the project in Kanso only; a folder implies a repo. */
+/** `folder`: relative to the linked Orca `repo`, absolute when connected by path without a repo, null for Kanso only. */
 export type Project = { name: string; color: TagColor; repo: string | null; folder: string | null; createdAt: number }
 /** `sync`: the connected folder's last status, null when not connected. */
 export type ProjectInfo = Project & { open: number; total: number; sync: FolderStatus | null }
@@ -18,7 +18,7 @@ export const defaultProjectColor = (name: string): TagColor => tagColor(name.toL
 export const randomProjectColor = (random: () => number = Math.random): TagColor =>
   TAG_COLORS[1 + Math.floor(random() * (TAG_COLORS.length - 1))]
 
-export function parseProjects(value: unknown): Project[] {
+export function parseProjects(value: unknown, windows?: boolean): Project[] {
   if (!Array.isArray(value)) return []
   const seen = new Set<string>()
   return value.flatMap((item: unknown): Project[] => {
@@ -27,7 +27,7 @@ export function parseProjects(value: unknown): Project[] {
     if (!name || seen.has(name.toLowerCase())) return []
     seen.add(name.toLowerCase())
     const repo = typeof r.repo === 'string' && r.repo.trim() ? r.repo.trim() : null
-    const cleaned = repo ? cleanFolder(r.folder) : null
+    const cleaned = repo ? cleanFolder(r.folder) : r.folder ? absoluteFolder(r.folder, windows) : null
     const folder = typeof cleaned === 'string' ? cleaned : null
     const createdAt = typeof r.createdAt === 'number' && Number.isFinite(r.createdAt) ? r.createdAt : 0
     return [{ name, color: isTagColor(r.color) ? r.color : defaultProjectColor(name), repo, folder, createdAt }]
@@ -114,6 +114,26 @@ export function cleanFolder(input: unknown): string | { error: string } {
   return folder
 }
 
+/** The worker specifies its OS; the UI can display paths from either. A single leading slash is drive-relative on Windows. */
+export function absoluteFolder(input: unknown, windows?: boolean): string | { error: string } {
+  if (typeof input !== 'string' || /[\u0000-\u001f\u007f]/.test(input)) return { error: 'Enter the full path of an existing folder.' }
+  const raw = input.trim()
+  const win = windows ?? !raw.startsWith('/')
+  const path = win ? raw.replaceAll('/', '\\') : raw
+  if (win && !/^(?:[a-z]:\\|\\\\wsl(?:\.localhost|\$)\\[^\\]+\\)/i.test(path)) {
+    return { error: 'Use a full Windows path, such as C:\\repo\\todos or \\\\wsl.localhost\\Ubuntu\\home\\user\\repo\\todos. Use your own distro name.' }
+  }
+  if (!win && !path.startsWith('/')) return { error: 'Enter an absolute path, such as /home/user/repo/todos.' }
+  const folder = path.replace(win ? /\\+$/ : /\/+$/, '')
+  if (!folder || (win && /^(?:[a-z]:|\\\\[^\\]+\\[^\\]+)$/i.test(folder)) || folder.endsWith('\\')) {
+    return { error: 'Choose a to-do folder, not the root of a drive or share.' }
+  }
+  if (folder.split(win ? '\\' : '/').some((s) => s === '.' || s === '..' || s.toLowerCase() === '.git')) {
+    return { error: 'Use the full folder path without ., .. or .git.' }
+  }
+  return folder
+}
+
 /** The other project connected to the same repo and folder (case-insensitive), if any. */
 export const folderOwner = (projects: readonly Project[], repo: string, folder: string, except?: Project): Project | undefined =>
   projects.find(
@@ -124,7 +144,7 @@ export const folderOwner = (projects: readonly Project[], repo: string, folder: 
       p.folder?.toLowerCase() === folder.toLowerCase()
   )
 
-export const isConnected = (p: Project): p is Project & { repo: string; folder: string } => p.repo !== null && p.folder !== null
+export const isConnected = (p: Project): p is Project & { folder: string } => p.folder !== null
 
 /** Lower-case project → its colour. */
 export const projectColors = (projects: readonly Project[]): Record<string, TagColor> =>

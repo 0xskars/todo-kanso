@@ -376,6 +376,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     naming: boolean
     repo: string | null
     folder: string | null
+    path: string | null
     otherField: boolean
     busy: 'connect' | 'setup' | null
     result: { read: RefreshSummary; written: number } | null
@@ -546,7 +547,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     if (fresh) detailsView.dataset.id = key
     if (kind === 'settings' || kind === 'guide' || kind === 'connect') {
       const typing = detailsView.querySelector('#c-new, #c-folder, #s-folder')
-      if (!fresh && typing && document.activeElement === typing) return
+      if (!fresh && typing && document.activeElement === typing && (typing.id !== 'c-new' || connectPage?.naming)) return
       const html =
         kind === 'guide'
           ? guideHtml(nav, copied?.what === 'brief' ? copied.result : null)
@@ -604,6 +605,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const c = connectPage
     const byName = (name: string | null | undefined): Project | null => (name ? (projects.find((r) => r.name.toLowerCase() === name.toLowerCase()) ?? null) : null)
     const opened = byName(c?.opened)
+    if (repos?.length === 0 || c?.path != null) {
+      const p = byName(c?.project) ?? opened
+      return { p, name: null, repo: null, folder: c?.path ?? (p?.repo ? null : p?.folder ?? null), list: null, error: null }
+    }
     const repo = c?.repo ?? connectRepoFor(opened)
     const p = byName(c?.project) ?? connectProjectPick(projects, repo, opened)
     const scan = repo && folderScan?.key === scanKey(repo, p) ? folderScan : null
@@ -633,6 +638,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
         suggestions: list,
         scanError: error,
         newProject: name,
+        byPath: c?.path != null,
         otherField: c?.otherField ?? false,
         menu: menu?.name.startsWith('connect-') ? menu : null,
         running,
@@ -652,6 +658,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     naming: false,
     repo: null,
     folder: null,
+    path: null,
     otherField: false,
     busy: null,
     result: null
@@ -1135,14 +1142,17 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   /** Connect: links the repo, then reads and writes the folder; the page then shows what it read. */
   function connectGo(): void {
     const { p, name, repo, folder } = connectPicks()
-    if (!connectPage || connectPage.busy || !repo || !folder || !(p || name)) return
-    const owner = folderOwner(projects, repo, folder, p ?? undefined)
+    if (!connectPage || connectPage.busy || !folder?.trim() || !(p || (repo && name))) return
+    const owner = repo && folderOwner(projects, repo, folder, p ?? undefined)
     if (owner) return showError(`${folder} is already connected to ${owner.name}.`)
+    sendNote = null
     connectPage = { ...connectPage, busy: 'connect' }
     render()
-    connectProject(p, name, repo)
-      .then((target) => orca.plugin.request('projects.connect', { name: target.name, repo, folder }).then((result) => connected(target, result)))
-      .catch((error: unknown) => connectFailed(error instanceof Error ? error.message : 'Could not connect the folder.'))
+    const target = repo ? connectProject(p, name, repo) : Promise.resolve(p!)
+    target.then(async (project) => {
+      const input: Record<string, string> = repo ? { name: project.name, repo, folder } : { name: project.name, path: folder }
+      connected(project, await orca.plugin.request('projects.connect', input))
+    }).catch((error: unknown) => connectFailed(error instanceof Error ? error.message : 'Could not connect the folder.'))
   }
 
   /** The picked project, else the new one named after the repo, created with it first. */
@@ -1190,7 +1200,8 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   function connectFailed(message: string): void {
     if (connectPage) connectPage = { ...connectPage, busy: null }
-    showError(message)
+    if (connectPage && (connectPage.path !== null || repos?.length === 0)) sendNote = { text: message, error: true, leaving: false }
+    else showError(message)
     render()
   }
 
@@ -1264,7 +1275,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     const p = projects.find((r) => r.name.toLowerCase() === problemsOpen)
     const problems = p ? (statuses[p.name.toLowerCase()]?.problems ?? []) : []
     if (!p || !isConnected(p) || problems.length === 0) return
-    const brief = convertBrief({ repo: p.repo, folder: p.folder, project: p.name, files: problems })
+    const brief = convertBrief({ repo: p.repo ?? 'No linked repo', folder: p.folder, project: p.name, files: problems })
     void copyText(brief).then((ok) => flashCopied('convert', ok))
   }
 
@@ -2068,6 +2079,16 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       case 'guide-files':
         openPage('guide', 'files')
         break
+      case 'connect-path':
+        if (connectPage) {
+          const { p } = connectPicks()
+          const path = connectPage.path === null ? (p?.repo ? '' : p?.folder ?? '') : null
+          connectPage = { ...connectPage, path }
+          sendNote = null
+          render()
+          detailsView.querySelector<HTMLInputElement>('#c-path')?.focus()
+        }
+        break
       case 'connect-go':
         connectGo()
         break
@@ -2225,6 +2246,10 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       }
       return
     }
+    if (field instanceof HTMLInputElement && field.id === 'c-path') {
+      if (event.key === 'Enter' && !event.isComposing) connectGo()
+      return
+    }
     // Enter saves the Default folder, through its change on blur.
     if (field instanceof HTMLInputElement && field.id === 's-folder') {
       if (event.key === 'Enter' && !event.isComposing) field.blur()
@@ -2363,6 +2388,15 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
   })
   detailsView.addEventListener('input', (event) => {
     const field = event.target
+    if (field instanceof HTMLInputElement && field.id === 'c-path' && connectPage) {
+      const changed = Boolean(connectPicks().folder?.trim()) !== Boolean(field.value.trim())
+      connectPage.path = field.value
+      if (changed || sendNote) {
+        sendNote = null
+        render()
+      }
+      return
+    }
     if (field instanceof HTMLInputElement && (field.id === 'd-project' || field.id === 'd-parent-find')) {
       menu = { name: field.id === 'd-project' ? 'project' : 'parent', active: -1 }
       render()

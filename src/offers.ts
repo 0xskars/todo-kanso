@@ -58,7 +58,7 @@ export function offerProject(projects: readonly Project[], repo: string, preferr
   if (linked) return linked.name
   const label = cleanProjectName(preferred ?? '').slice(0, PROJECT_MAX) || cleanProjectName(repo).slice(0, PROJECT_MAX)
   const named = findProject(projects, label)
-  if (!named || !named.repo) return named?.name ?? label
+  if (!named || (!named.repo && !isConnected(named))) return named?.name ?? label
   // The name is taken by a project linked elsewhere: number it.
   for (let n = 2; ; n++) {
     const name = `${label.slice(0, PROJECT_MAX - String(n).length - 1)} ${n}`
@@ -68,7 +68,7 @@ export function offerProject(projects: readonly Project[], repo: string, preferr
 
 /** Repos whose folder exists, that no project is connected to and that were not dismissed, by repo name. */
 export function decideOffers(repos: readonly RepoFolder[], projects: readonly Project[], dismissed: readonly string[]): Offer[] {
-  const connected = new Set(projects.filter(isConnected).map((p) => p.repo.toLowerCase()))
+  const connected = new Set(projects.filter(isConnected).map((p) => p.repo?.toLowerCase()))
   const hidden = new Set(dismissed.map((r) => r.toLowerCase()))
   return repos
     .filter((r) => r.exists && !connected.has(r.repo.toLowerCase()) && !hidden.has(r.repo.toLowerCase()))

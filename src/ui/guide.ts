@@ -144,6 +144,7 @@ export const GUIDE_SECTIONS: readonly Section[] = [
     items: [
       'The lines between the `---` marks are the front matter: short `key: value` settings. Only `title` is needed; the text below is the description.',
       'To connect, click the folder button in the header, or **Connect folder** in Settings › Projects. Pick the repo, a folder and the project.',
+      'Repo missing? Use **Enter folder path** (automatic with no repos). Enter an existing to-do folder. For WSL, use the share path starting with `\\\\wsl.localhost` and your distro name. For a symlink use its target. Pick a project and **Connect**.',
       'Todo Kanso suggests folders that hold files with front matter, or are named like todos or tasks, plus `.kanso/todos` as a new one.',
       'A repo can name its folder in a committed `.kanso/config.json`: `{ "todos": "agent/todos" }`. Open repos with it, or with the **Default folder** from Settings, are offered for connecting at the top of the list.',
       'The same file can set `prefix` (2–6 uppercase letters or digits, starting with a letter) and `project`, the project an offer creates. The prefix applies to new to-dos, in Settings › Projects too; existing ones keep their addresses.',

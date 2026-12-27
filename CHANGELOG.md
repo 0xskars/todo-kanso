@@ -2,6 +2,12 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.3] - 2026-12-27
+
+### Fixed
+
+- **Connect a folder** accepts an existing to-do folder by absolute path, including a WSL share on Windows, even when Orca lists no workspaces ([#13](https://github.com/0xskars/todo-kanso/issues/13)).
+
 ## [0.5.2] - 2026-12-16
 
 ### Added

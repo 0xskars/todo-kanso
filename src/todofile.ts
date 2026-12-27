@@ -466,7 +466,7 @@ export function pickFolder(candidates: readonly { path: string; branch: string |
   return pick?.path ?? null
 }
 
-/** Connected projects only, by lower-case name: `root` is the repo's checkout (main first), `dir` the absolute folder. */
+/** Connected projects by lower-case name. A direct path has no checkout: it is its own root. */
 export type Folders = ReadonlyMap<string, { name: string; root: string; dir: string }>
 
 /** A local checkout of a workspace's repo (`project`, as `workspace.list` names it). */
@@ -483,6 +483,10 @@ export function resolveFolders(projects: readonly Project[], checkouts: readonly
   const map = new Map<string, { name: string; root: string; dir: string }>()
   for (const p of projects) {
     if (!isConnected(p)) continue
+    if (!p.repo) {
+      map.set(p.name.toLowerCase(), { name: p.name, root: p.folder, dir: p.folder })
+      continue
+    }
     const root = pickFolder(repos.get(p.repo.toLowerCase()) ?? [])
     if (root) map.set(p.name.toLowerCase(), { name: p.name, root, dir: `${trimDir(root)}/${p.folder}` })
   }
