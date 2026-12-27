@@ -1,6 +1,7 @@
 import { assert, test } from 'orca/testing'
 import type { Todo } from './model'
 import {
+  absoluteFolder,
   checkProjectName,
   cleanFolder,
   folderOwner,
@@ -94,6 +95,23 @@ test('counts, repos, rename and delete', () => {
   assert.deepEqual([gone.moved, gone.deleted], [0, 3])
   assert.deepEqual(gone.todos.map((t) => [t.id, t.project, t.parentId]), [['c', 'API', null]])
   assert.deepEqual(gone.projects, [])
+})
+
+test('a Windows worker accepts explicit WSL shares and drive paths, never a Linux path on the current drive', () => {
+  const share = '\\\\wsl.localhost\\Ubuntu\\home\\user\\repo'
+  assert.equal(absoluteFolder(share, true), share)
+  assert.equal(absoluteFolder('C:/my tasks/', true), 'C:\\my tasks')
+  assert.equal(absoluteFolder('/home/user/repo', false), '/home/user/repo')
+  const bad = absoluteFolder('/home/user/repo', true)
+  assert.ok(typeof bad !== 'string' && bad.error.includes(share))
+  for (const path of ['\\home\\user\\repo', 'C:relative', '\\\\server\\share\\todos', 'C:\\', `${share}\\.git`]) {
+    assert.equal(typeof absoluteFolder(path, true), 'object', path)
+  }
+  const stored = [{ name: 'Web', repo: null, folder: share }]
+  assert.equal(parseProjects(stored, true)[0].folder, share)
+  assert.equal(parseProjects(stored)[0].folder, share)
+  assert.equal(parseProjects(stored, false)[0].folder, null)
+  assert.equal(parseProjects([{ name: 'Web', repo: null, folder: '/home/user/repo' }], true)[0].folder, null)
 })
 
 test('connected folders: cleaned or refused with a reason, read only with a repo, one project per folder', () => {

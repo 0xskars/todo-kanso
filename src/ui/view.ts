@@ -1081,6 +1081,7 @@ export type ConnectView = {
   scanError: string | null
   /** The project Connect creates when none is picked: the repo's label. */
   newProject: string | null
+  byPath: boolean
   otherField: boolean
   menu: { name: string; active: number } | null
   running: readonly RunningAgent[] | null
@@ -1108,6 +1109,32 @@ export function connectPageHtml(v: ConnectView, nav: string): string {
   const open = (name: string): boolean => v.menu?.name === name
   const active = (name: string): number => (v.menu?.name === name ? v.menu.active : -1)
   const p = v.project
+  const project = v.naming
+    ? '<input id="c-new" class="proj-input" placeholder="Project name" maxlength="60" autocomplete="off" spellcheck="false" aria-label="New project name" />'
+    : menuHtml(
+        CONNECT_PROJECT,
+        p ? esc(p.name) : v.newProject ? `New project: ${esc(v.newProject)}` : 'Choose a project',
+        connectProjectItems(v.projects),
+        p?.name ?? '',
+        open(CONNECT_PROJECT),
+        active(CONNECT_PROJECT),
+        'connect-pick',
+        'Project'
+      )
+  const byPath = v.byPath || v.repos?.length === 0
+  const ready = (byPath ? Boolean(p && v.folder?.trim()) : Boolean((p || v.newProject) && v.repo && v.folder)) && !v.busy
+  const go = `<button class="start-btn connect-go" type="button" data-action="connect-go"${ready ? '' : ' disabled'}>${v.busy === 'connect' ? 'Connecting…' : 'Connect'}</button>`
+  const toggle = v.repos?.length ? `<button class="link-btn" type="button" data-action="connect-path">${byPath ? 'Choose a repo' : 'Enter folder path'}</button>` : ''
+  if (byPath) {
+    const hint = p?.repo ? `Replaces the link to ${repoLabel(p.repo)}.` : 'Choose a project or create one with Enter.'
+    return `${head}
+<div class="settings connect-steps">
+<label class="setting connect-path"><span class="setting-name">Folder path</span>
+<span class="setting-hint">Enter the absolute path of an existing to-do folder. For WSL, use the real folder, not a symlink, e.g. <code>\\\\wsl.localhost\\Ubuntu\\home\\user\\repo\\todos</code>.</span>
+<input id="c-path" class="proj-input" value="${esc(v.folder ?? '')}" autocomplete="off" spellcheck="false" aria-label="Folder path"${v.busy ? ' disabled' : ''} /></label>
+${stepHtml('Project', hint, project)}</div>
+<div class="connect-actions">${go}${toggle}</div>${note}`
+  }
   const repo = menuHtml(
     CONNECT_REPO,
     v.repo ? esc(repoLabel(v.repo)) : 'Choose a repo',
@@ -1117,7 +1144,7 @@ export function connectPageHtml(v: ConnectView, nav: string): string {
     active(CONNECT_REPO),
     'connect-pick',
     'Repo',
-    v.repos === null ? 'Loading…' : 'No repos open in Orca'
+    'Loading…'
   )
   const scanning = Boolean(v.repo) && v.suggestions === null && !v.scanError
   // No repo: a disabled Folder; a failed scan: its message and Retry.
@@ -1138,28 +1165,14 @@ export function connectPageHtml(v: ConnectView, nav: string): string {
             'Folder',
             'Scanning…'
           )
-  const project = v.naming
-    ? '<input id="c-new" class="proj-input" placeholder="Project name" maxlength="60" autocomplete="off" spellcheck="false" aria-label="New project name" />'
-    : menuHtml(
-        CONNECT_PROJECT,
-        p ? esc(p.name) : v.newProject ? `New project: ${esc(v.newProject)}` : 'Choose a project',
-        connectProjectItems(v.projects),
-        p?.name ?? '',
-        open(CONNECT_PROJECT),
-        active(CONNECT_PROJECT),
-        'connect-pick',
-        'Project'
-      )
   const folderText = v.repo && v.scanError ? v.scanError : 'Each .md file here is one to-do.'
-  const ready = Boolean((p || v.newProject) && v.repo && v.folder) && !v.busy
-  const go = `<button class="start-btn connect-go" type="button" data-action="connect-go"${ready ? '' : ' disabled'}>${v.busy === 'connect' ? 'Connecting…' : 'Connect'}</button>`
   const agents = connectAgentItems(v.running ?? [])
   const agent = ready || v.busy === 'setup'
     ? menuHtml(CONNECT_AGENT, `${SEND_ICON}${v.busy === 'setup' ? 'Sending…' : 'Let an agent set it up'}`, agents, '', open(CONNECT_AGENT), active(CONNECT_AGENT), 'send-pick connect-agent', 'Let an agent set it up')
     : `<div class="menu send-pick connect-agent" data-menu="${CONNECT_AGENT}"><button class="menu-button" type="button" disabled aria-label="Let an agent set it up"><span class="menu-button-label">${SEND_ICON}Let an agent set it up</span>${CHEVRON_ICON}</button></div>`
   return `${head}
 <div class="settings connect-steps">${stepHtml('Repo', 'Open in Orca.', repo)}${stepHtml('Folder', folderText, folder, Boolean(v.repo && v.scanError))}${stepHtml('Project', 'Where its to-dos show in Kanso.', project)}</div>
-<div class="connect-actions">${go}${agent}</div>${note}`
+<div class="connect-actions">${go}${agent}${toggle}</div>${note}`
 }
 
 /** A connected to-do's file, repo-relative, with Open; a list item names its list and address (`agent/todos/todo-list.md › GEN-4`), with Open and Move to its own file on a line under it; nothing for a to-do kept only in Kanso. */
@@ -1207,7 +1220,7 @@ export function projectStatusHtml(p: ProjectInfo, c: ConvertView | null, imp: Im
   const s = p.sync
   if (!isConnected(p) || !s) return ''
   const tag = esc(p.name)
-  if (s.state === 'no-repo') return `<div class="proj-status">${esc(repoLabel(p.repo))} is not open in Orca</div>`
+  if (s.state === 'no-repo' && p.repo) return `<div class="proj-status">${esc(repoLabel(p.repo))} is not open in Orca</div>`
   if (s.state === 'no-folder')
     return `<div class="proj-status">Folder not found · <button class="link-btn" type="button" data-action="project-reconnect" data-tag="${tag}">Reconnect</button></div>`
   const imports = importLinesHtml(p, imp)
@@ -1308,7 +1321,7 @@ export function projectRowsHtml(v: ProjectsView): string {
           ? `<input id="p-rename" class="proj-input" value="${esc(p.name)}" data-tag="${esc(p.name)}" maxlength="60" autocomplete="off" spellcheck="false" aria-label="Rename ${esc(p.name)}" />`
           : `<span class="proj-name">${esc(p.name)}</span>`
       const repo = isConnected(p)
-        ? `<span class="proj-repo" title="${esc(`${repoLabel(p.repo)}/${p.folder}`)}">${esc(p.folder)}</span>`
+        ? `<span class="proj-repo" title="${esc(p.repo ? `${repoLabel(p.repo)}/${p.folder}` : p.folder)}">${esc(p.folder)}</span>`
         : p.repo
           ? `<span class="proj-repo" title="${esc(p.repo)}">${esc(repoLabel(p.repo))}</span>`
           : '<span class="proj-repo is-none">—</span>'
@@ -1451,5 +1464,6 @@ export function detailsAgentHtml(todo: Todo, p: AgentPanel, now: number): string
   const note = p.note
     ? `<p class="send-note${p.note.error ? ' is-error' : ''}${p.note.leaving ? ' is-leaving' : ''}" role="status">${esc(p.note.text)}</p>`
     : ''
-  return `${sessions}${start}<div class="agent-actions">${startButton}${link}</div><div class="agent-handoff">${send}${copy}</div>${note}`
+  const unavailable = p.workspaces?.length === 0 ? '<p class="agent-empty">Start and Send need a workspace Orca can list. You can still copy the to-do.</p>' : ''
+  return `${sessions}${start}<div class="agent-actions">${startButton}${link}</div>${unavailable}<div class="agent-handoff">${send}${copy}</div>${note}`
 }

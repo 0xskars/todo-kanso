@@ -26,7 +26,7 @@
 - **Manage projects**: rename, recolour, link a repo or delete; addresses never change. [Projects →](docs/guide.md#projects)
 - **Agent sessions**: start an agent on a to-do or let one claim it; its status follows the agent, one click jumps back.
 - **Notes pane**: quick markdown notes and `.md` files under your to-dos.
-- **Connect folder**: sync a project two ways with a folder of `.md` to-dos in its repo; files keep their names, and an agent converts the ones Todo Kanso cannot read. Connect from the folder button in the header or Settings › Projects › Connect folder. [Connect folder →](docs/guide.md#connect-folder)
+- **Connect folder**: sync a project two ways with a folder of `.md` to-dos. Pick a repo or enter an existing folder’s full path, including a WSL share on Windows. Connect from the folder button in the header or Settings › Projects › Connect folder. [Connect folder →](docs/guide.md#connect-folder)
 - **List files**: many small to-dos in one markdown checklist, opted in with `kanso: list`; sections are statuses and `!high #tag` work as in quick add. [List files →](docs/guide.md#list-files)
 - **Repo-declared folders**: a committed `.kanso/config.json` names a repo's to-do folder, and Todo Kanso offers to connect it in one click. [Repo-declared folders →](docs/guide.md#repo-declared-folders)
 - **Back and forward**: swipe, Cmd+[ / Cmd+], or the mouse buttons.

@@ -1,5 +1,6 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { normalize } from 'node:path'
 import type { JsonValue } from 'orca'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { FolderSuggestion } from './folders'
@@ -51,6 +52,70 @@ const todos = async (): Promise<Todo[]> => (await worker!.request('todos.list'))
 
 const FIX_LOGIN = '---\ntitle: Fix login\nassignee: sam\n---\nSafari only.\n'
 const BROKEN = '---\ntitle: Broken\nstatus: whenever\ncreated: soon\n---\n'
+
+test('no workspaces: connect a folder by path, keep it over restart and write edits to the original file', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  const path = `${dir}/fix.md`
+  await writeFile(path, FIX_LOGIN)
+  const results = { 'workspace.list': listing() }
+  worker = await mountWorker(workerModule, { host: mockHost({ results }) })
+  assert.deepEqual(await worker.request('workspaces.list'), { workspaces: [], focused: null })
+  await worker.request('projects.add', { name: 'Web' })
+  const connected = (await worker.request('projects.connect', { name: 'Web', path: dir })) as Connected
+  assert.deepEqual([connected.project.repo, connected.project.folder, connected.read.added], [null, normalize(dir), 1])
+  await worker.deactivate()
+  const storage = worker.host.data().storage as Record<string, JsonValue>
+  worker = await mountWorker(workerModule, { host: mockHost({ storage, results }) })
+  await writeFile(path, FIX_LOGIN.replace('Fix login', 'Outside edit'))
+  await worker.request('todos.refresh')
+  const [todo] = await todos()
+  assert.equal(todo.title, 'Outside edit')
+  await worker.request('todos.update', { id: todo.id, status: 'doing' })
+  assert.match(await settledText(path, /status: doing/), /status: doing/)
+  assert.deepEqual(await readdir(dir), ['fix.md'])
+  await assert.rejects(worker.request('todos.start', { id: todo.id, workspaceId: 'missing', agent: 'codex' }), /workspace Orca can list/)
+  await assert.rejects(worker.request('todos.openFile', { id: todo.id }), /workspace Orca can list/)
+  await assert.rejects(worker.request('board.open'), /workspace Orca can list/)
+  await worker.request('projects.disconnect', { name: 'Web' })
+  assert.deepEqual(await readdir(dir), ['fix.md'])
+})
+
+test('a missing, non-directory or unreadable path cannot replace a connection or create files', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  await mkdir(`${dir}/denied/.kansoignore`, { recursive: true })
+  await writeFile(`${dir}/file`, 'Not a folder')
+  await mkdir(`${dir}/tasks`, { recursive: true })
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing() } }) })
+  await worker.request('todos.add', { text: 'Ship +web' })
+  const connect = (path: string) => worker!.request('projects.connect', { name: 'web', path })
+  await connect(`${dir}/tasks`)
+  await assert.rejects(connect(`${dir}/typo`), /existing folder/)
+  await assert.rejects(connect(`${dir}/file`), /file.*folder/)
+  await assert.rejects(connect(`${dir}/denied`), /read and write access/)
+  await assert.rejects(connect('relative'), invalid)
+  const [project] = (await worker.request('projects.list')) as ProjectInfo[]
+  assert.equal(project.folder, normalize(`${dir}/tasks`))
+  assert.deepEqual((await readdir(dir)).sort(), ['denied', 'file', 'tasks'])
+  assert.deepEqual(await readdir(`${dir}/denied`), ['.kansoignore'])
+  assert.equal(await readFile(`${dir}/file`, 'utf8'), 'Not a folder')
+})
+
+test('with a listed repo the checkout still owns its relative folder, even when entered by path', async () => {
+  dir = await mkdtemp(`${tmpdir()}/kanso-test-`)
+  await mkdir(`${dir}/web/tasks`, { recursive: true })
+  worker = await mountWorker(workerModule, { host: mockHost({ results: { 'workspace.list': listing('web') } }) })
+  await worker.request('projects.add', { name: 'Web' })
+  await worker.request('projects.add', { name: 'Other' })
+  const linked = (await worker.request('projects.connect', { name: 'Web', folder: 'tasks' })) as Connected
+  assert.deepEqual([linked.project.repo, linked.project.folder], ['web', 'tasks'])
+  await assert.rejects(worker.request('projects.connect', { name: 'Other', path: `${dir}/web/tasks` }), /already connected to Web/)
+  await worker.request('projects.disconnect', { name: 'Web' })
+  await worker.request('projects.connect', { name: 'Other', path: `${dir}/web/tasks` })
+  await assert.rejects(worker.request('projects.connect', { name: 'Web', folder: 'tasks' }), /already connected to Other/)
+  await worker.request('projects.update', { name: 'Other', rename: 'Personal' })
+  await worker.request('projects.setPrefix', { name: 'Personal', prefix: 'ME' })
+  assert.deepEqual(await readdir(`${dir}/web/tasks`), [])
+})
 
 test('connecting agent/todos imports its files under their own names, keeps unknown keys, and leaves a broken file alone', async () => {
   dir = await mkdtemp(`${tmpdir()}/kanso-test-`)

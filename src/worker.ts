@@ -41,6 +41,7 @@ import { makeNote, NOTE_MAX, NOTES_KEY, readNotes, updateNote, type Note } from 
 import { CONFIG_FILE, decideOffers, declaredFolder, DEFAULT_FOLDER_KEY, DISMISSED_KEY, parseConfig, parseDefaultFolder, parseDismissed, type RepoFolder } from './offers'
 import { findByRef, parseRefState, REFS_KEY, renamePrefix, retirePrefix, setPrefix, withRefs, type RefState } from './refs'
 import {
+  absoluteFolder,
   checkProjectName,
   cleanFolder,
   findProject,
@@ -58,7 +59,9 @@ import {
   type Project,
   type ProjectInfo
 } from './projects'
-import { readdir, readFile } from 'node:fs/promises'
+import { access, constants, readdir, readFile, stat } from 'node:fs/promises'
+import { platform } from 'node:os'
+import { normalize } from 'node:path'
 import { ensureFile, fileStamp, isMainCheckout, listMarkdown, readText, removeFile, scanTree, writeAtomic } from './filesync'
 import { rankFolders } from './folders'
 import { isListFile, itemHash, listItemFile, listPath, parseList, patchList, splitListPath, type ListChange, type ListItem, type ListTodo } from './listfile'
@@ -259,7 +262,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       return handler(input, context)
     })) as OrcaWorkerApi['panels']['handle']
   const load = async (): Promise<Todo[]> => parseTodos(await readChunked(orca.storage, STORAGE_KEY))
-  const loadProjects = async (): Promise<Project[]> => parseProjects(await orca.storage.get(PROJECTS_KEY))
+  const windows = platform() === 'win32'
+  const loadProjects = async (): Promise<Project[]> => parseProjects(await orca.storage.get(PROJECTS_KEY), windows)
   const loadRefs = async (): Promise<RefState> => parseRefState(await orca.storage.get(REFS_KEY))
 
   function serial<T>(fn: () => Promise<T>): Promise<T> {
@@ -400,6 +404,34 @@ export default function activate(orca: OrcaWorkerApi): void {
     return place
   }
 
+  /** Direct paths must already be usable; never let a typo reach the repo flow's create-on-write. */
+  const existingFolder = async (path: unknown): Promise<string> => {
+    const dir = absoluteFolder(path, windows)
+    if (typeof dir !== 'string') throw invalid(dir.error)
+    const denied = 'Cannot open the folder. Check read and write access. For WSL links, enter the share path of the link target.'
+    const info = await stat(dir).catch((error: { code?: string }) => {
+      if (error.code === 'ENOENT') throw invalid('Folder not found. Enter an existing folder. For WSL links, use the target’s share path.')
+      if (error.code === 'ENOTDIR') throw invalid('Part of this path is a file. Choose a folder instead.')
+      throw invalid(denied)
+    })
+    if (!info.isDirectory()) throw invalid('This path is a file. Choose a folder instead.')
+    try {
+      await access(dir, constants.R_OK | constants.W_OK | constants.X_OK)
+      if (await listFolder(dir)) return normalize(dir)
+    } catch {
+      throw invalid(denied)
+    }
+    throw invalid('Folder not found. Enter an existing folder.')
+  }
+
+  /** The same directory can be picked through a repo and by path. Never give its file records two owners. */
+  const checkOwner = (projects: readonly Project[], project: Project, list: readonly Checkout[], dir: string): void => {
+    const key = normalize(dir).toLowerCase()
+    for (const other of resolveFolders(projects, list).values()) {
+      if (other.name !== project.name && normalize(other.dir).toLowerCase() === key) throw invalid(`${dir} is already connected to ${other.name}`)
+    }
+  }
+
   /** The `.md` names in the folder `project` would connect, null when it does not exist yet; refuses a taken repo or folder. */
   const checkTarget = async (projects: readonly Project[], project: Project, repo: string, folder: string, list: readonly Checkout[]): Promise<string[] | null> => {
     const owner = repoOwner(projects, repo, project)
@@ -407,6 +439,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const other = folderOwner(projects, repo, folder, project)
     if (other) throw invalid(`${repo}/${folder} is already connected to ${other.name}`)
     const { dir } = placeIn(project, repo, folder, list)
+    if (projects.some((p) => !p.repo && p.folder)) checkOwner(projects, project, list, dir)
     return listFolder(dir).catch((error: unknown) => {
       if ((error as { code?: string } | null)?.code === 'ENOTDIR') throw invalid(`${folder} is a file, not a folder`)
       throw error
@@ -449,7 +482,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const state = setPrefix(await loadRefs(), project.name, prefix)
       if ('error' in state) throw invalid(state.error)
       const value = state.prefixes[project.name.toLowerCase()]
-      if (isConnected(project)) {
+      if (isConnected(project) && project.repo) {
         const { root } = placeIn(project, project.repo, project.folder, await checkouts())
         await writeConfigPrefix(root, value)
       }
@@ -472,16 +505,17 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (typeof checked === 'string') throw invalid(checked.replace(/^name/, 'rename'))
       const renamed = checked.name !== project.name
       const moved = checked.name.toLowerCase() !== project.name.toLowerCase()
-      const relink = isConnected(project) && repo !== undefined && repo?.toLowerCase() !== project.repo.toLowerCase()
+      if (isConnected(project) && !project.repo && repo) throw invalid('Disconnect the folder before linking a repository.')
+      const relink = isConnected(project) && repo !== undefined && repo?.toLowerCase() !== project.repo?.toLowerCase()
       const list = relink && repo ? await checkouts() : []
       if (relink && repo && project.folder) await checkTarget(projects, project, repo, project.folder, list)
-      const guessed = moved && repo === undefined && !project.repo && !repoOwner(projects, project.name, project) ? await repoNamed(project.name) : null
+      const guessed = moved && repo === undefined && !project.repo && !project.folder && !repoOwner(projects, project.name, project) ? await repoNamed(project.name) : null
       const updated: Project = {
         ...project,
         name: checked.name,
         color: color ?? project.color,
         repo: repo === undefined ? (project.repo ?? guessed) : repo,
-        folder: repo === null ? null : project.folder
+        folder: repo === null && project.repo ? null : project.folder
       }
       const next = projects.map((p) => (p === project ? updated : p))
       if (relink) {
@@ -523,7 +557,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     // With no project named, a stand-in: only the repo matters for the scan.
     const place: Project = project ?? { name: '', color: 'gray', repo: null, folder: null, createdAt: 0 }
     const repo = project ? await repoFor(input, project) : (given as string).trim()
-    const { root } = placeIn(place, repo, place.folder ?? TODO_DIR, await checkouts())
+    const { root } = placeIn(place, repo, place.repo && place.folder ? place.folder : TODO_DIR, await checkouts())
     const { dirs, truncated } = await scanTree(root)
     const current = project?.repo?.toLowerCase() === repo.toLowerCase() ? project.folder : null
     return { repo, root, suggestions: rankFolders(dirs, current), truncated }
@@ -535,15 +569,18 @@ export default function activate(orca: OrcaWorkerApi): void {
       await migrate()
       const projects = await loadProjects()
       const project = projectIn(projects, input)
-      const folder = folderIn(input)
-      const repo = await repoFor(input, project)
-      const list = await checkouts()
-      const names = await checkTarget(projects, project, repo, folder, list)
+      const { path } = fields(input)
+      if (path !== undefined && ('repo' in fields(input) || 'folder' in fields(input))) throw invalid('Choose either path or repo and folder.')
+      const folder = path === undefined ? folderIn(input) : await existingFolder(path)
+      const repo = path === undefined ? await repoFor(input, project) : null
+      const list = repo || projects.some((p) => p.repo && p.folder) ? await checkouts() : []
+      if (!repo) checkOwner(projects, project, list, folder)
+      const missing = repo && (await checkTarget(projects, project, repo, folder, list)) === null
       await flush()
       const key = project.name.toLowerCase()
-      const sameRepo = project.repo?.toLowerCase() === repo.toLowerCase()
+      const sameRepo = project.repo?.toLowerCase() === repo?.toLowerCase()
       // A new folder starts without records; so does a folder that is gone, which connecting creates again.
-      if (!sameRepo || project.folder !== folder || names === null) await forget(key)
+      if (!sameRepo || project.folder !== folder || missing) await forget(key)
       const updated: Project = { ...project, repo: sameRepo ? project.repo : repo, folder }
       const next = projects.map((p) => (p === project ? updated : p))
       await orca.storage.set(PROJECTS_KEY, next)
@@ -783,7 +820,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       orca.host.call('workspace.readContext').catch(() => null)
     ])
     const w = focusedIn(rows.map((r) => ({ ...r, name: r.project ?? r.name })), context)
-    if (!w) throw invalid('Open a workspace first: the large view opens as one of its tabs')
+    if (!w) throw invalid('The large view needs a local workspace Orca can list. Use the sidebar board instead.')
     if (w.hostId !== null && w.hostId !== 'local') throw invalid('The large view needs a workspace on this computer')
     const root = w.path.replace(/[\\/]+$/, '')
     await ensureFile(`${root}/${BOARD_IGNORE}`, BOARD_IGNORE_TEXT)
@@ -817,7 +854,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const agent = textOf(input, 'agent', 'an agent name, such as "claude" or "codex"')
     const todo = await todoOf(id)
     const workspace = (await workspaces()).find((w) => w.id === workspaceId)
-    if (!workspace) throw invalid(`no workspace with id ${workspaceId}; pick one from workspaces.list`)
+    if (!workspace) throw invalid(`Start needs a workspace Orca can list. Pick a workspace from workspaces.list instead of ${workspaceId}.`)
     const { terminalId } = await host(
       `start ${agent} in ${workspace.name}`,
       orca.host.call('agent.launch', { workspaceId, agent, prompt: agentPrompt(todo) })
@@ -1011,6 +1048,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     const local = workspaces.filter((w) => w.project && (w.hostId === null || w.hostId === 'local'))
     return Promise.all(local.map(async (w) => ({ project: w.project!, path: w.path, branch: w.branch, primary: await isMainCheckout(w.path) })))
   }
+
+  /** Direct folders keep syncing independently of workspace discovery. */
+  const foldersFor = async (projects: readonly Project[]): Promise<Folders> =>
+    resolveFolders(projects, projects.some((p) => p.repo && p.folder) ? await checkouts() : [])
 
   let migrated = false
   /** Once: users of the old `storage.mode` files setting, or with files written, get each mapped project connected to .kanso/todos. */
@@ -1229,7 +1270,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       try {
         const names = await listFolder(folder.dir)
         // A folder that held synced files and is gone pauses writes; a new one is created on its first write.
-        if (names === null && Object.entries(synced).some(([path, rec]) => rec.project === key && inDir(path, folder.dir))) gone.add(key)
+        if (names === null && (folder.dir === folder.root || Object.entries(synced).some(([path, rec]) => rec.project === key && inDir(path, folder.dir)))) gone.add(key)
         else live.add(key)
         for (const name of names ?? []) taken.add(`${folder.dir}/${name}`)
         listed.set(key, names ?? [])
@@ -1485,7 +1526,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     for (const [key, folder] of map) {
       if (only !== undefined && key !== only) continue
       const root = folder.root.replace(/[\\/]+$/, '')
-      const text = await readText(`${root}/${CONFIG_FILE}`).catch(() => null)
+      const text = folder.dir === folder.root ? null : await readText(`${root}/${CONFIG_FILE}`).catch(() => null)
       if (text !== null) {
         const config = parseConfig(text)
         if ('error' in config) configProblems.set(key, [{ file: CONFIG_FILE, error: config.error, level: 'error' }])
@@ -1611,7 +1652,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   const poll = async (): Promise<number | null> => {
     const projects = await loadProjects()
     if (!projects.some(isConnected)) return null
-    const map = resolveFolders(projects, await checkouts())
+    const map = await foldersFor(projects)
     const now = Date.now()
     let next = Infinity
     let failed = ''
@@ -1674,7 +1715,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     await migrate()
     const projects = await loadProjects()
     if (!projects.some(isConnected)) return
-    await writeFiles(await load(), await loadSynced(), resolveFolders(projects, await checkouts()))
+    await writeFiles(await load(), await loadSynced(), await foldersFor(projects))
   }
 
   const syncFiles = (): Promise<void> =>
@@ -1706,7 +1747,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   const syncedPathOf = async (todo: Todo): Promise<string | undefined> => {
     const project = todo.project && todo.ref ? findProject(await loadProjects(), todo.project) : undefined
     if (!project || !isConnected(project)) return undefined
-    const folder = resolveFolders([project], await checkouts().catch(() => [])).get(project.name.toLowerCase())
+    const folder = (await foldersFor([project]).catch(() => null))?.get(project.name.toLowerCase())
     return folder ? (pathOf(await loadSynced(), todo.id, folder.dir) ?? todoPath(folder.dir, todo.ref)) : undefined
   }
 
@@ -1725,7 +1766,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const target = project === undefined ? undefined : findProject(projects, project)
       if (project !== undefined && !target) throw invalid(`no project named ${project}; see projects.list`)
       if (target && !isConnected(target)) throw invalid(`${target.name} is not connected to a folder`)
-      const map = resolveFolders(projects, await checkouts())
+      const map = await foldersFor(projects)
       const { summary } = await readFolders(map, target?.name.toLowerCase())
       return { summary, map }
     })
@@ -1761,7 +1802,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const { file } = fields(input)
       if (typeof file !== 'string' || !file.trim()) throw invalid('file must be a todo.txt from the project status imports')
       const key = project.name.toLowerCase()
-      const map = resolveFolders(projects, await checkouts())
+      const map = await foldersFor(projects)
       const folder = map.get(key)
       if (!folder) throw invalid(`${project.repo} is not open on this computer in Orca`)
       const imported = await loadImported()
@@ -1856,7 +1897,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (!(await loadStatus())[key]?.problems.some((p) => p.file === name && p.tasks)) {
         throw invalid(`${name} is not a file holding tasks; see projects.list`)
       }
-      const map = resolveFolders(projects, await checkouts())
+      const map = await foldersFor(projects)
       const folder = map.get(key)
       if (!folder) throw invalid(`${project.repo} is not open on this computer in Orca`)
       await flush()
@@ -1966,7 +2007,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     )
     if (!files.length) throw invalid(`${project.folder} has no files that need converting`)
     const agent = await agentIn(terminalId)
-    const brief = convertBrief({ repo: project.repo, folder: project.folder, project: project.name, files })
+    const brief = convertBrief({ repo: project.repo ?? 'No linked repo', folder: project.folder, project: project.name, files })
     await pasteInto(agent, asPaste(brief), 'the conversion brief')
     return { sent: true, files: files.length }
   })
@@ -1987,7 +2028,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const w = rows
       .map((r) => ({ id: r.id, root: r.path.replace(/[\\/]+$/, ''), local: r.hostId === null || r.hostId === 'local' }))
       .find((r) => r.local && file.startsWith(`${r.root}/`))
-    if (!w) throw invalid(`the repo of ${project} is not open on this computer in Orca`)
+    if (!w) throw invalid(`Opening a file for ${project} needs a local workspace Orca can list that contains the file.`)
     await host('open the file', orca.host.call('editor.open', { workspaceId: w.id, path: file.slice(w.root.length + 1) }))
     return { opened: true }
   }
@@ -2010,7 +2051,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const project = findProject(await loadProjects(), name)
     if (!project) throw invalid(`no project named ${name.trim()}; see projects.list`)
     if (!isConnected(project)) throw invalid(`${project.name} is not connected to a folder`)
-    const folder = resolveFolders([project], await checkouts()).get(project.name.toLowerCase())
+    const folder = (await foldersFor([project])).get(project.name.toLowerCase())
     if (!folder) throw invalid(`${project.repo} is not open on this computer in Orca`)
     const path = `${folder.dir}/${file.trim()}`
     if ((await fileStamp(path)) === null) throw invalid(`${file.trim()} is not in ${project.folder}`)

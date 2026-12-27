@@ -1,5 +1,7 @@
 // The few Node built-ins the worker uses; it runs in Node, but the plugin has no @types/node.
 declare module 'node:fs/promises' {
+  export const constants: { R_OK: number; W_OK: number; X_OK: number }
+  export function access(path: string, mode: number): Promise<void>
   export function readFile(path: string | URL, encoding: 'utf8'): Promise<string>
   export function writeFile(path: string, data: string): Promise<void>
   export function mkdir(path: string, options: { recursive: true }): Promise<string | undefined>
@@ -14,5 +16,10 @@ declare module 'node:fs/promises' {
 }
 
 declare module 'node:os' {
+  export function platform(): string
   export function tmpdir(): string
+}
+
+declare module 'node:path' {
+  export function normalize(path: string): string
 }
