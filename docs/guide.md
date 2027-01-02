@@ -14,6 +14,8 @@ Fix login #auth !high +web acme/web#42
 
 Open a to-do, choose an agent and a workspace under **Agent**, then click **Start**. The to-do becomes the first prompt in a new terminal. Todo Kanso remembers the agent you chose, even if it doesn't know the name yet.
 
+In an open menu, use the arrow keys to move, Enter to choose or Esc to close. Home and End jump to the first and last choices.
+
 Your saved agent comes first. If you've opened **Send to session** or **Link a past session** on this to-do, agents from those lists come next. The rest are alphabetical. Orca doesn't tell plugins which agents are installed or enabled, so choose one you've set up in that workspace.
 
 ## CLI

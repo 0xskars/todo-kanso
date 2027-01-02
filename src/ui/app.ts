@@ -438,12 +438,14 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   function menuOf(name: string): { items: MenuItem[]; current: string; empty?: string } {
     if (name === 'scope') return { items: scopeItems(todos, scopeNow(), projects), current: ui.follow ? FOLLOW_WORKSPACE : ui.scope }
+    if (name === 'priority') return { items: priorityItems(scoped(), listFilter()), current: priority }
+    if (name === 'workspace') return { items: workspaceItems(workspaceList?.workspaces ?? []), current: startWorkspace() ?? '' }
     if (name === 'agent') return { items: agentItems(ui.agent, running, recent), current: ui.agent }
     if (name === 'link-session') {
       const todo = selected()
       return { items: todo ? recentItems(todo, recent ?? [], Date.now()) : [], current: '' }
     }
-    if (name === 'send-session') return { items: runningItems(running ?? []), current: '' }
+    if (name === 'send-session' || name === CONVERT_MENU) return { items: runningItems(running ?? []), current: '' }
     if (name === 'parent') {
       const todo = selected()
       const typed = detailsView.querySelector<HTMLInputElement>('#d-parent-find')?.value ?? ''
@@ -455,21 +457,20 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
       return { items: connectRepoItems(repos ?? [], p, projects), current: repo ?? '' }
     }
     if (name === CONNECT_FOLDER) {
-      const { p, repo, folder, list } = connectPicks()
-      return { items: connectFolderItems(list, folder, p, repo, projects), current: folder ?? '' }
+      const { p, repo, folder, list, error } = connectPicks()
+      return { items: connectFolderItems(list ?? (error ? [] : null), folder, p, repo, projects), current: folder ?? '' }
     }
     if (name === CONNECT_AGENT) return { items: connectAgentItems(running ?? []), current: '' }
-    if (name.startsWith('proj:')) {
-      const p = projects.find((r) => projectMenu(r.name) === name)
-      if (!p) return { items: [], current: '' }
-      return repoMenu ? { items: repoItems(p, repos, projects), current: `repo:${p.repo ?? ''}` } : { items: projectActions(p), current: '' }
+    if (name === 'project') {
+      const typed = (projectInput()?.value ?? '').trim().toLowerCase()
+      const items = scopesOf(todos, projects)
+        .projects.filter((p) => p.name.toLowerCase().includes(typed))
+        .map((p) => ({ value: p.name, label: p.name }))
+      return { items, current: selected()?.project ?? '' }
     }
-    // Project suggestions, narrowed by what is typed.
-    const typed = (projectInput()?.value ?? '').trim().toLowerCase()
-    const items = scopesOf(todos, projects)
-      .projects.filter((p) => p.name.toLowerCase().includes(typed))
-      .map((p) => ({ value: p.name, label: p.name }))
-    return { items, current: selected()?.project ?? '' }
+    const p = projects.find((r) => projectMenu(r.name) === name)
+    if (!p) return { items: [], current: '' }
+    return repoMenu ? { items: repoItems(p, repos, projects), current: `repo:${p.repo ?? ''}` } : { items: projectActions(p), current: '' }
   }
 
   function render(): void {

@@ -7,6 +7,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Fixed
 
 - **Start** now offers Pi, Gemini, GitHub Copilot and the other agents Orca 1.4.329 can launch. Your saved choice comes first, even if unfamiliar, followed by agents from running and past sessions already loaded for this to-do ([#17](https://github.com/0xskars/todo-kanso/issues/17)).
+- Arrow keys and Enter now pick the displayed priority, Start workspace or conversion agent instead of a project name. Folder choices also work from the keyboard after a failed scan.
 - The weekly Orca check can find the plugin typings and test kit again. CI now checks against Orca 1.4.329 ([#16](https://github.com/0xskars/todo-kanso/issues/16)).
 
 ## [0.5.3] - 2026-12-27
