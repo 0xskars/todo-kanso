@@ -16,7 +16,7 @@ Open a to-do, choose an agent and a workspace under **Agent**, then click **Star
 
 In an open menu, use the arrow keys to move, Enter to choose or Esc to close. Home and End jump to the first and last choices.
 
-Your saved agent comes first. If you've opened **Send to session** or **Link a past session** on this to-do, agents from those lists come next. The rest are alphabetical. Orca doesn't tell plugins which agents are installed or enabled, so choose one you've set up in that workspace.
+Your saved agent comes first. If you've opened **Send to session** or **Link a past session** on this to-do, agents from those lists come next. The rest are alphabetical. The menu lists all 47 agents Orca 1.4.330 supports, not just the ones you've installed or enabled. Choose one you've set up in that workspace.
 
 ## CLI
 

@@ -161,7 +161,7 @@ export const projectMark = (name: string, colors: Colors = {}): string =>
 export const projectChip = (name: string, colors: Colors = {}): string =>
   `<span class="project" data-color="${esc(tagColor(name.toLowerCase(), colors))}" title="Project: ${esc(name)}"><span class="dot"></span>${esc(name)}</span>`
 
-// Orca 1.4.329 TUI_AGENT_CONFIG launch ids; agents.list only reports running agents.
+// Orca 1.4.330 TUI_AGENT_CONFIG launch ids; agents.list only reports running agents.
 const AGENT_NAMES = new Map([
   ['aider', 'Aider'],
   ['amp', 'Amp'],
