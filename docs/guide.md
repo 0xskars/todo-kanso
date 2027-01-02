@@ -10,6 +10,14 @@ Fix login #auth !high +web acme/web#42
 
 `#label` · `!high` `!med` `!low` · `+project` · `^WEB-12` (a sub-issue of WEB-12; it starts with its project and labels) · links (URLs or `owner/repo#123`)
 
+## Start an agent
+
+Open a to-do, choose an agent and a workspace under **Agent**, then click **Start**. The to-do becomes the first prompt in a new terminal. Todo Kanso remembers the agent you chose, even if it doesn't know the name yet.
+
+In an open menu, use the arrow keys to move, Enter to choose or Esc to close. Home and End jump to the first and last choices.
+
+Your saved agent comes first. If you've opened **Send to session** or **Link a past session** on this to-do, agents from those lists come next. The rest are alphabetical. The menu lists all 47 agents Orca 1.4.330 supports, not just the ones you've installed or enabled. Choose one you've set up in that workspace.
+
 ## CLI
 
 Agents and scripts call Todo Kanso's requests with `orca plugin dev request`, which works when Todo Kanso is loaded as a development plugin (key `local.todo-kanso`).

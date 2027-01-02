@@ -195,6 +195,19 @@ const SCENES = {
     }
   },
   'guide-board': { page: 'board', size: [1280, 800], steps: openGuide },
+  'ag-keyboard': { page: 'panel', notesUi: { collapsed: true }, steps: keyboardMenus },
+  'cn-convert-keyboard': {
+    page: 'panel',
+    notesUi: { collapsed: true },
+    steps: async (tab) => {
+      await openConvert(tab)
+      await tab.fit('[data-value="convert-send"]')
+      await tab.click('[data-value="convert-send"]', '.send-pick [data-value="term-codex"]')
+      await tab.key('End')
+      await tab.key('Enter')
+      await tab.waitFor(() => document.querySelector('.send-note')?.textContent === 'Sent to Codex')
+    }
+  },
   'ag-details': { page: 'panel', notesUi: { collapsed: true }, steps: (tab) => openAgent(tab, 'web-3') },
   'ag-details-300': { page: 'panel', size: [300, 800], notesUi: { collapsed: true }, steps: (tab) => openAgent(tab, 'web-3') },
   'ag-details-300-linked': { page: 'panel', size: [300, 800], notesUi: { collapsed: true }, steps: (tab) => openAgent(tab, 'web-7') },
@@ -315,6 +328,24 @@ async function openAgent(tab, id) {
   await tab.waitFor(() => !document.querySelector('#d-agent')?.textContent.includes('Loading'))
   await tab.top('#d-agent')
   await tab.hover('.prop:has(#d-agent) .prop-name')
+}
+
+/** Enter picks the next visible priority, workspace and agent, not a project suggestion. */
+async function keyboardMenus(tab) {
+  const pickNext = async (name) => {
+    await tab.click(`[data-action="menu"][data-value="${name}"]`, `[data-menu="${name}"] .menu-list`)
+    await tab.key('ArrowDown')
+    await tab.key('Enter')
+  }
+  await pickNext('priority')
+  await tab.waitFor(() => document.querySelector('#filter-note strong')?.textContent === 'High')
+  await openAgent(tab, 'web-2')
+  await pickNext('workspace')
+  await tab.waitFor(() => document.querySelector('.workspace-pick .menu-button-label')?.textContent === 'api')
+  await tab.click('[data-value="send-session"]', '.send-pick [data-value="term-codex"]')
+  await tab.key('Escape')
+  await pickNext('agent')
+  await tab.waitFor(() => document.querySelector('.agent-pick .menu-button-label')?.textContent === 'Codex')
 }
 
 /** Following the demo's focused workspace, ws-web: its repo acme/web is Web's. */

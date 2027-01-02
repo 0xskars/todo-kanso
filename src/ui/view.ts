@@ -161,13 +161,59 @@ export const projectMark = (name: string, colors: Colors = {}): string =>
 export const projectChip = (name: string, colors: Colors = {}): string =>
   `<span class="project" data-color="${esc(tagColor(name.toLowerCase(), colors))}" title="Project: ${esc(name)}"><span class="dot"></span>${esc(name)}</span>`
 
-/** Agents the Start menu offers, `omp` first. */
-export const AGENTS = ['omp', 'claude', 'codex', 'opencode', 'cursor'] as const
-export type Agent = (typeof AGENTS)[number]
-const AGENT_NAME: Record<Agent, string> = { omp: 'omp', claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', cursor: 'Cursor' }
+// Orca 1.4.330 TUI_AGENT_CONFIG launch ids; agents.list only reports running agents.
+const AGENT_NAMES = new Map([
+  ['aider', 'Aider'],
+  ['amp', 'Amp'],
+  ['ante', 'Ante'],
+  ['antigravity', 'Antigravity'],
+  ['aug', 'Auggie'],
+  ['autohand', 'Autohand Code'],
+  ['crush', 'Charm'],
+  ['claude', 'Claude'],
+  ['claude-agent-teams', 'Claude Agent Teams'],
+  ['cline', 'Cline'],
+  ['codebuddy', 'CodeBuddy'],
+  ['codebuff', 'Codebuff'],
+  ['codex', 'Codex'],
+  ['command-code', 'Command Code'],
+  ['continue', 'Continue'],
+  ['cursor', 'Cursor'],
+  ['dsh', 'DeepSeek Harness'],
+  ['devin', 'Devin'],
+  ['droid', 'Droid'],
+  ['freebuff', 'Freebuff'],
+  ['gemini', 'Gemini'],
+  ['copilot', 'GitHub Copilot'],
+  ['goose', 'Goose'],
+  ['grok', 'Grok'],
+  ['hermes', 'Hermes'],
+  ['jcode', 'Jcode'],
+  ['kilo', 'Kilocode'],
+  ['kimi', 'Kimi'],
+  ['kiro', 'Kiro'],
+  ['mimo-code', 'MiMo Code'],
+  ['minimax-code', 'MiniMax Code'],
+  ['mistral-vibe', 'Mistral Vibe'],
+  ['muse', 'Muse'],
+  ['omp', 'omp'],
+  ['openclaw', 'OpenClaw'],
+  ['openclaude', 'OpenClaude'],
+  ['opencode', 'OpenCode'],
+  ['opencode2', 'OpenCode 2'],
+  ['pi', 'Pi'],
+  ['prime-agent', 'Prime Agent'],
+  ['qoder', 'Qoder CLI'],
+  ['qoder-cn', 'Qoder CLI China'],
+  ['qwen-code', 'Qwen Code'],
+  ['reasonix', 'Reasonix'],
+  ['rovo', 'Rovo Dev'],
+  ['trae', 'Trae'],
+  ['zcode', 'ZCode']
+])
+
 export function agentName(agent: string | null): string {
-  const known = AGENTS.find((a) => a === agent)
-  return known ? AGENT_NAME[known] : agent || 'Agent'
+  return agent ? AGENT_NAMES.get(agent) ?? agent : 'Agent'
 }
 
 type SessionState = AgentState | 'idle'
@@ -518,10 +564,11 @@ export function scopePickerHtml(todos: readonly Todo[], scope: Scope, open = fal
 }
 
 /** Persisted view preferences; `tabLayout` is the large view's own, so switching it leaves the panel alone; `follow`: the focus follows the open workspace over `scope`. */
-export type Ui = { filter: Filter; appearance: 'light' | 'auto'; scope: Scope; follow: boolean; layout: Layout; tabLayout: Layout; agent: Agent; subs: SubsMode }
+export type Ui = { filter: Filter; appearance: 'light' | 'auto'; scope: Scope; follow: boolean; layout: Layout; tabLayout: Layout; agent: string; subs: SubsMode }
 
 export function parseUi(value: unknown): Ui {
   const r = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
+  const agent = typeof r.agent === 'string' ? r.agent.trim() : ''
   return {
     filter: r.filter === 'backlog' || r.filter === 'done' || r.filter === 'all' ? r.filter : 'active',
     appearance: r.appearance === 'auto' ? 'auto' : 'light',
@@ -529,7 +576,7 @@ export function parseUi(value: unknown): Ui {
     follow: r.follow === true,
     layout: r.layout === 'board' ? 'board' : 'list',
     tabLayout: r.tabLayout === 'list' ? 'list' : 'board',
-    agent: AGENTS.find((a) => a === r.agent) ?? 'omp',
+    agent: agent || 'omp',
     subs: r.subs === 'parent' ? 'parent' : 'status'
   }
 }
@@ -1377,7 +1424,7 @@ export type SendNote = { text: string; error: boolean; leaving: boolean }
 export type AgentPanel = {
   workspaces: readonly WorkspaceOption[] | null
   workspaceId: string | null
-  agent: Agent
+  agent: string
   starting: boolean
   recent: readonly PastSession[] | null
   menu: { name: string; active: number } | null
@@ -1390,7 +1437,17 @@ export type AgentPanel = {
 export const workspaceItems = (workspaces: readonly WorkspaceOption[]): MenuItem[] =>
   workspaces.map((w) => ({ value: w.id, label: w.name, ...(w.branch && w.branch !== w.name ? { hint: w.branch } : {}) }))
 
-export const agentItems = (): MenuItem[] => AGENTS.map((a) => ({ value: a, label: agentName(a) }))
+// Keep the saved id even if newer than our catalogue; sessions can also name agents Orca cannot launch.
+export function agentItems(current: string, running: readonly RunningAgent[] | null, recent: readonly PastSession[] | null): MenuItem[] {
+  const first = new Set([current])
+  for (const { agent } of running ?? []) if (agent && AGENT_NAMES.has(agent)) first.add(agent)
+  for (const { agent } of recent ?? []) if (AGENT_NAMES.has(agent)) first.add(agent)
+  const items: MenuItem[] = Array.from(first, (value) => ({ value, label: agentName(value) }))
+  for (const [value, label] of AGENT_NAMES) {
+    if (!first.has(value)) items.push({ value, label, divider: items.length === first.size })
+  }
+  return items
+}
 
 /** Past sessions not linked yet. */
 export const recentItems = (todo: Todo, recent: readonly PastSession[], now: number): MenuItem[] =>
@@ -1436,7 +1493,8 @@ export function detailsAgentHtml(todo: Todo, p: AgentPanel, now: number): string
   const items = workspaceItems(p.workspaces ?? [])
   const workspaceEmpty = p.workspaces === null ? 'Loading…' : 'No workspaces open in Orca'
   const workspacePick = menuHtml('workspace', workspaceLabel, items, p.workspaceId ?? '', open('workspace'), active('workspace'), 'workspace-pick', 'Workspace', workspaceEmpty, workspace ? whereOf({ workspace: workspace.name, branch: workspace.branch }) : '')
-  const start = `<div class="agent-start">${menuHtml('agent', esc(agentName(p.agent)), agentItems(), p.agent, open('agent'), active('agent'), 'agent-pick', 'Agent')}<span class="agent-in">in</span>${workspacePick}</div>`
+  const agents = open('agent') ? agentItems(p.agent, p.running, p.recent) : []
+  const start = `<div class="agent-start">${menuHtml('agent', esc(agentName(p.agent)), agents, p.agent, open('agent'), active('agent'), 'agent-pick', 'Agent')}<span class="agent-in">in</span>${workspacePick}</div>`
   const startButton = `<button class="start-btn" type="button" data-action="session-start" data-id="${id}"${p.starting || !workspace ? ' disabled' : ''}>${PLAY_ICON}${p.starting ? 'Starting…' : 'Start'}</button>`
   const link = menuHtml(
     'link-session',
