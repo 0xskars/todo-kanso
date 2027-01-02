@@ -540,6 +540,25 @@ test('Start offers Orca launch ids and restores the saved selection', () => {
   }
 })
 
+test('Start puts the saved agent, running agents and recent agents first, once each', () => {
+  const menu = { name: 'agent', active: 0 }
+  const agent = 'pi'
+  const t = todo({})
+  const initial = picks(detailsAgentHtml(t, panel({ agent, menu }), 0))
+  assert.equal(initial[0], 'agent:pi')
+  const running = ['codex', null, 'pi', 'codex', 'claude'].map((agent, i) => ({
+    agent, terminalId: `term-${i}`, state: 'working' as const, title: null, workspace: 'web', branch: null
+  }))
+  const recent = ['gemini', 'claude', '', 'history-only', 'kimi'].map((agent, i) => ({
+    agent, sessionId: `s-${i}`, title: '', updatedAt: 10 - i, running: false
+  }))
+  const html = detailsAgentHtml(t, panel({ agent, running, recent, menu }), 0)
+  const ordered = picks(html)
+  const first = ['agent:pi', 'agent:codex', 'agent:claude', 'agent:gemini', 'agent:kimi']
+  assert.deepEqual(ordered, [...first, ...initial.filter((id) => !first.includes(id))])
+  assert.deepEqual(selectedPicks(html), ['pi'])
+})
+
 test('Start keeps an unfamiliar saved agent instead of switching to omp', () => {
   const { agent } = parseUi({ agent: 'future-cli' })
   assert.equal(agent, 'future-cli')

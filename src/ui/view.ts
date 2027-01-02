@@ -163,7 +163,6 @@ export const projectChip = (name: string, colors: Colors = {}): string =>
 
 // Orca 1.4.329 TUI_AGENT_CONFIG launch ids; agents.list only reports running agents.
 const AGENT_NAMES = new Map([
-  ['omp', 'omp'],
   ['aider', 'Aider'],
   ['amp', 'Amp'],
   ['ante', 'Ante'],
@@ -197,6 +196,7 @@ const AGENT_NAMES = new Map([
   ['minimax-code', 'MiniMax Code'],
   ['mistral-vibe', 'Mistral Vibe'],
   ['muse', 'Muse'],
+  ['omp', 'omp'],
   ['openclaw', 'OpenClaw'],
   ['openclaude', 'OpenClaude'],
   ['opencode', 'OpenCode'],
@@ -1437,11 +1437,17 @@ export type AgentPanel = {
 export const workspaceItems = (workspaces: readonly WorkspaceOption[]): MenuItem[] =>
   workspaces.map((w) => ({ value: w.id, label: w.name, ...(w.branch && w.branch !== w.name ? { hint: w.branch } : {}) }))
 
-const START_AGENTS = Array.from(AGENT_NAMES, ([value, label]) => ({ value, label }))
-
-// A saved id from a newer Orca stays selected even before we know its display name.
-export const agentItems = (current: string): MenuItem[] =>
-  AGENT_NAMES.has(current) ? START_AGENTS : [{ value: current, label: current }, ...START_AGENTS]
+// Keep the saved id even if newer than our catalogue; sessions can also name agents Orca cannot launch.
+export function agentItems(current: string, running: readonly RunningAgent[] | null, recent: readonly PastSession[] | null): MenuItem[] {
+  const first = new Set([current])
+  for (const { agent } of running ?? []) if (agent && AGENT_NAMES.has(agent)) first.add(agent)
+  for (const { agent } of recent ?? []) if (AGENT_NAMES.has(agent)) first.add(agent)
+  const items: MenuItem[] = Array.from(first, (value) => ({ value, label: agentName(value) }))
+  for (const [value, label] of AGENT_NAMES) {
+    if (!first.has(value)) items.push({ value, label, divider: items.length === first.size })
+  }
+  return items
+}
 
 /** Past sessions not linked yet. */
 export const recentItems = (todo: Todo, recent: readonly PastSession[], now: number): MenuItem[] =>
@@ -1487,7 +1493,8 @@ export function detailsAgentHtml(todo: Todo, p: AgentPanel, now: number): string
   const items = workspaceItems(p.workspaces ?? [])
   const workspaceEmpty = p.workspaces === null ? 'Loading…' : 'No workspaces open in Orca'
   const workspacePick = menuHtml('workspace', workspaceLabel, items, p.workspaceId ?? '', open('workspace'), active('workspace'), 'workspace-pick', 'Workspace', workspaceEmpty, workspace ? whereOf({ workspace: workspace.name, branch: workspace.branch }) : '')
-  const start = `<div class="agent-start">${menuHtml('agent', esc(agentName(p.agent)), agentItems(p.agent), p.agent, open('agent'), active('agent'), 'agent-pick', 'Agent')}<span class="agent-in">in</span>${workspacePick}</div>`
+  const agents = open('agent') ? agentItems(p.agent, p.running, p.recent) : []
+  const start = `<div class="agent-start">${menuHtml('agent', esc(agentName(p.agent)), agents, p.agent, open('agent'), active('agent'), 'agent-pick', 'Agent')}<span class="agent-in">in</span>${workspacePick}</div>`
   const startButton = `<button class="start-btn" type="button" data-action="session-start" data-id="${id}"${p.starting || !workspace ? ' disabled' : ''}>${PLAY_ICON}${p.starting ? 'Starting…' : 'Start'}</button>`
   const link = menuHtml(
     'link-session',
