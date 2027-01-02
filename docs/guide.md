@@ -10,6 +10,12 @@ Fix login #auth !high +web acme/web#42
 
 `#label` · `!high` `!med` `!low` · `+project` · `^WEB-12` (a sub-issue of WEB-12; it starts with its project and labels) · links (URLs or `owner/repo#123`)
 
+## Start an agent
+
+Open a to-do, choose an agent and a workspace under **Agent**, then click **Start**. The to-do becomes the first prompt in a new terminal. Todo Kanso remembers the agent you chose, even if it doesn't know the name yet.
+
+The menu lists the agents Orca 1.4.329 supports, including Pi, Gemini and GitHub Copilot. Orca doesn't tell plugins which ones are installed or enabled, so choose one you've set up in that workspace.
+
 ## CLI
 
 Agents and scripts call Todo Kanso's requests with `orca plugin dev request`, which works when Todo Kanso is loaded as a development plugin (key `local.todo-kanso`).

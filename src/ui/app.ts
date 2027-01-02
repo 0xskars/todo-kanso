@@ -438,6 +438,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
 
   function menuOf(name: string): { items: MenuItem[]; current: string; empty?: string } {
     if (name === 'scope') return { items: scopeItems(todos, scopeNow(), projects), current: ui.follow ? FOLLOW_WORKSPACE : ui.scope }
+    if (name === 'agent') return { items: agentItems(ui.agent), current: ui.agent }
     if (name === 'link-session') {
       const todo = selected()
       return { items: todo ? recentItems(todo, recent ?? [], Date.now()) : [], current: '' }
@@ -1803,7 +1804,7 @@ export function startApp(mode: Mode, notes?: NotesNav): void {
     } else if (name === 'priority') {
       priority = parsePriority(value)
     } else if (name === 'agent') {
-      saveUi({ agent: parseUi({ agent: value }).agent })
+      saveUi({ agent: value })
     } else if (name === 'workspace' && value !== startWorkspace()) {
       startIn = value
       recent = null

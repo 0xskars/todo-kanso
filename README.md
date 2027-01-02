@@ -24,7 +24,7 @@
 - **Addresses**: every to-do gets one like `WEB-12`, so agents can find it. [CLI →](docs/guide.md#cli)
 - **Sub-issues**: split a to-do one level deep with `^WEB-12` in quick add, and hand each piece to its own agent.
 - **Manage projects**: rename, recolour, link a repo or delete; addresses never change. [Projects →](docs/guide.md#projects)
-- **Agent sessions**: start an agent on a to-do or let one claim it; its status follows the agent, one click jumps back.
+- **Agent sessions**: start an agent such as Pi, Claude or Codex on a to-do, or let one claim it. Start remembers your choice. The to-do's status follows the agent; one click jumps back. [Start an agent →](docs/guide.md#start-an-agent)
 - **Notes pane**: quick markdown notes and `.md` files under your to-dos.
 - **Connect folder**: sync a project two ways with a folder of `.md` to-dos. Pick a repo or enter an existing folder’s full path, including a WSL share on Windows. Connect from the folder button in the header or Settings › Projects › Connect folder. [Connect folder →](docs/guide.md#connect-folder)
 - **List files**: many small to-dos in one markdown checklist, opted in with `kanso: list`; sections are statuses and `!high #tag` work as in quick add. [List files →](docs/guide.md#list-files)

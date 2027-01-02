@@ -515,7 +515,6 @@ test('details: the Agent section lists sessions with Open and unlink, then Start
   assert.deepEqual(picks(workspaceMenu), ['workspace:ws1', 'workspace:ws2'])
   assert.deepEqual(selectedPicks(workspaceMenu), ['ws1'])
   assert.match(workspaceMenu, /<span class="menu-label">api<\/span><span class="menu-hint">main<\/span>/)
-  assert.deepEqual(picks(detailsAgentHtml(t, panel({ menu: { name: 'agent', active: 0 } }), 0)), ['agent:omp', 'agent:claude', 'agent:codex', 'agent:opencode', 'agent:cursor'])
 
   const recent = [
     { sessionId: 's2', agent: 'codex', title: 'Already linked', updatedAt: 0, running: false },
@@ -528,6 +527,28 @@ test('details: the Agent section lists sessions with Open and unlink, then Start
   assert.match(linkMenu, /Untitled session<\/span><span class="menu-hint">omp · running<\/span>/)
   assert.match(detailsAgentHtml(t, panel({ menu: { name: 'link-session', active: -1 } }), 0), /<div class="menu-empty">Loading…<\/div>/)
   assert.match(detailsAgentHtml(t, panel({ recent: [], menu: { name: 'link-session', active: -1 } }), 0), /<div class="menu-empty">No past sessions here<\/div>/)
+})
+
+test('Start offers Orca launch ids and restores the saved selection', () => {
+  const { agent } = parseUi({ agent: 'pi' })
+  const html = detailsAgentHtml(todo({}), panel({ agent, menu: { name: 'agent', active: -1 } }), 0)
+  assert.match(html, /class="menu-button-label">Pi<\/span>/)
+  assert.deepEqual(selectedPicks(html), ['pi'])
+  const options = picks(html)
+  for (const id of ['omp', 'claude', 'codex', 'opencode', 'cursor', 'pi', 'gemini', 'copilot', 'kimi', 'qwen-code', 'droid', 'aider']) {
+    assert.ok(options.includes(`agent:${id}`), id)
+  }
+})
+
+test('Start keeps an unfamiliar saved agent instead of switching to omp', () => {
+  const { agent } = parseUi({ agent: 'future-cli' })
+  assert.equal(agent, 'future-cli')
+  const html = detailsAgentHtml(todo({}), panel({ agent, menu: { name: 'agent', active: 0 } }), 0)
+  assert.deepEqual(selectedPicks(html), ['future-cli'])
+  assert.match(html, /class="menu-button-label">future-cli<\/span>/)
+  assert.equal(parseUi(null).agent, 'omp')
+  assert.equal(parseUi({ agent: '  ' }).agent, 'omp')
+  assert.equal(parseUi({ agent: 42 }).agent, 'omp')
 })
 
 test('details: Start waits for a workspace and is disabled while starting; no sessions is a quiet line', () => {
