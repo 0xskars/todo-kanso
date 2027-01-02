@@ -23,26 +23,22 @@ fi
 (cd "$cache" && echo "${sha256}  ${asset}" | sha256sum -c -)
 
 rm -rf "$root" && mkdir -p "$root"
+# The bundled CLI resolves both typings and the test kit relative to the orcad template.
 if [ "${RUNNER_OS:-}" = Windows ]; then
-  # The installer holds the app as a 7z archive, laid out as the Linux package's /opt/Orca.
+  template=resources/orcad-template
   7z x -y -o"$root/setup" "$cache/$asset" '$PLUGINSDIR/app-64.7z' >/dev/null
   7z x -y -o"$root" "$root/setup/\$PLUGINSDIR/app-64.7z" \
-    resources/orcad-template/out \
-    resources/plugins \
-    resources/app.asar.unpacked/resources/plugins >/dev/null
-  resources="$root/resources"
+    "$template/out" \
+    "$template/resources/plugins" >/dev/null
 else
+  template=./opt/Orca/resources/orcad-template
   dpkg-deb --fsys-tarfile "$cache/$asset" | tar -x -C "$root" \
-    ./opt/Orca/resources/orcad-template/out \
-    ./opt/Orca/resources/plugins \
-    ./opt/Orca/resources/app.asar.unpacked/resources/plugins
-  resources="$root/opt/Orca/resources"
+    "$template/out" \
+    "$template/resources/plugins"
 fi
-# The CLI looks for the test kit beside the typings; the package keeps it unpacked from the app archive.
-cp "$resources"/app.asar.unpacked/resources/plugins/declarative/*.mjs "$resources/plugins/declarative/"
 
 mkdir -p "$root/bin"
-printf '#!/usr/bin/env bash\nexec node "%s" "$@"\n' "$resources/orcad-template/out/cli/index.js" > "$root/bin/orca"
+printf '#!/usr/bin/env bash\nexec node "%s" "$@"\n' "$root/$template/out/cli/index.js" > "$root/bin/orca"
 chmod +x "$root/bin/orca"
 echo "$root/bin" >> "$GITHUB_PATH"
 echo "Orca CLI ${version} ready"

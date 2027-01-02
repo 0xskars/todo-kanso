@@ -2,6 +2,12 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- The weekly Orca check can find the plugin typings and test kit again. CI now checks against Orca 1.4.329 ([#16](https://github.com/0xskars/todo-kanso/issues/16)).
+
 ## [0.5.3] - 2026-12-27
 
 ### Fixed
