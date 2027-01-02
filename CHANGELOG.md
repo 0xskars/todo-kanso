@@ -2,13 +2,13 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.5.4] - 2027-01-02
 
 ### Fixed
 
-- **Start** now offers Pi, Gemini, GitHub Copilot and the other agents Orca 1.4.329 can launch. Your saved choice comes first, even if unfamiliar, followed by agents from running and past sessions already loaded for this to-do ([#17](https://github.com/0xskars/todo-kanso/issues/17)).
-- Arrow keys and Enter now pick the displayed priority, Start workspace or conversion agent instead of a project name. Folder choices also work from the keyboard after a failed scan.
-- The weekly Orca check can find the plugin typings and test kit again. CI now checks against Orca 1.4.329 ([#16](https://github.com/0xskars/todo-kanso/issues/16)).
+- **Start** now offers all 47 agents Orca 1.4.330 can launch, including Pi, Gemini and GitHub Copilot. Choose one you've set up in your workspace ([#17](https://github.com/0xskars/todo-kanso/issues/17)).
+- Your saved agent comes first, followed by agents from running and past sessions already shown for this to-do. If Todo Kanso doesn't recognise your saved agent, it keeps your choice instead of switching to omp.
+- Arrow keys and Enter now choose the highlighted priority, workspace or agent for converting files. You can also pick a folder with the keyboard after a failed scan.
 
 ## [0.5.3] - 2026-12-27
 
